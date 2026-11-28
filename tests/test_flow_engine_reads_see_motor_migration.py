@@ -231,6 +231,8 @@ def test_it_is_one_transaction_and_is_the_last() -> None:
         "20261128200000_operator_resume_attends_handoff_v1.sql",
         # El cierre de la conversacion que Chatwoot resolvio (20261128300000, parte 3 de E-539).
         "20261128300000_close_resolved_conversation_v1.sql",
+        # El recordatorio antes del evento de un registro (20261128400000, T6).
+        "20261128400000_own_forms_registration_reminder_v1.sql",
     ]
     native = (MIGRATIONS / "20261024000200_flow_engine_native_v1.sql").read_text(encoding="utf-8")
     assert "read_automation_expert_flows_v1" not in native

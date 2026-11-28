@@ -245,6 +245,8 @@ def test_migration_comes_right_after_the_sck_one_and_creates_no_function() -> No
         "20261128200000",
         # El cierre de la conversacion que Chatwoot resolvio (20261128300000, parte 3 de E-539).
         "20261128300000",
+        # El recordatorio antes del evento de un registro (20261128400000, T6).
+        "20261128400000",
     ]
 
     sql = _sql()

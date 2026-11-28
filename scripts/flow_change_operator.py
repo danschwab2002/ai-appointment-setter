@@ -555,7 +555,9 @@ _RUNTIME_FLAGS = ("engine_enabled", "native_intent_enabled", "native_silence_swe
 
 
 # Z2 3.9 y 4.3 (D-43.10): la palabra clave y la confirmacion de un registro; el bridge las publica solo prendidas.
-_OPTIONAL_RUNTIME_FLAGS = ("native_keyword_enabled", "native_registration_enabled")
+# T6 (20261128400000): y el recordatorio antes del evento, igual.
+_OPTIONAL_RUNTIME_FLAGS = ("native_keyword_enabled", "native_registration_enabled",
+                           "native_registration_reminder_enabled")
 
 
 def _runtime_ok(runtime: object) -> bool:

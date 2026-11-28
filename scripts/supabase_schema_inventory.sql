@@ -8197,6 +8197,46 @@ fingerprints(version, filename, present_markers, total_markers, classification) 
         ), 0),
         1,
         'close_resolved_conversation'
+    union all
+    select
+        '20261128400000',
+        '20261128400000_own_forms_registration_reminder_v1.sql',
+        -- El recordatorio antes del evento de un registro (T6): el freno por salud security definer,
+        -- search_path fijo, solo service_role; la forma privada de nadie de la API; la marca del momento en
+        -- la reevaluacion y el check de reason con registration_reminder.
+        coalesce((
+            select (prosecdef
+                    and array_to_string(proconfig, ',') = 'search_path=pg_catalog, public, pg_temp'
+                    and position('registration_reminder_health_invalid_input' in definition) > 0
+                    and has_function_privilege('service_role', oid, 'EXECUTE')
+                    and not has_function_privilege('anon', oid, 'EXECUTE')
+                    and not has_function_privilege('authenticated', oid, 'EXECUTE'))::int
+            from functions
+            where oid = to_regprocedure(
+                'public.defer_registration_reminder_for_meta_health_v1(uuid,text,bigint,timestamptz,text)')
+        ), 0)
+        * coalesce((
+            select (not has_function_privilege('anon', oid, 'EXECUTE')
+                    and not has_function_privilege('authenticated', oid, 'EXECUTE')
+                    and not has_function_privilege('service_role', oid, 'EXECUTE'))::int
+            from functions
+            where oid = to_regprocedure('public._flow_engine_native_registration_reminder(jsonb)')
+        ), 0)
+        * coalesce((
+            select (position('own_forms_registration_reminder_timing' in definition) > 0)::int
+            from functions
+            where oid = to_regprocedure(
+                'public.reevaluate_followup_action(uuid,text,bigint,timestamptz,boolean,text,text,timestamptz,text,boolean,boolean,boolean,boolean,boolean)')
+        ), 0)
+        * (
+            select count(*)::int
+            from pg_constraint
+            where conrelid = to_regclass('public.followup_sequences')
+              and conname = 'followup_sequences_reason_check'
+              and position('registration_reminder' in pg_get_constraintdef(oid)) > 0
+        ),
+        1,
+        'own_forms_registration_reminder'
 )
 select
     version,

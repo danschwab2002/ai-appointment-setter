@@ -38,7 +38,7 @@ from types import MappingProxyType
 from typing import Any
 
 from .flow_audience import AudienceSpecInvalid, audience_form, audience_spec
-from .flow_definition import FlowWorld, ProposalItem, is_keyword_rule_key, parse_due_anchor
+from .flow_definition import FlowWorld, ProposalItem, is_keyword_rule_key, parse_due_anchor, parse_event_anchor
 from .flow_engine import (
     ENGINE_CAPABILITIES_V1,
     EngineFlow,
@@ -468,6 +468,9 @@ def _path_touches(steps: Sequence[Any]) -> list[tuple[str | None, Mapping[str, A
         elif parse_due_anchor(step.get("esperar")) is not None:
             days, minutes = parse_due_anchor(step["esperar"])  # type: ignore[misc]
             anchor = {"dias_antes": days, "a_las": f"{minutes // 60:02d}:{minutes % 60:02d}"}
+        elif parse_event_anchor(step.get("esperar")) is not None:
+            # T6: el recordatorio de un registro, antes del evento del flujo.
+            anchor = {"antes": step["esperar"]["evento"]["antes"]}
         elif "plantilla" in step:
             touches.append((" + ".join(waits) or None, step, anchor))
             waits = []
@@ -499,7 +502,10 @@ def native_touches(definition: object, people: int) -> list[dict[str, Any]] | No
     for path_index, condition, touches in touched:
         for ordinal, (wait, step, anchor) in enumerate(touches, start=1):
             row: dict[str, Any] = {"toque": ordinal, "espera": wait, "plantilla": step.get("plantilla")}
-            if anchor is not None:
+            if anchor is not None and "antes" in anchor:
+                # T6: la espera anclada al evento; la pagina la dice con la antelacion.
+                row["espera_evento"] = dict(anchor)
+            elif anchor is not None:
                 # E-528: la espera anclada no es una duracion; la pagina la dice con el dia del vencimiento.
                 row["espera_vencimiento"] = dict(anchor)
             if branches is not None:
@@ -508,7 +514,8 @@ def native_touches(definition: object, people: int) -> list[dict[str, Any]] | No
             if ordinal == 1 and branches is None:
                 row.update(llegan=people, cota=TOUCH_AT_MOST)
             else:
-                reason = TOUCH_BRANCH if ordinal == 1 else TOUCH_SLIP_NEXT if anchor is not None else TOUCH_NEXT
+                reason = TOUCH_BRANCH if ordinal == 1 else TOUCH_SLIP_NEXT if anchor is not None and "antes" not in anchor \
+                    else TOUCH_NEXT
                 row.update(llegan=None, cota=TOUCH_NO_BASIS, por_que=reason)
             out.append(row)
     return out

@@ -1674,6 +1674,10 @@ class FollowupExecutionContext:
     audience_product_ref: str | None = None
 
 
+# T6 (20261128400000): lo que contesta defer_registration_reminder_for_meta_health_v1.
+REGISTRATION_REMINDER_HEALTH_OUTCOMES = frozenset({"diferido", "tarde", "no_es_recordatorio"})
+
+
 @dataclass(frozen=True)
 class ReevaluationDecision:
     """Authoritative result for one leased action."""
@@ -6106,6 +6110,43 @@ class SupabaseClient:
             conversation_id=row.get("closed_conversation_id"),
             close_event_id=row.get("close_event_id"),
         )
+
+    async def defer_registration_reminder_for_meta_health(
+        self,
+        *,
+        action_id: str,
+        worker_id: str,
+        lease_generation: int,
+        now: str,
+        brake: str,
+    ) -> str:
+        """El freno por salud de Meta del recordatorio de un registro, con la lease vigente (T6, R2).
+
+        ``defer_registration_reminder_for_meta_health_v1`` (20261128400000): ``diferido`` (una hora, sin gastar
+        reintentos), ``tarde`` (esa hora cae despues del evento: el caso cierra) o ``no_es_recordatorio`` (no la
+        toca). Se llama antes de reservar el intento.
+        """
+        operation = "registration_reminder_meta_health"
+        response = await self._request(
+            "POST",
+            "/rest/v1/rpc/defer_registration_reminder_for_meta_health_v1",
+            content=json.dumps(
+                {
+                    "p_action_id": action_id,
+                    "p_worker_id": worker_id,
+                    "p_lease_generation": lease_generation,
+                    "p_now": now,
+                    "p_brake": brake,
+                },
+                ensure_ascii=False,
+            ),
+        )
+        if response.status_code != 200:
+            raise SupabaseError(f"{operation}_failed: HTTP {response.status_code}")
+        rows = _response_rows(response, operation=operation)
+        if len(rows) != 1 or rows[0].get("outcome") not in REGISTRATION_REMINDER_HEALTH_OUTCOMES:
+            raise SupabaseError(f"{operation}_invalid_shape")
+        return str(rows[0]["outcome"])
 
     async def claim_conversation_reactivation(
         self,

@@ -324,7 +324,9 @@ expected_service_role(signature) as (
         -- 20261128200000: la reanudacion por la decision vista de una persona (E-577).
         ('public.resume_paused_conversation_by_operator_v1(bigint, text, integer, timestamp with time zone)'),
         -- 20261128300000: el cierre de la conversacion que Chatwoot resolvio (parte 3 de E-539).
-        ('public.close_resolved_conversation_v1(bigint, text, timestamp with time zone)')
+        ('public.close_resolved_conversation_v1(bigint, text, timestamp with time zone)'),
+        -- 20261128400000: el freno por salud del recordatorio de un registro (T6).
+        ('public.defer_registration_reminder_for_meta_health_v1(uuid, text, bigint, timestamp with time zone, text)')
 ),
 functions as (
     select

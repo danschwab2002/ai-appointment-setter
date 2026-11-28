@@ -163,7 +163,9 @@ if (JSON.stringify(names.slice(position + 1)) !== JSON.stringify(['2026110300090
     // La reanudacion por la decision vista de una persona (20261128200000, E-577).
     '20261128200000_operator_resume_attends_handoff_v1.sql',
     // El cierre de la conversacion que Chatwoot resolvio (20261128300000, parte 3 de E-539).
-    '20261128300000_close_resolved_conversation_v1.sql'])) {
+    '20261128300000_close_resolved_conversation_v1.sql',
+    // El recordatorio antes del evento de un registro (20261128400000, T6).
+    '20261128400000_own_forms_registration_reminder_v1.sql'])) {
   fail(`despues de ${MIGRATION} va solo la de las ramas del pago rechazado`, names.slice(position + 1));
 }
 const apply = async (file) => db.exec(readFileSync(file, 'utf8').replace(

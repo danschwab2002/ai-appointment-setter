@@ -82,6 +82,7 @@ from .flow_definition import (
     normalize_definition,
     due_anchor_max_minutes,
     parse_due_anchor,
+    parse_event_anchor,
     parse_duration,
     parse_flow_ref,
     parse_hour,
@@ -782,11 +783,15 @@ class NativeRuntime(InstanceRuntime):
     # 4.3 segunda parte (D-43.10): los cuatro flags del registro a un evento (OWN_FORMS_REGISTRATION_FLOW_ENABLED,
     # OWN_FORMS_ENABLED, FLOW_ENGINE_ENABLED y FLOW_ENGINE_NATIVE_INTENT_ENABLED), la confirmacion nativa.
     native_registration: bool = False
+    # T6 (4.3 parte 3, 20261128400000): OWN_FORMS_REGISTRATION_REMINDER_ENABLED con los cuatro del registro, el
+    # recordatorio antes del evento en el mismo flujo de la confirmacion.
+    native_registration_reminder: bool = False
 
     def __post_init__(self) -> None:
         super().__post_init__()
         if not isinstance(self.native_multitouch, bool) or not isinstance(self.native_personal_coupon, bool) \
-                or not isinstance(self.native_payment_slip, bool) or not isinstance(self.native_keyword, bool) or not isinstance(self.native_registration, bool):
+                or not isinstance(self.native_payment_slip, bool) or not isinstance(self.native_keyword, bool) or not isinstance(self.native_registration, bool) \
+                or not isinstance(self.native_registration_reminder, bool):
             raise ValueError("instance_runtime_invalid")
 
     def to_json(self) -> dict[str, Any]:
@@ -797,7 +802,9 @@ class NativeRuntime(InstanceRuntime):
                 "native_personal_coupon_enabled": self.native_personal_coupon,
                 "native_payment_slip_enabled": self.native_payment_slip,
                 **({"native_keyword_enabled": True} if self.native_keyword else {}),
-                **({"native_registration_enabled": True} if self.native_registration else {})}
+                **({"native_registration_enabled": True} if self.native_registration else {}),
+                # T6: native_registration_reminder_enabled solo prendido (apagado, /ready byte a byte el de hoy).
+                **({"native_registration_reminder_enabled": True} if self.native_registration_reminder else {})}
 
 
 def runtime_runs_multitouch(runtime: InstanceRuntime | None) -> bool:
@@ -818,6 +825,16 @@ def runtime_runs_payment_slip(runtime: InstanceRuntime | None) -> bool:
 def runtime_runs_registration(runtime: InstanceRuntime | None) -> bool:
     """Si el bridge confirma un registro a un evento (4.3, D-43.10); un runtime sin el dato, no."""
     return isinstance(runtime, NativeRuntime) and runtime.native_registration
+
+
+def runtime_runs_registration_reminder(runtime: InstanceRuntime | None) -> bool:
+    """Si el bridge manda el recordatorio antes del evento de un registro (T6); un runtime sin el dato, no.
+
+    El recordatorio es un toque nativo siguiente: sale con los toques siguientes (native_multitouch) y con el
+    registro prendidos, ademas de su flag.
+    """
+    return isinstance(runtime, NativeRuntime) and runtime.native_registration and runtime.native_multitouch \
+        and runtime.native_registration_reminder
 
 
 def runtime_runs_personal_coupon(runtime: InstanceRuntime | None) -> bool:
@@ -1147,6 +1164,10 @@ def _max_waits(steps: object, depth: int = 0) -> int | None:
             minutes = parse_duration(step["esperar"])
             if minutes is None:
                 minutes = due_anchor_max_minutes(step["esperar"])
+            if minutes is None and parse_event_anchor(step["esperar"]) is not None:
+                # T6: la espera anclada al evento compila a un minuto; el momento lo pone la base, y si cae
+                # despues de termina.vence el recordatorio no sale (..._after_expiry).
+                minutes = 1
             if minutes is None:
                 return None
             total += minutes
@@ -2433,6 +2454,8 @@ class _Run:
                                      payment_slip=runtime_runs_payment_slip(self.instance.runtime),
                                      keyword=runtime_runs_keyword(self.instance.runtime),
                                      registration=runtime_runs_registration(self.instance.runtime),
+                                     # T6 (20261128400000): el recordatorio antes del evento, solo con su flag.
+                                     registration_reminder=runtime_runs_registration_reminder(self.instance.runtime),
                                      # U4 (20261128100000): el texto fijo como tercera del seguimiento.
                                      literal=self.instance.literal_variables)
         if self.actor == "automation_expert" and f"{NOT_SUPPORTED}:{TOO_MANY_SENDS}" in codes:

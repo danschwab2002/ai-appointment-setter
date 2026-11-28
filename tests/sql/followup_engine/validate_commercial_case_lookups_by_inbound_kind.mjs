@@ -133,6 +133,8 @@ const DERIVED_FROM_MIGRATION = [
   '20261127500000_own_forms_registration_confirmation_v1.sql',
   // El texto fijo tercero del seguimiento (20261128100000, U4): exige la forma del silencio de 20261101000200.
   '20261128100000_flow_engine_native_silence_literal_v1.sql',
+  // El recordatorio antes del evento (20261128400000, T6): exige la entrada del registro de 20261127500000.
+  '20261128400000_own_forms_registration_reminder_v1.sql',
 ];
 for (const name of DERIVED_FROM_MIGRATION) {
   if (!MIGRATIONS.includes(name) || name <= MIGRATION) {

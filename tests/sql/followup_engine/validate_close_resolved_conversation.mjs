@@ -40,7 +40,11 @@ const fail = (error, detail) => {
   process.exit(1);
 };
 if (!names.includes(MIGRATION)) fail(`falta ${MIGRATION}`);
-if (names.at(-1) !== MIGRATION) fail(`${MIGRATION} tiene que ser la ultima`, names.slice(-3));
+// Despues va solo el recordatorio antes del evento de un registro (20261128400000, T6).
+if (JSON.stringify(names.slice(names.indexOf(MIGRATION) + 1))
+    !== JSON.stringify(['20261128400000_own_forms_registration_reminder_v1.sql'])) {
+  fail(`despues de ${MIGRATION} va solo la del recordatorio de T6`, names.slice(names.indexOf(MIGRATION) + 1));
+}
 
 const migrationSql = (name) => readFileSync(join(root, 'supabase/migrations', name), 'utf8')
   .replace(/create extension if not exists pgcrypto;/gi, '-- pgcrypto is built into PGlite');

@@ -45,7 +45,9 @@ const fail = (error, detail) => {
 if (!names.includes(MIGRATION)) fail(`falta ${MIGRATION}`);
 // Despues va solo el cierre de la conversacion que Chatwoot resolvio (20261128300000, parte 3 de E-539).
 if (JSON.stringify(names.slice(names.indexOf(MIGRATION) + 1))
-    !== JSON.stringify(['20261128300000_close_resolved_conversation_v1.sql'])) {
+    !== JSON.stringify(['20261128300000_close_resolved_conversation_v1.sql',
+                        // El recordatorio antes del evento de un registro (20261128400000, T6).
+                        '20261128400000_own_forms_registration_reminder_v1.sql'])) {
   fail(`despues de ${MIGRATION} va solo la de la parte 3 de E-539`, names.slice(names.indexOf(MIGRATION) + 1));
 }
 
