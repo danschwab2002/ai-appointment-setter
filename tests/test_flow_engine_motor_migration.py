@@ -238,6 +238,8 @@ def test_it_is_one_transaction_and_comes_before_the_bridge_reads() -> None:
         "20261128200000_operator_resume_attends_handoff_v1.sql",
         # El cierre de la conversacion que Chatwoot resolvio (20261128300000, parte 3 de E-539).
         "20261128300000_close_resolved_conversation_v1.sql",
+        # El recordatorio antes del evento de un registro (20261128400000, T6).
+        "20261128400000_own_forms_registration_reminder_v1.sql",
     ]
     later = (MIGRATIONS / names[position + 1]).read_text(encoding="utf-8")
     assert "create or replace" not in later.lower()

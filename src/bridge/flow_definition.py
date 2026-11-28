@@ -138,6 +138,14 @@ DUE_ANCHOR = "vencimiento"
 DUE_ANCHOR_KEYS = ("a_las", "dias_antes")
 DUE_ANCHOR_DAYS_BEFORE = (0, 1)
 FICHA_DUE_DAYS = 3
+# T6 (4.3 parte 3, 20261128400000): la espera anclada al evento de un registro,
+# ``esperar: {evento: {antes: <duracion>}}``, entre la confirmacion y el recordatorio. El momento real lo decide
+# la base al reevaluar (``evento.el`` en ``evento.zona`` menos ``antes``). ``antes`` va de 15 minutos a 72 horas
+# (D-REC.1).
+EVENT_ANCHOR = "evento"
+EVENT_ANCHOR_KEYS = ("antes",)
+EVENT_ANCHOR_MIN_MINUTES = 15
+EVENT_ANCHOR_MAX_MINUTES = 72 * 60
 LINKS = ("checkout", "ficha")
 CONDITION_DATA = ("ventana", "medio_de_pago", "tipo_de_rechazo", "rechazos", "descuento_previo")
 WINDOW_VALUES = ("abierta", "cerrada")
@@ -468,6 +476,29 @@ def parse_due_anchor(value: object) -> tuple[int, int] | None:
         return None
     hour = parse_hour(anchor.get("a_las"))
     return None if hour is None else (days, hour)
+
+
+def parse_event_anchor(value: object) -> int | None:
+    """Los minutos de ``antes`` de una espera anclada al evento de un registro, o None (T6, 20261128400000).
+
+    La forma es exacta: ``{evento: {antes: <duracion>}}``, sin otras claves, con ``antes`` de 15m a 72h.
+    """
+    if not isinstance(value, Mapping) or set(value) != {EVENT_ANCHOR}:
+        return None
+    anchor = value[EVENT_ANCHOR]
+    if not isinstance(anchor, Mapping) or set(anchor) != set(EVENT_ANCHOR_KEYS):
+        return None
+    minutes = parse_duration(anchor.get("antes"))
+    if minutes is None or not EVENT_ANCHOR_MIN_MINUTES <= minutes <= EVENT_ANCHOR_MAX_MINUTES:
+        return None
+    return minutes
+
+
+def is_registration_dispara(trigger: object) -> bool:
+    """``{evento: intencion, registro: <clave>}`` y nada mas, con la clave del esquema (4.3, D-43.6)."""
+    return (isinstance(trigger, Mapping) and set(trigger) == {"evento", REGISTRATION_KEY}
+            and trigger.get("evento") == "intencion" and isinstance(trigger.get(REGISTRATION_KEY), str)
+            and _REGISTRATION_EVENT.fullmatch(trigger[REGISTRATION_KEY]) is not None)
 
 
 def due_anchor_max_minutes(value: object) -> int | None:
@@ -1407,6 +1438,10 @@ def touch_times(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
                 # E-528 (P25-1): lo que sigue sale el dia del vencimiento de la ficha, no a una hora fija.
                 out.append({"paso": index + 1, "sigue": "depende_del_vencimiento"})
                 return out
+            if started and parse_event_anchor(step.get("esperar")) is not None:
+                # T6: lo que sigue sale antes del evento del flujo, no a una hora fija desde el primero.
+                out.append({"paso": index + 1, "sigue": "depende_del_evento"})
+                return out
             wait = parse_duration(step.get("esperar"))
             if wait is None:
                 return out
@@ -1603,12 +1638,18 @@ def _check_event(out: _Collector, definition: Mapping[str, Any]) -> None:
     y con un evento o un silencio ``evento`` no tiene a quien hablarle. Sin las dos claves no dice nada.
     """
     has_event = "evento" in definition
+    # T6 (20261128400000): un registro a un evento tambien declara la fecha de su evento, para el recordatorio.
+    registration = is_registration_dispara(definition.get("dispara"))
     if has_event:
         _add_problems(out, check_evento(definition["evento"]))
-        if audience_form(definition.get("dispara")) is None:
+        if audience_form(definition.get("dispara")) is None and not registration:
             out.add(INVALID_VALUE, ("evento",),
-                    reason="evento va solo con un envío por fecha, cada cierto tiempo o manual.")
+                    reason="evento va solo con un envío por fecha, cada cierto tiempo o manual, o con un registro.")
     for step, segments in _iter_steps(definition.get("pasos"), ("pasos",)):
+        if (step_type(step) == "esperar" and isinstance(step, Mapping)
+                and parse_event_anchor(step.get("esperar")) is not None and not (registration and has_event)):
+            out.add(INVALID_VALUE, segments + ("esperar",),
+                    reason="Esperar hasta antes del evento va solo en un registro con evento (el y zona).")
         variables = step.get("variables") if step_type(step) == "plantilla" else None
         if not isinstance(variables, list):
             continue
@@ -1719,9 +1760,11 @@ def _check_step(out: _Collector, step: object, segments: tuple[Segment, ...]) ->
         if isinstance(value, Mapping):
             # E-528 (P25-1): la espera anclada al vencimiento de la ficha (la regla 5 la deja solo con
             # ficha_impresa).
-            if parse_due_anchor(value) is None:
+            # T6 (20261128400000): o la espera anclada al evento de un registro (_check_event la deja solo ahi).
+            if parse_due_anchor(value) is None and parse_event_anchor(value) is None:
                 out.add(INVALID_VALUE, segments + ("esperar",),
-                        reason="Una espera anclada se escribe {vencimiento: {dias_antes: 0 o 1, a_las: \"HH:MM\"}}.")
+                        reason="Una espera anclada se escribe {vencimiento: {dias_antes: 0 o 1, a_las: \"HH:MM\"}}"
+                               " o, en un registro, {evento: {antes: <de 15m a 72h>}}.")
         else:
             _check_duration(out, value, segments + ("esperar",))
     elif kind == "plantilla":

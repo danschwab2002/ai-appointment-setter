@@ -398,6 +398,9 @@ PORTABLE_RUNTIME_BOOLEAN_CAPABILITIES = frozenset({
     # primer contacto comercial. Lo especifico (que formulario es de registro)
     # es de [[formularios_propios]]; por instancia, solo prenderlo.
     "own_forms_registration_flow_enabled",
+    # T6 (4.3 parte 3): el recordatorio antes del evento en el flujo de la confirmacion. Lo especifico (la fecha
+    # del evento, la antelacion, la plantilla) vive en el flujo; por instancia, solo prenderlo.
+    "own_forms_registration_reminder_enabled",
     "chatwoot_human_pause_enabled",
     # Levantar la pausa no depende del aliado: lo unico especifico es el id del
     # macro de Chatwoot, que ya es configuracion por runtime.
@@ -1319,6 +1322,10 @@ class Settings:
     # registro activo, la confirmacion no sale (fail-closed).
     own_forms_registration_meta_health_path: str | None = None
     own_forms_registration_meta_health_key: str | None = None
+    # T6 (4.3 parte 3, 20261128400000): el recordatorio antes del evento de un registro, en el mismo flujo de
+    # la confirmacion. Activo solo con los cuatro flags del registro y FLOW_ENGINE_NATIVE_MULTITOUCH_ENABLED (es
+    # un toque nativo siguiente); con alguno apagado, inerte. Apagado (el default), nada cambia.
+    own_forms_registration_reminder_enabled: bool = False
     precheckout_first_touch_enabled: bool = False
     precheckout_first_touch_token: str | None = None
     precheckout_delayed_first_touch_enabled: bool = False
@@ -1931,6 +1938,9 @@ class Settings:
         )
         own_forms_registration_meta_health_path = (
             os.getenv(FLOW_AUDIENCE_HEALTH_PATH_VARIABLE, "").strip() or None
+        )
+        own_forms_registration_reminder_enabled = (
+            os.getenv("OWN_FORMS_REGISTRATION_REMINDER_ENABLED", "false").lower() == "true"
         )
         own_forms_registration_meta_health_key = (
             os.getenv(FLOW_AUDIENCE_HEALTH_KEY_VARIABLE, "").strip() or None
@@ -2937,6 +2947,7 @@ class Settings:
             own_forms_registration_flow_enabled=own_forms_registration_flow_enabled,
             own_forms_registration_meta_health_path=own_forms_registration_meta_health_path,
             own_forms_registration_meta_health_key=own_forms_registration_meta_health_key,
+            own_forms_registration_reminder_enabled=own_forms_registration_reminder_enabled,
             precheckout_first_touch_enabled=precheckout_first_touch_enabled,
             precheckout_first_touch_token=precheckout_first_touch_token,
             precheckout_delayed_first_touch_enabled=(
@@ -4243,6 +4254,11 @@ def instance_runtime_from(
         ),
         # 4.3 (D-43.10): la confirmacion de un registro, solo con los cuatro flags del registro.
         native_registration=not _own_forms_registration_missing(settings),
+        # T6: el recordatorio antes del evento, con su flag, los del registro y los toques siguientes.
+        native_registration_reminder=(
+            settings.own_forms_registration_reminder_enabled
+            and not _own_forms_registration_reminder_missing(settings)
+        ),
     )
 
 
@@ -4301,6 +4317,18 @@ def _own_forms_registration_missing(settings: Settings) -> tuple[str, ...]:
         flow_engine_enabled=settings.flow_engine_enabled,
         native_intent_enabled=settings.flow_engine_native_intent_enabled,
     )
+
+
+def _own_forms_registration_reminder_missing(settings: Settings) -> tuple[str, ...]:
+    """Los flags que faltan para el recordatorio de T6 (ademas del suyo); vacio = activo.
+
+    Los cuatro del registro y FLOW_ENGINE_NATIVE_MULTITOUCH_ENABLED: el recordatorio es un toque nativo
+    siguiente, y sin los toques siguientes el bridge lo cierra sin mandar.
+    """
+    missing = _own_forms_registration_missing(settings)
+    if not settings.flow_engine_native_multitouch_enabled:
+        missing = (*missing, "FLOW_ENGINE_NATIVE_MULTITOUCH_ENABLED")
+    return missing
 
 
 def _validate_flow_engine_native_intent(settings: Settings) -> None:
@@ -5734,6 +5762,20 @@ def create_app(
                 if missing
                 else "confirma:"
                 + str(sum(form.is_registration for form in settings.instance_manifest.own_forms))
+                + (
+                    ""
+                    if settings.own_forms_registration_meta_health_path
+                    else ":sin_salud"
+                )
+            )
+        if settings.own_forms_registration_reminder_enabled:
+            # T6: solo con el flag; apagado, el payload no cambia. Sin el archivo de la salud de Meta, todo
+            # recordatorio se difiere hasta que no sirve (fail-closed): sin_salud.
+            reminder_missing = _own_forms_registration_reminder_missing(settings)
+            instance_readiness["own_forms_registration_reminder"] = (
+                "inerte:" + ",".join(reminder_missing)
+                if reminder_missing
+                else "recuerda"
                 + (
                     ""
                     if settings.own_forms_registration_meta_health_path
@@ -11677,6 +11719,20 @@ def create_app(
         # 4.4 (flow-audience-trigger-v1): la hora del evento de un paso con hora_evento sale de la definicion de
         # la version del flujo de audiencia. Sin el disparo por audiencia, ese paso cierra sin salir.
         durable_dispatcher.set_audience_event_reader(flow_audience.store.read_flow_definition)
+    if (
+        durable_dispatcher is not None
+        and settings.own_forms_registration_reminder_enabled
+        and not _own_forms_registration_reminder_missing(settings)
+    ):
+        # T6 (R2): el freno por salud del recordatorio. Sin el archivo, la lectura es None y frena (fail-closed).
+        durable_dispatcher.set_registration_reminder_health(
+            file_health_reader(
+                Path(settings.own_forms_registration_meta_health_path),
+                instance_key=settings.own_forms_registration_meta_health_key,
+            )
+            if settings.own_forms_registration_meta_health_path
+            else (lambda: None)
+        )
 
     # El masivo manejado por el AE: la base, la pagina y el motor. Todo el armado
     # vive en bulk_send_wiring; aca solo se crea. Apagado devuelve None.

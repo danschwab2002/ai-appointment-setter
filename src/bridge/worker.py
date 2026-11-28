@@ -114,6 +114,7 @@ from bridge.payment_slip_first_touch import (
 from bridge.flow_engine_runtime import READ_OK, FlowEngineRuntime
 from bridge.flow_audience import EVENT_HOUR_VARIABLE, audience_event, event_hour_text
 from bridge.flow_definition import TemplateLiteral
+from bridge.own_forms import registration_health_brake
 from bridge.flow_engine import (
     NATIVE_PAYMENT_SLIP_VARIABLES,
     NATIVE_TOUCH_STEP_PREFIX,
@@ -1203,6 +1204,10 @@ class DurableDispatcher:
         # 4.4 (flow-audience-trigger-v1): la definicion de la version de un flujo de audiencia, para la hora
         # del evento (hora_evento). None (FLOW_AUDIENCE_TRIGGERS_ENABLED apagado): ese paso cierra sin salir.
         self._audience_event_reader = audience_event_reader
+        # T6 (4.3 parte 3, 20261128400000): con OWN_FORMS_REGISTRATION_REMINDER_ENABLED, la lectura de la salud de
+        # Meta (el estado.json de meta_salud.py) para el freno del recordatorio antes del evento. None (el flag
+        # apagado): ninguna llamada nueva.
+        self._registration_reminder_health: Callable[[], Mapping[str, Any] | None] | None = None
         # flow-engine-v2 (E-065): la etiqueta cliente del paso etiquetar, por
         # un macro que solo la suma. Sin macro configurado, solo la nota.
         self._native_client_labeler = native_client_labeler
@@ -2921,6 +2926,71 @@ class DurableDispatcher:
         """4.4: la lectura de la definicion de un flujo de audiencia (la arma el disparo por audiencia)."""
         self._audience_event_reader = reader
 
+    def set_registration_reminder_health(self, reader: Callable[[], Mapping[str, Any] | None] | None) -> None:
+        """T6: la lectura de la salud de Meta para el recordatorio de un registro (la arma app con el flag)."""
+        self._registration_reminder_health = reader
+
+    async def _registration_reminder_braked(
+        self, *, action: ScheduledAction, decision: ReevaluationDecision, now: str
+    ) -> ReevaluationDecision | None:
+        """T6 (R2, D-REC.9): el freno por salud de Meta de un recordatorio, antes de reservar el intento.
+
+        Solo con el flag, y solo un toque nativo siguiente (``no_reply_review`` de una politica ``flujo:``): con la
+        salud frenando, la base lo difiere una hora sin gastar reintentos o, si esa hora cae despues del evento,
+        lo cierra (``defer_registration_reminder_for_meta_health_v1``); cualquier otra accion no la toca
+        (``no_es_recordatorio``) y sigue como hoy. Con la salud sana, ninguna llamada nueva. Devuelve la
+        decision que reemplaza a ``execute`` (no se reserva nada), o None para seguir.
+        """
+        if (
+            self._registration_reminder_health is None
+            or action.action_type != "no_reply_review"
+            or not action.policy_key.startswith(FLOW_ENGINE_POLICY_PREFIX)
+        ):
+            return None
+        current = datetime.fromisoformat(now) if isinstance(now, str) else now
+        try:
+            reading = self._registration_reminder_health()
+        except Exception as exc:  # noqa: BLE001 - una lectura rota frena, como sin lectura (fail-closed)
+            logger.warning("registration_reminder_health_read_failed error=%s", type(exc).__name__)
+            reading = None
+        brake = registration_health_brake(reading, now=current)
+        if brake is None:
+            return None
+        try:
+            outcome = await self._supabase.defer_registration_reminder_for_meta_health(
+                action_id=action.action_id,
+                worker_id=self._worker_id,
+                lease_generation=action.lease_generation,
+                now=now,
+                brake=brake,
+            )
+        except Exception as exc:  # noqa: BLE001 - sin la respuesta, no sale: la lease vence y se vuelve a mirar
+            # Fail-closed sin tocar la base: no se reserva intento, la accion queda con su lease hasta que vence
+            # (minutos) y el claim siguiente la vuelve a evaluar. El resto del despacho sigue.
+            logger.warning(
+                "registration_reminder_meta_health_unavailable action_id=%s error=%s",
+                action.action_id,
+                type(exc).__name__,
+            )
+            return replace(decision, decision="defer", reason_code="registration_reminder_meta_health_unavailable")
+        if outcome == "no_es_recordatorio":
+            return None
+        logger.warning(
+            "registration_reminder_meta_health action_id=%s brake=%s outcome=%s",
+            action.action_id,
+            brake,
+            outcome,
+        )
+        return replace(
+            decision,
+            decision="defer" if outcome == "diferido" else "cancel",
+            reason_code=(
+                "registration_reminder_meta_health"
+                if outcome == "diferido"
+                else "flow_engine_native_registration_reminder_late"
+            ),
+        )
+
     async def _native_event_hour(
         self, *, action: ScheduledAction, step_template: FlowEngineStepContext, buyer_phone: str | None
     ) -> str | _ApprovedTemplateComposition:
@@ -3213,6 +3283,11 @@ class DurableDispatcher:
             if decision.decision == "execute":
                 if action.action_type == "reconcile_delivery":
                     raise SupabaseError("reconcile_delivery_execute_forbidden")
+                # T6 (R2): el recordatorio de un registro con la salud de Meta frenando no reserva intento.
+                braked = await self._registration_reminder_braked(action=action, decision=decision, now=now)
+                if braked is not None:
+                    decisions.append(braked)
+                    continue
                 attempt = await self._supabase.reserve_followup_delivery_attempt(
                     action_id=action.action_id,
                     worker_id=self._worker_id,

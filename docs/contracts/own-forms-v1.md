@@ -91,6 +91,29 @@ usar_core = false                  # obligatorio con tipo = "registro" (D-43.5)
   - **D-43.10 · la regla 14.** Con los cuatro flags el bridge publica `native_registration_enabled: true` en el runtime de `/ready` y la regla 14 deja publicar el flujo; apagado, el runtime es el de hoy (la clave no aparece) y el flujo sigue «todavía no».
   - **D-43.11 · `/ready`.** Con los cuatro flags, `own_forms_registration: confirma:<formularios de registro>`, y `:sin_salud` al final si falta el archivo de la salud.
 
+## Recordatorio antes del evento (T6, propuesto el 2026-11-28)
+
+Migración `20261128400000_own_forms_registration_reminder_v1.sql`, detrás de `OWN_FORMS_REGISTRATION_REMINDER_ENABLED` (apagado), sin desplegar ni activar. Mapa: `2026-11-28-mapa-t6-recordatorio-antes-del-evento` (opción C).
+
+```yaml
+dispara: {evento: intencion, registro: clase-10-12}
+evento: {el: "2026-12-10T20:00", zona: America/Mexico_City}
+pasos:
+  - plantilla: <la confirmacion>
+  - esperar: {evento: {antes: "24h"}}   # de 15m a 72h
+  - plantilla: <el recordatorio>
+termina: {si: [compra], vence: 21d}     # sin contesta
+```
+
+- **D-T6.1 · un recordatorio.** La v1 lleva uno (dos envíos con la confirmación). El segundo recordatorio de D-REC.1 (1 h antes) queda para otra pieza: con dos, el que llega tarde tendría que saltar al siguiente sin mandar, y el motor encadena un paso solo cuando el anterior se acepta.
+- **D-T6.2 · el momento lo decide la base, sin gastar reintentos.** La espera compila a un minuto y el paso de la política lleva `registration_event_at` (UTC) y `registration_reminder_before_minutes`. La reevaluación difiere (`defer`, `registration_reminder_not_due`) hasta `evento - antes`, como difiere el horario: no reserva intento ni toca `execution_attempt_count`. No sale, y el caso cierra (`cancelled`), si `evento - antes` ya había pasado cuando se aceptó la confirmación (`flow_engine_native_registration_reminder_late`, D-REC.4), si faltaban menos de 2 h (`..._too_close`, D-REC.3), si cae después de `termina.vence` (`..._after_expiry`, D-REC.10) o con el evento pasado (`flow_engine_native_event_passed`). Fuera de horario se difiere al próximo horario, y si ese cae después del evento, `..._late` (D-REC.5).
+- **D-T6.3 · R1, contestar no lo corta.** La secuencia del registro con recordatorio es `followup_sequences.reason = 'registration_reminder'` (nueva), con la exención de la ficha en la reevaluación (`prospect_replied` no lo cancela). La ventana de 24 h cerrada y la conversación resuelta ya no frenaban un toque nativo siguiente (`approved_template`, 20261019000600), y por lo mismo la adopción de la conversación por el agente no lo cuenta como pendiente: la prueba lo fija, sin tocar `admit_portable_inbound_commercial_case_v1`.
+- **D-T6.4 · R3, el carrito no le gana (decisión de Dan del 28/11).** En un caso con recordatorio, `superseded_by_provider_event` (la intención clasificada como carrito o pago rechazado, o un caso `hotmart` abierto del producto) no lo cancela ni en la reevaluación ni en el arranque. Lo cortan la baja y la compra, y siguen los otros frenos del formulario: la conversación derivada (`precheckout_conversation_handoff`), la intención que ya no vive y el permiso perdido. Como `_portable_precheckout_stop_reason` sale en el carrito sin mirar la baja de Chatwoot ni la derivación, en ese caso las vuelve a mirar `_flow_engine_native_registration_reminder_late_stops` (privada). Una confirmación sola no cambia.
+- **D-T6.5 · R2, la salud de Meta.** Antes de reservar el intento del recordatorio, con la salud frenando (el veredicto de D-43.9), el bridge llama a `defer_registration_reminder_for_meta_health_v1` (solo `service_role`, con la lease): difiere una hora sin gastar reintentos o, si esa hora cae después del evento o del vencimiento, lo cierra (`..._late`). Con la salud sana, ninguna llamada nueva. Sin el archivo de la salud, frena (fail-closed). El aviso por SYS-007 de D-REC.9 queda para otra pieza.
+- **D-T6.6 · los flags.** El recordatorio es un toque nativo siguiente: corre con su flag, los cuatro del registro y `FLOW_ENGINE_NATIVE_MULTITOUCH_ENABLED`. Con su flag y alguno de los otros apagado, `/ready` dice `own_forms_registration_reminder: inerte:<los que faltan>`; con todos, `recuerda` (`:sin_salud` sin el archivo), y el runtime publica `native_registration_reminder_enabled: true`. Sin su flag, `/ready` y el runtime no cambian, y la regla 14 marca `engine_not_supported:recordatorio_registro`.
+- **D-T6.7 · ATT1.** No se prende en ATT1 (decisión de Dan del 28/11): un caso abierto hasta el evento frenaría el primer contacto comercial del legado de esa persona (`precheckout_contact_already_planned`).
+- **Lo que no hace todavía:** `hora_evento` en el recordatorio (la regla 14 la marca `variable_hora_evento`; el texto fijo de F4 sí entra), el segundo recordatorio, el aviso por SYS-007 y la cota estática de la regla 12 contra la antelación del registro (la base lo cierra con `..._after_expiry`).
+
 ## Riesgos y límites
 
 - La ruta es pública: la barrera es el origen, el campo trampa y el límite por IP y por teléfono. Un script que falsifique el `Origin` puede registrar una intención con consentimiento para un teléfono ajeno (el mismo riesgo del token del adaptador de GHL). Turnstile queda para una versión siguiente.

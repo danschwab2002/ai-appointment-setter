@@ -92,7 +92,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from slack_correlation.catalog import NotificationCommand
 
 from .flow_change_operator import OperatorInputError, validate_proposal
-from .flow_definition import LITERAL_KEY, InstanceRuntime, is_literal_variable
+from .flow_definition import LITERAL_KEY, InstanceRuntime, is_literal_variable, parse_event_anchor
 from .flow_validator import structural_changes
 from .review_theme import REVIEW_BUTTONS_CSS, REVIEW_SHELL_CSS
 
@@ -999,6 +999,10 @@ def _render_steps(steps: object, at: str, messages: Mapping[str, Mapping[str, An
         path = f"{at}/{index}"
         if "plantilla" in step:
             out += _message_bubble(messages.get(path), step)
+        elif "esperar" in step and parse_event_anchor(step.get("esperar")) is not None:
+            # T6: la espera anclada al evento de un registro, «hasta 24 horas antes del evento».
+            before = _duration(step["esperar"]["evento"]["antes"])
+            out += f'<div class="event">Espera hasta {before} antes del evento</div>'
         elif "esperar" in step:
             out += f'<div class="event">Espera {_duration(step.get("esperar"))}</div>'
         elif "etiquetar" in step:
@@ -1135,6 +1139,10 @@ def _native_touches_lines(touches: object) -> str:
             label = f"Camino {_esc(touch['camino'])}, mensaje {_esc(touch['toque'])}"
         if isinstance(touch.get("espera"), str):
             label += f" ({_duration(touch['espera'])} después)"
+        before_event = touch.get("espera_evento")
+        if isinstance(before_event, Mapping) and isinstance(before_event.get("antes"), str):
+            # T6: el recordatorio de un registro sale antes del evento del flujo.
+            label += f" ({_duration(before_event['antes'])} antes del evento)"
         anchor = touch.get("espera_vencimiento")
         if isinstance(anchor, Mapping) and anchor.get("dias_antes") in (0, 1):
             day = "el día que vence la ficha" if anchor["dias_antes"] == 0 else "el día antes de que venza la ficha"

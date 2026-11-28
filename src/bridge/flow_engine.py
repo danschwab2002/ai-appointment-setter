@@ -73,6 +73,7 @@ from .flow_definition import (
     is_pool,
     parse_due_anchor,
     parse_duration,
+    parse_event_anchor,
     parse_flow_ref,
     step_type,
     trigger_of,
@@ -82,7 +83,7 @@ from .flow_policy import STEPS_BY_LEGACY_KIND
 from .flow_schedule import DEFAULT_ZONE, LAST_MINUTE, Franja, franja_of, is_open, next_open
 
 __all__ = [
-    "ENGINE_CAPABILITIES_NATIVE", "ENGINE_CAPABILITIES_NATIVE_AUDIENCE", "ENGINE_CAPABILITIES_NATIVE_KEYWORD", "NATIVE_KEYWORD_TRIGGER", "NATIVE_KEYWORD_VARIABLES", "NATIVE_AUDIENCE_FORMS", "NATIVE_AUDIENCE_VARIABLES", "NATIVE_AUDIENCE_PERMISSIONS", "NATIVE_AUDIENCE_TRIGGER", "ENGINE_CAPABILITIES_NATIVE_MULTITOUCH", "ENGINE_CAPABILITIES_NATIVE_PAYMENT_FAILURE", "ENGINE_CAPABILITIES_NATIVE_CART_MULTITOUCH", "NATIVE_COUPON_FIRST_VARIABLES", "NATIVE_COUPON_NEXT_VARIABLES", "NATIVE_MAX_PERSONAL_COUPONS", "NATIVE_PERSONAL_COUPON_BUTTON", "NATIVE_PERSONAL_COUPON_TRIGGERS", "NATIVE_MULTITOUCH_TRIGGERS", "NATIVE_TOUCH_STEP_PREFIX", "ENGINE_CAPABILITIES_NATIVE_SILENCE", "ENGINE_CAPABILITIES_NATIVE_REGISTRATION", "REGISTRATION_TRIGGER", "is_registration_trigger", "ENGINE_CAPABILITIES_V1", "LEGACY_REASON_PARAMETERS", "NATIVE_CAPABILITIES_BY_TRIGGER", "ENGINE_CAPABILITIES_NATIVE_PAYMENT_SLIP", "NATIVE_PAYMENT_SLIP_DUE_ANCHORS", "NATIVE_PAYMENT_SLIP_TRIGGER", "NATIVE_PAYMENT_SLIP_VARIABLES", "NATIVE_SILENCE_TRIGGER", "LEGACY_REASON_TO_MOTIVO", "PREVIEW_CAPABILITIES", "PROPOSED_TO_CONTRACT_OWNER",
+    "ENGINE_CAPABILITIES_NATIVE", "ENGINE_CAPABILITIES_NATIVE_AUDIENCE", "ENGINE_CAPABILITIES_NATIVE_KEYWORD", "NATIVE_KEYWORD_TRIGGER", "NATIVE_KEYWORD_VARIABLES", "NATIVE_AUDIENCE_FORMS", "NATIVE_AUDIENCE_VARIABLES", "NATIVE_AUDIENCE_PERMISSIONS", "NATIVE_AUDIENCE_TRIGGER", "ENGINE_CAPABILITIES_NATIVE_MULTITOUCH", "ENGINE_CAPABILITIES_NATIVE_PAYMENT_FAILURE", "ENGINE_CAPABILITIES_NATIVE_CART_MULTITOUCH", "NATIVE_COUPON_FIRST_VARIABLES", "NATIVE_COUPON_NEXT_VARIABLES", "NATIVE_MAX_PERSONAL_COUPONS", "NATIVE_PERSONAL_COUPON_BUTTON", "NATIVE_PERSONAL_COUPON_TRIGGERS", "NATIVE_MULTITOUCH_TRIGGERS", "NATIVE_TOUCH_STEP_PREFIX", "ENGINE_CAPABILITIES_NATIVE_SILENCE", "ENGINE_CAPABILITIES_NATIVE_REGISTRATION", "ENGINE_CAPABILITIES_NATIVE_REGISTRATION_REMINDER", "REGISTRATION_TRIGGER", "is_registration_reminder", "is_registration_trigger", "ENGINE_CAPABILITIES_V1", "LEGACY_REASON_PARAMETERS", "NATIVE_CAPABILITIES_BY_TRIGGER", "ENGINE_CAPABILITIES_NATIVE_PAYMENT_SLIP", "NATIVE_PAYMENT_SLIP_DUE_ANCHORS", "NATIVE_PAYMENT_SLIP_TRIGGER", "NATIVE_PAYMENT_SLIP_VARIABLES", "NATIVE_SILENCE_TRIGGER", "LEGACY_REASON_TO_MOTIVO", "PREVIEW_CAPABILITIES", "PROPOSED_TO_CONTRACT_OWNER",
     "BolsaLedger", "ControlLine", "Eligible", "EngineCapabilities", "EngineFlow", "Firing", "FlowRef",
     "GateDecision", "GateFacts", "PersonView", "Plan", "PlanInvalid", "PlanNotSupported", "PlannedStep",
     "RunView", "StartDecision", "evaluate_gate", "first_eligible", "legacy_motivo", "native_audience_form", "native_not_supported", "native_payment_failure_branches", "native_payment_failure_paths", "native_trigger_key", "native_variables_fit", "is_native_personal_coupon_button", "not_supported", "plan_start",
@@ -476,6 +477,16 @@ ENGINE_CAPABILITIES_NATIVE_REGISTRATION = dataclasses.replace(
     ENGINE_CAPABILITIES_NATIVE,
     triggers=ENGINE_CAPABILITIES_NATIVE.triggers | {REGISTRATION_TRIGGER},
 )
+# T6 (4.3 parte 3, 20261128400000): la confirmacion y su recordatorio antes del evento. Dos envios (la
+# confirmacion y el recordatorio), la espera anclada al evento en el medio, nombre y producto (y el texto fijo),
+# sin boton y solo la salida compra (D-REC.7: contestar no corta el recordatorio). La forma exacta la mira
+# ``_native_registration_reminder_not_supported``; la base dice lo mismo (``_flow_engine_native_registration_
+# reminder``). Solo con ``registration_reminder`` (OWN_FORMS_REGISTRATION_REMINDER_ENABLED y los del registro).
+ENGINE_CAPABILITIES_NATIVE_REGISTRATION_REMINDER = dataclasses.replace(
+    ENGINE_CAPABILITIES_NATIVE_REGISTRATION,
+    max_sends_per_path=2,
+    waits_between_sends=True,
+)
 NATIVE_CAPABILITIES_BY_TRIGGER: Mapping[str, EngineCapabilities] = MappingProxyType({
     **{event: ENGINE_CAPABILITIES_NATIVE for event in sorted(ENGINE_CAPABILITIES_NATIVE.triggers)},
     **{event: ENGINE_CAPABILITIES_NATIVE_MULTITOUCH for event in sorted(NATIVE_MULTITOUCH_TRIGGERS)},
@@ -592,6 +603,45 @@ def is_registration_trigger(trigger: object) -> bool:
         and isinstance(trigger.get(REGISTRATION_KEY), str)
         and REGISTRATION_EVENT.fullmatch(trigger[REGISTRATION_KEY]) is not None
     )
+
+
+def is_registration_reminder(definition: Mapping[str, Any]) -> bool:
+    """Si la definicion es un registro con ``evento`` o con una espera anclada al evento (T6, 20261128400000).
+
+    No dice si la forma es la que el motor ejecuta (eso lo mira ``_native_registration_reminder_not_supported``):
+    dice que la definicion pide el recordatorio. Es la misma condicion con la que la base entra a su forma.
+    """
+    if not is_registration_trigger(definition.get("dispara")):
+        return False
+    if "evento" in definition:
+        return True
+    steps = definition.get("pasos")
+    return isinstance(steps, list) and any(
+        step_type(step) == "esperar" and isinstance(step, Mapping) and isinstance(step.get("esperar"), Mapping)
+        and "evento" in step["esperar"] for step in steps)
+
+
+def _native_registration_reminder_not_supported(definition: Mapping[str, Any], add: Callable[[str], None]) -> None:
+    """La forma del recordatorio (T6, 20261128400000): confirmacion, espera anclada al evento, recordatorio.
+
+    Exactamente tres pasos: una plantilla, ``{esperar: {evento: {antes}}}`` con ``antes`` de 15m a 72h, y otra
+    plantilla; ningun boton; ``evento`` con ``el`` y ``zona`` (la regla 1 mira su forma); y sin la salida
+    contesta (D-REC.7). Lo mismo que ``_flow_engine_native_registration_reminder`` de la base.
+    """
+    steps = definition.get("pasos")
+    shaped = (isinstance(steps, list) and len(steps) == 3
+              and step_type(steps[0]) == "plantilla" and step_type(steps[2]) == "plantilla"
+              and step_type(steps[1]) == "esperar" and isinstance(steps[1], Mapping)
+              and set(steps[1]) == {"esperar"} and parse_event_anchor(steps[1].get("esperar")) is not None
+              and all(isinstance(steps[i], Mapping) and isinstance(steps[i].get("plantilla"), str)
+                      and set(steps[i]) <= {"plantilla", "idioma", "variables"} for i in (0, 2)))
+    event = definition.get("evento")
+    if not shaped or not isinstance(event, Mapping) or set(event) != {"el", "zona"}:
+        add(f"{NOT_SUPPORTED}:recordatorio_registro")
+    ends = definition.get("termina")
+    exits = ends.get("si") if isinstance(ends, Mapping) else None
+    if isinstance(exits, list) and "contesta" in exits:
+        add(f"{NOT_SUPPORTED}:recordatorio_registro")
 
 
 def native_trigger_key(definition: Mapping[str, Any], *, audience: bool = False,
@@ -925,7 +975,7 @@ def _native_payment_slip_not_supported(definition: Mapping[str, Any], add: Calla
 
 def native_not_supported(definition: Mapping[str, Any], *, audience: bool = False,
                          payment_slip: bool = False, keyword: bool = False, registration: bool = False,
-                         literal: bool = False) -> tuple[str, ...]:
+                         literal: bool = False, registration_reminder: bool = False) -> tuple[str, ...]:
     """Lo que el motor nativo no ejecuta de una definicion, en orden; vacio si la ejecuta.
 
     Es la regla 14 de un flujo nativo (flow-engine-v2 §9): lo que la base mira al abrirlo y al admitirlo
@@ -963,6 +1013,11 @@ def native_not_supported(definition: Mapping[str, Any], *, audience: bool = Fals
     un texto fijo como tercera variable (``ENGINE_CAPABILITIES_NATIVE_SILENCE_LITERAL`` e
     ``is_followup_literal_variables``); sin el, ``variable_texto`` y ``variables_seguimiento`` como antes. Los
     demas disparadores no cambian: sus capacidades ya traen el texto fijo (F4).
+
+    ``registration_reminder`` (T6, 20261128400000) es OWN_FORMS_REGISTRATION_REMINDER_ENABLED con los flags del
+    registro: con el, un registro con ``evento`` o con la espera anclada al evento tiene las capacidades de
+    ``ENGINE_CAPABILITIES_NATIVE_REGISTRATION_REMINDER`` y la forma de ``_native_registration_reminder_not_supported``;
+    sin el, ``recordatorio_registro`` (y lo que ya decian las capacidades de una sola confirmacion).
     """
     found: list[str] = []
 
@@ -979,6 +1034,13 @@ def native_not_supported(definition: Mapping[str, Any], *, audience: bool = Fals
     if key == NATIVE_SILENCE_TRIGGER and literal:
         # U4: el texto fijo como tercera variable del seguimiento (la forma la mira _native_silence_not_supported).
         capabilities = ENGINE_CAPABILITIES_NATIVE_SILENCE_LITERAL
+    reminder = key == REGISTRATION_TRIGGER and is_registration_reminder(definition)
+    if reminder and registration_reminder:
+        # T6: la confirmacion y su recordatorio (la forma la mira _native_registration_reminder_not_supported).
+        capabilities = ENGINE_CAPABILITIES_NATIVE_REGISTRATION_REMINDER
+    elif reminder:
+        # T6: sin el flag del recordatorio, «todavia no» (la base tampoco lo abre sin la forma exacta).
+        add(f"{NOT_SUPPORTED}:recordatorio_registro")
     entry = definition.get("entra")
     permission = entry.get("permiso") if isinstance(entry, Mapping) else None
     if key == NATIVE_AUDIENCE_TRIGGER:
@@ -1019,6 +1081,8 @@ def native_not_supported(definition: Mapping[str, Any], *, audience: bool = Fals
         _native_payment_slip_not_supported(definition, add)
     else:
         _native_personal_coupon_not_supported(definition, key, add)
+    if reminder and registration_reminder:
+        _native_registration_reminder_not_supported(definition, add)
     return tuple(found)
 
 
