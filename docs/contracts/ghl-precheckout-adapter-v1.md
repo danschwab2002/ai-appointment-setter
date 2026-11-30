@@ -137,7 +137,7 @@ Hay dos capturas del 2026-09-29, anonimizadas, en `tests/fixtures/ghl/`. Cada un
 | `id` | aleatorio | ULID nuevo en cada traducción (`generate_issuance_ulid`). No sale de ningún campo de GHL: ver [Reintentos](#reintentos) |
 | `event`, `version` | fijos | `lead.precheckout`, `1.1.0` |
 | `created_at` | reloj del bridge | Momento de la traducción, en UTC con `Z` |
-| `source.system` | fijo | `landing` (lo exigen el parser y la RPC; la procedencia GHL queda solo en el log) |
+| `source.system` | fijo | `landing` (lo exigen el parser y la RPC). La procedencia no va en el evento: desde el 30/11 (propuesto) el payload canónico que guarda la base lleva `source.ingress = ghl_adapter:<formulario>`, y el de un formulario propio `own_form:<clave>` (`own-forms-v1`, «Procedencia») |
 | `source.site`, `source.landing_id` | `attributionSource.url`; en modo `activo`, el formulario declarado en `landing_por_formulario` ([arriba](#la-landing-de-un-formulario-declarado-140)) | Host en minúsculas y ruta, sin query ni fragmento, comparados exactos contra `[[hotmart.ofertas]]` con una barra final tolerada de los dos lados (en la URL del envío y en la `url` de la oferta, que el manifiesto acepta con barra). Sin coincidencia: `422 ghl_landing_unknown`; más de una: `422 ghl_landing_ambiguous` |
 | `source.page_url` | la oferta resuelta | `https://<host><ruta>` de la oferta del manifiesto: la query del envío (`?test=yes`, UTM) no pasa |
 | `source.aliado` | manifiesto | `instancia.marca` |

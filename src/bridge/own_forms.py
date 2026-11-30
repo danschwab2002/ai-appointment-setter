@@ -186,6 +186,18 @@ def hotmart_checkout_url(
     return f"https://pay.hotmart.com/{config.product_hotlink}?{urlencode(params)}"
 
 
+def fallback_checkout_url(config: CommercialAllyConfig, landing: OfferLanding) -> str:
+    """El checkout de la oferta del formulario, sin contacto ni atribucion.
+
+    A del 30/11: va en la configuracion de ``embed.js`` para que, fuera de una
+    pagina del core y sin respuesta util del bridge, la persona llegue igual a
+    Hotmart. El navegador le suma lo que escribio y la atribucion de la pagina.
+    """
+
+    params = [("off", landing.offer_code), ("checkoutMode", _HOTMART_CHECKOUT_MODE)]
+    return f"https://pay.hotmart.com/{config.product_hotlink}?{urlencode(params)}"
+
+
 def translate_own_form_submission(
     submission: OwnFormSubmission,
     *,
@@ -459,8 +471,14 @@ def effective_countries(form: object) -> tuple[str, ...]:
     return (default, *DEFAULT_COUNTRIES)
 
 
-def render_embed_js(form: object, *, submit_url: str) -> str:
-    """``embed.js`` con la configuracion del formulario inyectada."""
+def render_embed_js(
+    form: object, *, submit_url: str, fallback_checkout: str | None = None
+) -> str:
+    """``embed.js`` con la configuracion del formulario inyectada.
+
+    ``fallback_checkout`` (``fallback_checkout_url``) y ``gracias_url`` son a
+    donde sigue la persona si el bridge no contesta 2xx (A del 30/11).
+    """
 
     config = {
         "clave": form.key,  # type: ignore[attr-defined]
@@ -481,6 +499,8 @@ def render_embed_js(form: object, *, submit_url: str) -> str:
         },
         "css": _asset("form.css"),
         "usar_core": form.use_core,  # type: ignore[attr-defined]
+        "gracias_url": form.thanks_url,  # type: ignore[attr-defined]
+        "checkout_respaldo": fallback_checkout,
     }
     # Seguro dentro de un <script>: sin "</" ni separadores de linea de JS.
     payload = (

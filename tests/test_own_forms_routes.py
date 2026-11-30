@@ -9,6 +9,7 @@ admision que usa el adaptador de GHL.
 from __future__ import annotations
 
 import asyncio
+import logging
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -281,3 +282,94 @@ def test_ready_reports_the_forms_only_with_the_flag() -> None:
     off, _ = _run(_request("GET", "/ready", settings=_settings(own_forms_enabled=False)))
     assert on.json().get("own_forms") == "enabled:1", on.text
     assert "own_forms" not in off.json()
+
+
+# ------------------------------------------------- A y C del 30/11 (camino y salida)
+
+
+def test_submission_says_it_came_from_this_own_form_and_the_event_stays_1_1_0() -> None:
+    from bridge.lead_precheckout import parse_lead_precheckout
+
+    response, fake = _submit()
+    assert response.status_code == 200
+    call = fake.calls[0]
+    assert call["canonical_payload"]["source"]["ingress"] == "own_form:att1-org-b"
+    # El evento crudo no lleva la procedencia y sigue validando como lead.precheckout 1.1.0.
+    assert "ingress" not in call["raw_payload"]["source"]
+    config = next(
+        c
+        for c in MANIFEST.to_commercial_ally_configs()
+        if any(item.landing_id == "alimenta-tu-tiroides" for item in c.offer_landings)
+    )
+    parsed = parse_lead_precheckout(call["raw_payload"], config=config)
+    assert parsed is not None and parsed.ingress is None
+
+
+def _own_form_lines(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if r.getMessage().startswith("own_form outcome=")]
+
+
+def test_received_line_is_a_warning_so_it_reaches_the_container(caplog) -> None:
+    caplog.set_level(logging.WARNING, logger="bridge.app")
+    response, _ = _submit()
+    assert response.status_code == 200
+    (line,) = _own_form_lines(caplog)
+    assert line.levelno == logging.WARNING
+    message = line.getMessage()
+    assert message.startswith("own_form outcome=received status=200 reason=- form=att1-org-b ")
+    assert BUYER["email"] not in message and BUYER["phone"] not in message
+    assert BUYER["name"] not in message
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "status", "reason"),
+    [
+        ({"origin": "https://evil.example"}, 403, "origin"),
+        ({"body": _body(telefono="+52123")}, 422, "telefono"),
+        ({"fake": _PortableFake(fail=True)}, 503, "persist"),
+    ],
+)
+def test_each_refusal_has_one_stable_line(caplog, kwargs, status, reason) -> None:
+    caplog.set_level(logging.WARNING, logger="bridge.app")
+    body = kwargs.pop("body", None)
+    response, _ = _submit(body, **kwargs)
+    assert response.status_code == status
+    (line,) = _own_form_lines(caplog)
+    outcome = "error" if status == 503 else "rejected"
+    assert line.getMessage().startswith(
+        f"own_form outcome={outcome} status={status} reason={reason} form=att1-org-b"
+    )
+
+
+def test_refusals_after_the_translation_carry_the_checkout_link() -> None:
+    # A: el bridge ya armo el link; el embed.js lo usa para llevar a la persona igual.
+    response, fake = _submit(fake=_PortableFake(fail=True))
+    assert response.status_code == 503
+    assert response.json()["checkout_url"].startswith(
+        "https://pay.hotmart.com/D98014973Y?off=bmaztyhg&checkoutMode=10&"
+    )
+
+    async def scenario():
+        client, _ = _client()
+        async with client:
+            for _ in range(4):
+                reply = await client.post(
+                    "/f/att1-org-b/enviar",
+                    content=json.dumps(_body()),
+                    headers={"Content-Type": "application/json", "Origin": ORIGIN},
+                )
+        return reply
+
+    limited = _run(scenario())
+    assert limited.status_code == 429
+    assert limited.json()["detail"] == {"codigo": "limite"}
+    assert limited.json()["checkout_url"].startswith("https://pay.hotmart.com/D98014973Y?off=bmaztyhg&")
+
+
+def test_served_embed_carries_the_fallback_checkout_of_its_offer() -> None:
+    script, _ = _run(_request("GET", "/f/att1-org-b/embed.js"))
+    assert (
+        '"checkout_respaldo": "https://pay.hotmart.com/D98014973Y?off=bmaztyhg&checkoutMode=10"'
+        in script.text
+    )
+    assert '"gracias_url": null' in script.text

@@ -55,11 +55,25 @@ Respuestas:
 | 429 | `limite` | más de 10 envíos por IP en 10 minutos o 3 por teléfono en una hora (en memoria, por proceso) |
 | 503 | `no_disponible` | la base no responde |
 
+Ningún rechazo deja a la persona sin checkout (A del 30/11, propuesto): `embed.js` sigue igual (abajo). Cuando el bridge ya armó el link (el 429 por teléfono, el 422 `telefono` de la validación final y los 503), el rechazo lo trae en `checkout_url`, al lado de `detail`. La intención no se guarda en ningún rechazo.
+
+**Log (C del 30/11, propuesto).** Una línea por envío, siempre como WARNING (el bridge no configura logging y bajo uvicorn solo los warnings llegan a la salida del contenedor), con el mismo arranque para contarla con un grep:
+
+```
+own_form outcome=<received|duplicate|conflict|honeypot|rejected|error> status=<código> reason=<motivo|-> form=<clave> [...]
+```
+
+Motivos: `origin`, `content_type`, `ip_limit`, `too_large`, `invalid_json`, `nombre`, `email`, `telefono`, `phone_limit`, `translation_rejected` (rechazos) y `supabase`, `persist` (errores). Un envío que entró agrega `delivery_id`, `landing`, `offer`, `phone_region`, `has_utm` y `has_fbclid`; nunca el nombre, el correo ni el teléfono. La copia a un webhook va en otra línea, `own_form_webhook outcome=sent|failed`.
+
+**Procedencia (C del 30/11, propuesto).** El payload canónico que guarda la base (`precheckout_submissions.canonical_payload`) lleva `source.ingress = own_form:<clave>`; el del adaptador de GHL, `ghl_adapter:<formulario>`. El evento crudo (`raw_payload`) es el `lead.precheckout` 1.1.0 de siempre, sin la clave: el contrato no cambia, y la base solo lee rutas del canónico. Así se separan los dos caminos, y dos formularios propios de la misma landing (en ATT1, `att1-org-a` y `att1-org-b`, los dos con la oferta `bmaztyhg`, porque el producto admite una landing por oferta), con `canonical_payload #>> '{source,ingress}'`. Los envíos de antes no tienen la clave.
+
 Después de responder, si el formulario declara `webhooks`, el bridge les manda en segundo plano, un intento cada uno, `{"event": "own_form.submitted", "version": "1", "form", "created_at", "contact", "landing", "offer", "attribution", "consent"}`.
 
 ## En el navegador
 
 `embed.js` valida, manda el envío y con un 200 dispara `setter-form:enviado` en el contenedor. Si la página es del core de Lancemos (`window.superpowers.formSubmitted`) y `usar_core` no es `false`, le entrega el contacto al core, que arma el checkout con todo su tracking (incluidos `src` de VTurb y `_gl` de GA4), igual que hoy con el formulario de GHL. Si no, va a `gracias_url` o a `checkout_url`. En el core, la landing se configura con `form: 'propio'`.
+
+**El checkout no depende del bridge (A del 30/11, propuesto).** Si el envío no da 2xx (403, 404, 413, 415, 422, 429, 5xx), falla la red o pasan 5 s sin respuesta, `embed.js` dispara `setter-form:sin-registro` (con el código, 0 si no hubo respuesta) y la persona sigue igual que con un 2xx: en una página del core, el core arma el checkout con lo que escribió; si no, va a `gracias_url`, al `checkout_url` del rechazo o al link que arma el navegador con `checkout_respaldo` (el checkout de la oferta, `off` y `checkoutMode=10`, que el bridge pone en la configuración del script) más nombre, correo, teléfono (`phone`, `phoneac`, `phonenumber`), las UTM, `sck` y `src` de la URL de la página y el `fbclid` de la URL o de `_fbc`. Un 422 con `mensaje` (el teléfono que el servidor no acepta) se muestra como aviso 2,5 s y después sigue. Una respuesta que llega después de los 5 s se ignora. La validación del navegador (nombre de 2 letras, correo con `@`, teléfono de 6 a 15 dígitos) sigue pidiendo corregir antes de enviar. Un formulario de registro nunca va a Hotmart: sigue a su `gracias_url`.
 
 ## Activación
 
@@ -117,6 +131,7 @@ termina: {si: [compra], vence: 21d}     # sin contesta
 ## Riesgos y límites
 
 - La ruta es pública: la barrera es el origen, el campo trampa y el límite por IP y por teléfono. Un script que falsifique el `Origin` puede registrar una intención con consentimiento para un teléfono ajeno (el mismo riesgo del token del adaptador de GHL). Turnstile queda para una versión siguiente.
-- El límite es en memoria: se reinicia con el bridge.
+- El límite es en memoria: se reinicia con el bridge. Pasarlo no frena la compra (A del 30/11): no se guarda la intención.
+- Con el bridge caído o rechazando, la venta sigue pero el recuperador no ve a esa persona: el motivo queda en la línea `own_form outcome=` (o, sin respuesta del bridge, en ningún lado: solo el `setter-form:sin-registro` de la página).
 - **La simulación de un flujo comercial de `intencion` todavía cuenta los registros.** La simulación de un flujo de registro (`dispara: {evento: intencion, registro: <evento>}`) no cuenta nada y no comparte el evento con los comerciales (deuda de #532, `flow-change-cycle-v1`). Al revés no: la de un `nuevo`, `prender` o `version` de un flujo comercial de `intencion` cuenta con `read_flow_engine_native_trigger_counts_v1` todos los formularios consentidos del producto, también los de registro, porque la base no sabe qué envío es de un registro (la clave del evento la manda el bridge, D-43.6). Con registros en el mismo producto (el mismo funnel), el número es un máximo. Separarlos pide que la base guarde la clave del evento con el envío.
 - La página propia no dispara pixel; el embebible tampoco (lo dispara la página que lo aloja).

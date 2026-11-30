@@ -12,6 +12,11 @@ Cada tag `vX.Y.Z` publica tres imágenes en GHCR con ese tag: `ghcr.io/danschwab
 
 Lo que ya está en `main` y todavía no tiene versión. El número se elige al publicar.
 
+### Cambiado
+
+- **El checkout de un formulario propio no depende del bridge (A del 30/11, `own-forms-v1`).** Si el envío no da 2xx (403, 404, 422, 429, 5xx), falla la red o pasan 5 s, `embed.js` lleva a la persona igual: en una página del core le pasa el contacto al core (lo mismo que con un 2xx); si no, va a `gracias_url`, al `checkout_url` que trae el rechazo o al link que arma con `checkout_respaldo` (nuevo en la configuración del script) y lo que escribió. El teléfono que el servidor no acepta se avisa 2,5 s y después sigue; pasarse de los límites por teléfono o IP no guarda la intención pero no frena la compra. Antes, cualquiera de esos casos dejaba a la persona en la página con un error. No hay flag: cambia con la imagen, y solo donde `OWN_FORMS_ENABLED` está prendido. **Quien actualiza:** nada.
+- **Cada envío de un formulario propio dice por dónde entró, y su línea de log se ve (C del 30/11).** El payload canónico que guarda la base lleva `source.ingress = own_form:<clave>` (y el del adaptador de GHL, `ghl_adapter:<formulario>`); el evento `lead.precheckout` 1.1.0 no cambia. La línea `own_form outcome=<o> status=<n> reason=<r> form=<clave>` sale siempre como WARNING, también cuando el envío entra (antes era INFO y no llegaba al contenedor). La copia a un webhook pasa a `own_form_webhook outcome=…`. **Quien actualiza:** nada; quien cuente líneas del log, contar `own_form outcome=`.
+
 ## [1.45.0] - 2026-11-28
 
 Una menor sobre la 1.44.0, con 2 PR (#540 y #542) y 2 migraciones. **Resolver en Chatwoot cierra la conversación del setter y libera al contacto** (parte 3 de E-539, #540) y **el recordatorio antes del evento de un formulario de registro** (T6, 4.3 parte 3, #542). **Llega apagado:** el cierre va detrás de `CHATWOOT_RESOLVED_CLOSE_ENABLED` y el recordatorio detrás de `OWN_FORMS_REGISTRATION_REMINDER_ENABLED`, que valen `false` por defecto.

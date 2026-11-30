@@ -84,6 +84,11 @@ class LeadPrecheckoutSubmission:
     dedupe_key: str
     marketing_optin: bool
     consent_copy_version: str
+    # Por que camino entro el envio (C del 30/11): ``own_form:<clave>`` o
+    # ``ghl_adapter:<formulario>``. No es del contrato lead.precheckout (el
+    # evento crudo no cambia): solo va en el ``source`` del payload canonico
+    # que guarda la base, y sin valor no aparece (los demas caminos, igual).
+    ingress: str | None = None
 
     @property
     def whatsapp_contact_authorized(self) -> bool:
@@ -109,6 +114,7 @@ class LeadPrecheckoutSubmission:
                 "landing_ref": self.landing_id,
                 "page_url": self.page_url,
                 "aliado": self.aliado,
+                **({"ingress": self.ingress} if self.ingress else {}),
             },
             "identity": {
                 "email": self.normalized_email,

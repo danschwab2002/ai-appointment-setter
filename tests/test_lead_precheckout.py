@@ -361,3 +361,15 @@ def test_observed_admission_uses_its_separate_atomic_rpc() -> None:
     body = observed["body"]
     assert isinstance(body, dict)
     assert body["p_external_submission_id"] == parsed.external_submission_id
+
+
+def test_ingress_goes_only_in_the_canonical_source_and_only_when_set() -> None:
+    # C del 30/11: sin procedencia, el canonico es el de siempre (sin la clave);
+    # con ella, va en source.ingress y nada mas cambia.
+    parsed = parse_lead_precheckout(_payload())
+    assert parsed is not None and parsed.ingress is None
+    plain = parsed.as_canonical_payload()
+    assert "ingress" not in plain["source"]
+    marked = replace(parsed, ingress="own_form:att1-org-b").as_canonical_payload()
+    assert marked["source"].pop("ingress") == "own_form:att1-org-b"
+    assert marked == plain
