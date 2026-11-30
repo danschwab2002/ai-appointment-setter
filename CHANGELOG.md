@@ -12,10 +12,24 @@ Cada tag `vX.Y.Z` publica tres imágenes en GHCR con ese tag: `ghcr.io/danschwab
 
 Lo que ya está en `main` y todavía no tiene versión. El número se elige al publicar.
 
+## [1.46.0] - 2026-11-30
+
+Una menor sobre la 1.45.0, con un PR (#545) y sin migraciones. **El checkout de un formulario propio deja de depender del bridge** y **cada envío de un formulario propio dice por dónde entró** (`source.ingress`), con su línea de log visible. Sin flag: cambia con la imagen, y solo donde `OWN_FORMS_ENABLED` está prendido.
+
 ### Cambiado
 
-- **El checkout de un formulario propio no depende del bridge (A del 30/11, `own-forms-v1`).** Si el envío no da 2xx (403, 404, 422, 429, 5xx), falla la red o pasan 5 s, `embed.js` lleva a la persona igual: en una página del core le pasa el contacto al core (lo mismo que con un 2xx); si no, va a `gracias_url`, al `checkout_url` que trae el rechazo o al link que arma con `checkout_respaldo` (nuevo en la configuración del script) y lo que escribió. El teléfono que el servidor no acepta se avisa 2,5 s y después sigue; pasarse de los límites por teléfono o IP no guarda la intención pero no frena la compra. Antes, cualquiera de esos casos dejaba a la persona en la página con un error. No hay flag: cambia con la imagen, y solo donde `OWN_FORMS_ENABLED` está prendido. **Quien actualiza:** nada.
-- **Cada envío de un formulario propio dice por dónde entró, y su línea de log se ve (C del 30/11).** El payload canónico que guarda la base lleva `source.ingress = own_form:<clave>` (y el del adaptador de GHL, `ghl_adapter:<formulario>`); el evento `lead.precheckout` 1.1.0 no cambia. La línea `own_form outcome=<o> status=<n> reason=<r> form=<clave>` sale siempre como WARNING, también cuando el envío entra (antes era INFO y no llegaba al contenedor). La copia a un webhook pasa a `own_form_webhook outcome=…`. **Quien actualiza:** nada; quien cuente líneas del log, contar `own_form outcome=`.
+- **El checkout de un formulario propio no depende del bridge (A del 30/11, `own-forms-v1`) (#545).** Si el envío no da 2xx (403, 404, 422, 429, 5xx), falla la red o pasan 5 s, `embed.js` lleva a la persona igual: en una página del core le pasa el contacto al core (lo mismo que con un 2xx); si no, va a `gracias_url`, al `checkout_url` que trae el rechazo o al link que arma con `checkout_respaldo` (nuevo en la configuración del script) y lo que escribió. El teléfono que el servidor no acepta se avisa 2,5 s y después sigue; pasarse de los límites por teléfono o IP no guarda la intención pero no frena la compra. Antes, cualquiera de esos casos dejaba a la persona en la página con un error. No hay flag: cambia con la imagen, y solo donde `OWN_FORMS_ENABLED` está prendido. **Quien actualiza:** nada.
+- **Cada envío de un formulario propio dice por dónde entró, y su línea de log se ve (C del 30/11) (#545).** El payload canónico que guarda la base lleva `source.ingress = own_form:<clave>` (y el del adaptador de GHL, `ghl_adapter:<formulario>`); el evento `lead.precheckout` 1.1.0 no cambia. La línea `own_form outcome=<o> status=<n> reason=<r> form=<clave>` sale siempre como WARNING, también cuando el envío entra (antes era INFO y no llegaba al contenedor). La copia a un webhook pasa a `own_form_webhook outcome=…`. **Quien actualiza:** nada; quien cuente líneas del log, contar `own_form outcome=`.
+
+### Qué hace quien actualiza
+
+- **Sin migraciones.** La base queda como la dejó la 1.45.0.
+- **Sin variables nuevas ni montajes, y sin campos nuevos en el manifiesto.** `checkout_respaldo` lo arma el bridge (el checkout de la oferta de la landing del formulario, con `off` y `checkoutMode=10`) y lo pone en la configuración de `embed.js`; la instancia no declara nada.
+- **Donde `OWN_FORMS_ENABLED` está prendido**, desde el reinicio el `embed.js` publicado lleva a la persona al checkout aunque el envío no entre: la venta sigue, pero el recuperador no ve a esa persona (el motivo queda en la línea `own_form outcome=` del log). Quien cuente líneas del log, contar `own_form outcome=`; la copia a un webhook pasa a `own_form_webhook outcome=`.
+- **Profiles:** no cambian.
+- **La vuelta atrás es la imagen.** Los envíos guardados con `source.ingress` quedan con la clave; la versión anterior no la lee.
+- **Las tres imágenes salen del tag**, como siempre. Solo el bridge cambia de código; el conector de Slack y la revisión diaria llevan la versión nueva sin cambios de código.
+- **`/ready`:** cambia `instance_product_version`.
 
 ## [1.45.0] - 2026-11-28
 
