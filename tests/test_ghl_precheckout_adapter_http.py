@@ -219,7 +219,13 @@ def _assert_admitted_as_golden(call: dict, golden_name: str) -> None:
 
     golden = _golden(golden_name)
     raw_payload = call["raw_payload"]
-    canonical = call["canonical_payload"]
+    canonical = dict(call["canonical_payload"])  # type: ignore[arg-type]
+    # Igual salvo la procedencia (C del 30/11): el canonico dice que entro por el
+    # adaptador y por cual formulario; el evento crudo no cambia.
+    source = dict(canonical["source"])
+    ingress = source.pop("ingress")
+    assert ingress.startswith("ghl_adapter:") and len(ingress) > len("ghl_adapter:")
+    canonical["source"] = source
     assert _without(raw_payload, "id", "created_at") == _without(  # type: ignore[arg-type]
         golden["raw_payload"], "id", "created_at"
     )

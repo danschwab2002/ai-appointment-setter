@@ -174,3 +174,7 @@
   color: var(--sf-color-ok);
   font-weight: 600;
 }
+
+.sf-aviso {
+  color: var(--sf-color-error);
+}

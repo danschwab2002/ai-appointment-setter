@@ -18,6 +18,7 @@ import unicodedata
 import uuid
 from contextlib import asynccontextmanager, nullcontext
 from dataclasses import asdict as dataclass_asdict, dataclass, fields as dataclass_fields
+from dataclasses import replace as dataclass_replace
 from datetime import UTC, datetime, timedelta
 from datetime import time as dt_time
 from pathlib import Path
@@ -153,6 +154,7 @@ from bridge.own_forms import (
     OwnFormRejection,
     OwnFormSubmission,
     SlidingWindowLimiter,
+    fallback_checkout_url,
     render_embed_js,
     own_form_admission,
     registration_flow_missing,
@@ -14537,6 +14539,10 @@ def create_app(
             # Un error del traductor: reintentar no lo arregla, asi que no es
             # 5xx. La linea del pedido sale como warning.
             raise HTTPException(status_code=422, detail="ghl_translation_rejected")
+        # C del 30/11: la base distingue este envio del de un formulario propio.
+        submission = dataclass_replace(
+            submission, ingress=f"ghl_adapter:{translation.form_id}"
+        )
         trace.delivery_id = submission.external_submission_id
         if not submission.phone_valid:
             # La admision portable 1.1.0 lo rechazaria con 22023, que llega como
@@ -14625,11 +14631,24 @@ def create_app(
             "Vary": "Origin",
         }
 
-    def _own_form_log(**fields: object) -> None:
-        # Solo codigos e ids: nunca el nombre, el correo ni el telefono.
-        logger.log(
-            logging.WARNING if fields.get("outcome") in ("rejected", "error") else logging.INFO,
-            "own_form " + " ".join(f"{key}={value}" for key, value in fields.items()),
+    def _own_form_log(
+        *, outcome: str, status: int, reason: str, form: str, **extra: object
+    ) -> None:
+        # Una linea por envio, siempre con el mismo arranque
+        # (``own_form outcome=<o> status=<n> reason=<r> form=<clave>``), para
+        # contarla con un grep. Sale como WARNING aunque el envio haya entrado:
+        # el bridge no configura logging y bajo uvicorn solo los warnings llegan
+        # a la salida del contenedor (C del 30/11; antes el ``received`` era INFO
+        # y no se veia). Solo codigos e ids: nunca el nombre, el correo ni el
+        # telefono.
+        tail = "".join(f" {key}={value}" for key, value in extra.items())
+        logger.warning(
+            "own_form outcome=%s status=%s reason=%s form=%s%s",
+            outcome,
+            status,
+            reason,
+            form,
+            tail,
         )
 
     async def _own_form_webhooks(urls: tuple[str, ...], payload: dict[str, object], form_key: str) -> None:
@@ -14638,9 +14657,17 @@ def create_app(
             for url in urls:
                 try:
                     reply = await client.post(url, json=payload)
-                    _own_form_log(webhook="sent", form=form_key, status=reply.status_code)
+                    logger.info(
+                        "own_form_webhook outcome=sent form=%s status=%s",
+                        form_key,
+                        reply.status_code,
+                    )
                 except httpx.HTTPError as exc:
-                    _own_form_log(webhook="failed", form=form_key, error=type(exc).__name__)
+                    logger.warning(
+                        "own_form_webhook outcome=failed form=%s error=%s",
+                        form_key,
+                        type(exc).__name__,
+                    )
 
     @app.get("/f/{form_key}")
     async def own_form_page(form_key: str) -> Response:
@@ -14664,9 +14691,13 @@ def create_app(
 
     @app.get("/f/{form_key}/embed.js")
     async def own_form_embed(form_key: str) -> Response:
-        form, _route, _landing = _own_form_or_404(form_key)
+        form, route, landing = _own_form_or_404(form_key)
         base = settings.own_forms_public_base_url
-        script = render_embed_js(form, submit_url=f"{base}/f/{form.key}/enviar")
+        script = render_embed_js(
+            form,
+            submit_url=f"{base}/f/{form.key}/enviar",
+            fallback_checkout=fallback_checkout_url(route.config, landing),
+        )
         return Response(
             content=script,
             media_type="application/javascript; charset=utf-8",
@@ -14694,8 +14725,15 @@ def create_app(
         form, route, landing = _own_form_or_404(form_key)
         cors = _own_form_cors_headers(origin, form)
 
-        def reply(status_code: int, body: dict[str, object], **log: object) -> Response:
-            _own_form_log(form=form.key, status=status_code, **log)
+        def reply(
+            status_code: int,
+            body: dict[str, object],
+            *,
+            outcome: str,
+            reason: str = "-",
+            **log: object,
+        ) -> Response:
+            _own_form_log(outcome=outcome, status=status_code, reason=reason, form=form.key, **log)
             return Response(
                 content=json.dumps(body),
                 status_code=status_code,
@@ -14703,27 +14741,50 @@ def create_app(
                 headers={**cors, "Cache-Control": "no-store"},
             )
 
+        def refused(
+            status_code: int,
+            code: str,
+            *,
+            outcome: str,
+            reason: str,
+            checkout_url: str | None = None,
+            message: str | None = None,
+            **log: object,
+        ) -> Response:
+            # A del 30/11: un rechazo no deja a la persona sin checkout. El
+            # embed.js la lleva igual a Hotmart (o le pasa el contacto al core);
+            # si el bridge ya pudo armar el link, va en ``checkout_url`` para que
+            # lo use tal cual. La intencion no se guarda.
+            detail: dict[str, object] = {"codigo": code}
+            if message is not None:
+                detail["mensaje"] = message
+            body: dict[str, object] = {"detail": detail}
+            if checkout_url is not None:
+                body["checkout_url"] = checkout_url
+            return reply(status_code, body, outcome=outcome, reason=reason, **log)
+
         if not cors:
             # D4: solo desde un origen declarado del formulario o la pagina propia.
-            return reply(403, {"detail": {"codigo": "origen"}}, outcome="rejected", reason="origin")
+            return refused(403, "origen", outcome="rejected", reason="origin")
         if content_type.split(";", 1)[0].strip().lower() != "application/json":
-            return reply(415, {"detail": {"codigo": "tipo"}}, outcome="rejected", reason="content_type")
+            return refused(415, "tipo", outcome="rejected", reason="content_type")
         client_ip = (
             request.headers.get("x-forwarded-for", "").split(",")[0].strip()
             or (request.client.host if request.client else "-")
         )
         if not own_form_ip_limiter.allow(f"{form.key}:{client_ip}"):
-            return reply(429, {"detail": {"codigo": "limite"}}, outcome="rejected", reason="ip_limit")
+            # A: pasarse del limite no crea la intencion, pero no frena la compra.
+            return refused(429, "limite", outcome="rejected", reason="ip_limit")
         raw = bytearray()
         async for chunk in request.stream():
             if len(raw) + len(chunk) > OWN_FORM_BODY_LIMIT_BYTES:
-                return reply(413, {"detail": {"codigo": "largo"}}, outcome="rejected", reason="too_large")
+                return refused(413, "largo", outcome="rejected", reason="too_large")
             raw.extend(chunk)
         try:
             body = json.loads(bytes(raw))
             submission = OwnFormSubmission.from_json(body)
         except (ValueError, RecursionError):
-            return reply(400, {"detail": {"codigo": "cuerpo_invalido"}}, outcome="rejected", reason="invalid_json")
+            return refused(400, "cuerpo_invalido", outcome="rejected", reason="invalid_json")
         if submission.honeypot:
             # Un bot: se le contesta como a un envio bueno y no se guarda nada.
             return reply(
@@ -14736,26 +14797,46 @@ def create_app(
                 submission, config=route.config, landing=landing, now=datetime.now(UTC)
             )
         except OwnFormRejection as exc:
-            return reply(
+            # A: el telefono que no valida se avisa en la pagina (``mensaje``) y
+            # la persona sigue igual al checkout, como con GHL.
+            return refused(
                 422,
-                {"detail": {"codigo": exc.code, "mensaje": exc.user_message}},
+                exc.code,
                 outcome="rejected",
                 reason=exc.code,
+                message=exc.user_message,
                 phone_region=exc.phone_region or "-",
             )
         buyer = translation.event["data"]["buyer"]  # type: ignore[index]
         if not own_form_phone_limiter.allow(f"{form.key}:{buyer['phone']}"):  # type: ignore[index]
-            return reply(429, {"detail": {"codigo": "limite"}}, outcome="rejected", reason="phone_limit")
+            return refused(
+                429,
+                "limite",
+                outcome="rejected",
+                reason="phone_limit",
+                checkout_url=translation.checkout_url,
+            )
         submission_event = parse_lead_precheckout(translation.event, config=route.config)
         if submission_event is None or not submission_event.phone_valid:
-            return reply(
+            return refused(
                 422,
-                {"detail": {"codigo": "telefono", "mensaje": OwnFormRejection("telefono").user_message}},
+                "telefono",
                 outcome="rejected",
                 reason="translation_rejected",
+                checkout_url=translation.checkout_url,
+                message=OwnFormRejection("telefono").user_message,
             )
+        # C del 30/11: la base distingue el envio de un formulario propio (y de
+        # cual) del que trae el adaptador de GHL, sin tocar el evento crudo.
+        submission_event = dataclass_replace(submission_event, ingress=f"own_form:{form.key}")
         if shared_supabase is None:
-            return reply(503, {"detail": {"codigo": "no_disponible"}}, outcome="error", reason="supabase")
+            return refused(
+                503,
+                "no_disponible",
+                outcome="error",
+                reason="supabase",
+                checkout_url=translation.checkout_url,
+            )
         admission_kind = own_form_admission(
             form, registration_active=not _own_forms_registration_missing(settings)
         )
@@ -14769,7 +14850,13 @@ def create_app(
                     submission_event, translation.event, route
                 )
         except SupabaseError:
-            return reply(503, {"detail": {"codigo": "no_disponible"}}, outcome="error", reason="persist")
+            return refused(
+                503,
+                "no_disponible",
+                outcome="error",
+                reason="persist",
+                checkout_url=translation.checkout_url,
+            )
         result = _lead_admission_response(submission_event, admission, background_tasks)
         if form.webhooks:
             background_tasks.add_task(
@@ -14785,7 +14872,7 @@ def create_app(
                 "checkout_url": translation.checkout_url,
                 "gracias_url": form.thanks_url,
             },
-            outcome=result["status"],
+            outcome=str(result["status"]),
             delivery_id=submission_event.external_submission_id,
             landing=f"{landing.site}/{landing.landing_id}",
             offer=landing.offer_code,

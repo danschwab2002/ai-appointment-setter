@@ -33,6 +33,11 @@
     enviando: 'Enviando…'
   };
 
+  // A del 30/11: lo que se espera al bridge antes de seguir sin él, y lo que se ve
+  // un aviso (el teléfono que el servidor no acepta) antes de ir al checkout.
+  var TIEMPO_MAXIMO_MS = 5000;
+  var AVISO_MS = 2500;
+
   var contador = 0;
 
   function idUnico(sufijo) {
@@ -307,6 +312,96 @@
       return { nombre: nombre, email: email };
     }
 
+    // A del 30/11: el checkout no depende del bridge. Si el envío no da 2xx
+    // (403, 404, 422, 429, 5xx), falla la red o tarda más de TIEMPO_MAXIMO_MS,
+    // la persona sigue igual: el core arma el checkout como con un 2xx o, sin
+    // core, va al link del bridge (si lo mandó) o al que se arma acá. La
+    // intención no se guarda; el motivo queda en el log del bridge.
+    function armarCheckout(datos, telefono) {
+      var base = urlSegura(CONFIG.checkout_respaldo);
+      if (!base) return null;
+      var url;
+      try {
+        url = new URL(base);
+      } catch (e) {
+        return null;
+      }
+      var prefijo = prefijoElegido();
+      var completo = telefono.replace(/^\+/, '');
+      var nacional = (prefijo && completo.indexOf(prefijo) === 0) ? completo.slice(prefijo.length) : completo;
+      url.searchParams.set('name', datos.nombre);
+      url.searchParams.set('email', datos.email);
+      url.searchParams.set('phone', telefono);
+      if (prefijo) url.searchParams.set('phoneac', prefijo);
+      url.searchParams.set('phonenumber', nacional);
+      var pagina;
+      try {
+        pagina = new URL(location.href).searchParams;
+      } catch (e) {
+        pagina = null;
+      }
+      if (pagina) {
+        ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'sck', 'src'].forEach(function (k) {
+          var v = pagina.get(k);
+          if (v) url.searchParams.set(k, v);
+        });
+      }
+      var fbclid = (pagina && pagina.get('fbclid')) || '';
+      if (!fbclid) {
+        var partes = leerCookie('_fbc').split('.');
+        if (partes.length >= 4 && partes[0] === 'fb') fbclid = partes.slice(3).join('.');
+      }
+      if (fbclid) url.searchParams.set('fbclid', fbclid);
+      return url.href;
+    }
+
+    function seguir(json, datos, telefono) {
+      var sp = window.superpowers;
+      if (CONFIG.usar_core !== false && sp && typeof sp.formSubmitted === 'function') {
+        try {
+          sp.formSubmitted({ full_name: datos.nombre, email: datos.email, phone: telefono });
+          return true;
+        } catch (e) {
+          // Si el core falla, se sigue con la redirección propia.
+        }
+      }
+      var desdeBridge = json && typeof json.checkout_url === 'string' ? urlSegura(json.checkout_url) : null;
+      var destino = urlSegura(CONFIG.gracias_url) || desdeBridge || armarCheckout(datos, telefono);
+      if (destino) {
+        location.href = destino;
+        return true;
+      }
+      return false;
+    }
+
+    function sinBridge(json, estado, datos, telefono) {
+      try {
+        contenedor.dispatchEvent(new CustomEvent('setter-form:sin-registro', {
+          bubbles: true,
+          detail: { clave: clave, estado: estado }
+        }));
+      } catch (e) { /* un listener roto no frena el envío */ }
+      var detalle = json && json.detail;
+      var aviso = (estado === 422 && detalle && typeof detalle === 'object'
+        && typeof detalle.mensaje === 'string' && detalle.mensaje) ? detalle.mensaje : '';
+      function continuar() {
+        if (aviso) mostrar(aviso, 'aviso');
+        else mostrar(MENSAJES.listo, 'ok');
+        if (!seguir(json, datos, telefono)) {
+          // Sin core y sin link de respaldo (una configuración vieja): lo de antes.
+          mostrar(estado === 429 ? MENSAJES.demasiados : (aviso || MENSAJES.red), 'error');
+          habilitar();
+        }
+      }
+      if (aviso) {
+        // El aviso se ve un momento y después sigue: no frena la compra.
+        mostrar(aviso, 'aviso');
+        setTimeout(continuar, AVISO_MS);
+      } else {
+        continuar();
+      }
+    }
+
     form.addEventListener('submit', function (evento) {
       evento.preventDefault();
       if (enviando) return;
@@ -330,14 +425,36 @@
         fbp: leerCookie('_fbp')
       };
 
+      var resuelto = false;
+      var controlador = null;
+      try {
+        controlador = (typeof AbortController === 'function') ? new AbortController() : null;
+      } catch (e) {
+        controlador = null;
+      }
+      function resolver(fn) {
+        if (resuelto) return;
+        resuelto = true;
+        clearTimeout(reloj);
+        fn();
+      }
+      var reloj = setTimeout(function () {
+        if (controlador) {
+          try { controlador.abort(); } catch (e) { /* nada */ }
+        }
+        resolver(function () { sinBridge(null, 0, datos, telefono); });
+      }, TIEMPO_MAXIMO_MS);
+
       var pedido;
       try {
-        pedido = fetch(CONFIG.enviar_url, {
+        var opciones = {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'omit',
           body: JSON.stringify(cuerpo)
-        });
+        };
+        if (controlador) opciones.signal = controlador.signal;
+        pedido = fetch(CONFIG.enviar_url, opciones);
       } catch (e) {
         pedido = Promise.reject(e);
       }
@@ -348,26 +465,16 @@
           function () { return { respuesta: respuesta, json: null }; }
         );
       }).then(function (r) {
-        var estado = r.respuesta.status;
-        var json = r.json || {};
-        if (r.respuesta.ok) {
-          exito(json, datos, telefono);
-          return;
-        }
-        if (estado === 422) {
-          var detalle = json && json.detail;
-          var texto = (detalle && typeof detalle === 'object' && typeof detalle.mensaje === 'string' && detalle.mensaje)
-            ? detalle.mensaje : MENSAJES.datos;
-          mostrar(texto, 'error');
-        } else if (estado === 429) {
-          mostrar(MENSAJES.demasiados, 'error');
-        } else {
-          mostrar(MENSAJES.red, 'error');
-        }
-        habilitar();
+        resolver(function () {
+          var json = r.json || {};
+          if (r.respuesta.ok) {
+            exito(json, datos, telefono);
+          } else {
+            sinBridge(json, r.respuesta.status, datos, telefono);
+          }
+        });
       }).catch(function () {
-        mostrar(MENSAJES.red, 'error');
-        habilitar();
+        resolver(function () { sinBridge(null, 0, datos, telefono); });
       });
     });
 
