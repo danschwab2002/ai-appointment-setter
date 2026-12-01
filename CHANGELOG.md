@@ -12,6 +12,10 @@ Cada tag `vX.Y.Z` publica tres imágenes en GHCR con ese tag: `ghcr.io/danschwab
 
 Lo que ya está en `main` y todavía no tiene versión. El número se elige al publicar.
 
+### Agregado
+
+- **El contacto de un formulario propio en una subcuenta de GHL, por su API (own-forms-ghl-contact-v1).** Con `OWN_FORMS_GHL_CONTACT_UPSERT_ENABLED`, cada envío admitido de un formulario que declara `ghl_contacto = { location_id = "..." }` crea o actualiza el contacto en esa subcuenta (`POST https://services.leadconnectorhq.com/contacts/upsert`, `Version: 2021-07-28`, con `locationId`, `name`, `phone`, `email` y `source`, por defecto `formulario propio`), con el token de una integración privada de la subcuenta. Reemplaza al webhook entrante de GHL, que es prémium y cobra por ejecución. Mismo contrato que la copia a un webhook: un intento por envío, después de responder, con 5 s de tope; si GHL falla, tarda o contesta 4xx/5xx, el envío y el checkout siguen igual. Una línea `own_form_ghl_contact outcome=sent|rejected|failed|skipped` con el código, la latencia y el id del contacto; nunca el token, el nombre, el correo ni el teléfono. `/ready` dice `own_forms_ghl_contact: enabled:<formularios>` o `inerte:<lo que falta>`. `etiquetas` queda prevista y vacía: sin etiquetas no se manda el campo, porque en la API reemplaza las del contacto que ya existe. La respuesta de GHL todavía no está capturada (el test usa la forma de la doc). Apagado por defecto. **Quien actualiza:** nada; para usarlo, montar el archivo del token, poner su ruta en `OWN_FORMS_GHL_CONTACT_TOKEN_FILE`, declarar `ghl_contacto` en el formulario y prender el flag.
+
 ## [1.46.0] - 2026-11-30
 
 Una menor sobre la 1.45.0, con un PR (#545) y sin migraciones. **El checkout de un formulario propio deja de depender del bridge** y **cada envío de un formulario propio dice por dónde entró** (`source.ingress`), con su línea de log visible. Sin flag: cambia con la imagen, y solo donde `OWN_FORMS_ENABLED` está prendido.

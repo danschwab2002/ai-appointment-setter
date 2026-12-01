@@ -26,6 +26,7 @@ pais = "MX"                              # país preseleccionado
 paises = ["MX", "US"]                    # el selector; ausente o vacío, una lista de 21 países con México primero
 gracias_url = "https://..."              # si está, va ahí en vez del checkout
 webhooks = ["https://..."]               # copia del envío, como la acción Webhook de GHL
+ghl_contacto = { location_id = "...", etiquetas = [], fuente = "formulario propio" }   # el contacto en una subcuenta de GHL por su API
 usar_core = true                         # en una página del core, el core arma el checkout
 ```
 
@@ -68,6 +69,8 @@ Motivos: `origin`, `content_type`, `ip_limit`, `too_large`, `invalid_json`, `nom
 **Procedencia (C del 30/11, propuesto).** El payload canónico que guarda la base (`precheckout_submissions.canonical_payload`) lleva `source.ingress = own_form:<clave>`; el del adaptador de GHL, `ghl_adapter:<formulario>`. El evento crudo (`raw_payload`) es el `lead.precheckout` 1.1.0 de siempre, sin la clave: el contrato no cambia, y la base solo lee rutas del canónico. Así se separan los dos caminos, y dos formularios propios de la misma landing (en ATT1, `att1-org-a` y `att1-org-b`, los dos con la oferta `bmaztyhg`, porque el producto admite una landing por oferta), con `canonical_payload #>> '{source,ingress}'`. Los envíos de antes no tienen la clave.
 
 Después de responder, si el formulario declara `webhooks`, el bridge les manda en segundo plano, un intento cada uno, `{"event": "own_form.submitted", "version": "1", "form", "created_at", "contact", "landing", "offer", "attribution", "consent"}`.
+
+**El contacto en GHL (own-forms-ghl-contact-v1, propuesto).** Con `OWN_FORMS_GHL_CONTACT_UPSERT_ENABLED` y un formulario que declara `ghl_contacto`, después de responder el bridge hace, un intento, `POST https://services.leadconnectorhq.com/contacts/upsert` con `Authorization: Bearer <token>`, `Version: 2021-07-28` y `{"locationId", "name", "phone", "email", "source"}` (del `buyer` del evento; `source` es `fuente`, por defecto `formulario propio`). `tags` va solo si `etiquetas` no está vacía: en la API reemplaza todas las etiquetas del contacto que ya existe. El token es el de una integración privada de la subcuenta, leído en cada envío del archivo de `OWN_FORMS_GHL_CONTACT_TOKEN_FILE`. Tope de 5 s; una falla, un timeout o un 4xx/5xx no tocan el envío ni el checkout. Log: `own_form_ghl_contact outcome=sent|rejected|failed|skipped form=<clave> [status=<código>] [latency_ms=<n>] [contact_id=<id>] [new=<true|false>]`, sin el token ni datos de la persona. `/ready`: `own_forms_ghl_contact = enabled:<formularios con ghl_contacto>` o `inerte:<OWN_FORMS_ENABLED|OWN_FORMS_GHL_CONTACT_TOKEN_FILE|ghl_contacto>` (solo con el flag). La forma de la respuesta (`{new, contact: {id, ...}, traceId}`) sale de la doc pública de la API v2; falta capturarla.
 
 ## En el navegador
 

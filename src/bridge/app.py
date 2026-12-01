@@ -149,6 +149,8 @@ from bridge.ghl_precheckout_adapter import (
 )
 from bridge.lead_precheckout import LeadPrecheckoutSubmission, parse_lead_precheckout
 from bridge.own_forms import (
+    GHL_CONTACT_TIMEOUT_SECONDS,
+    GHL_CONTACTS_UPSERT_URL,
     OWN_FORM_ADMISSION_REGISTRATION,
     OWN_FORM_BODY_LIMIT_BYTES,
     OwnFormRejection,
@@ -162,6 +164,10 @@ from bridge.own_forms import (
     render_page_html,
     translate_own_form_submission,
     webhook_copy,
+    ghl_contact_upsert_body,
+    ghl_contact_upsert_headers,
+    ghl_contact_upsert_result,
+    read_ghl_contact_token,
 )
 from bridge.handoff_wait_alerts import HandoffWaitAlertSweeper
 from bridge.meta_delivery import (
@@ -403,6 +409,10 @@ PORTABLE_RUNTIME_BOOLEAN_CAPABILITIES = frozenset({
     # T6 (4.3 parte 3): el recordatorio antes del evento en el flujo de la confirmacion. Lo especifico (la fecha
     # del evento, la antelacion, la plantilla) vive en el flujo; por instancia, solo prenderlo.
     "own_forms_registration_reminder_enabled",
+    # own-forms-ghl-contact-v1: el contacto en una subcuenta de GHL por su API. Lo de cada
+    # aliada es el ``ghl_contacto`` de [[formularios_propios]] y el archivo del token; por
+    # instancia, solo prenderlo.
+    "own_forms_ghl_contact_upsert_enabled",
     "chatwoot_human_pause_enabled",
     # Levantar la pausa no depende del aliado: lo unico especifico es el id del
     # macro de Chatwoot, que ya es configuracion por runtime.
@@ -1328,6 +1338,13 @@ class Settings:
     # la confirmacion. Activo solo con los cuatro flags del registro y FLOW_ENGINE_NATIVE_MULTITOUCH_ENABLED (es
     # un toque nativo siguiente); con alguno apagado, inerte. Apagado (el default), nada cambia.
     own_forms_registration_reminder_enabled: bool = False
+    # own-forms-ghl-contact-v1: OWN_FORMS_GHL_CONTACT_UPSERT_ENABLED. Con el flag, cada envio
+    # admitido de un formulario propio que declara ``ghl_contacto`` crea o actualiza el contacto en
+    # esa subcuenta de GHL (POST /contacts/upsert), un intento despues de responder. El token de la
+    # integracion privada se lee de OWN_FORMS_GHL_CONTACT_TOKEN_FILE (un archivo montado) en cada
+    # envio. Apagado (el default), nada cambia y el archivo no se lee.
+    own_forms_ghl_contact_upsert_enabled: bool = False
+    own_forms_ghl_contact_token_file: Path | None = None
     precheckout_first_touch_enabled: bool = False
     precheckout_first_touch_token: str | None = None
     precheckout_delayed_first_touch_enabled: bool = False
@@ -1946,6 +1963,17 @@ class Settings:
         )
         own_forms_registration_meta_health_key = (
             os.getenv(FLOW_AUDIENCE_HEALTH_KEY_VARIABLE, "").strip() or None
+        )
+        own_forms_ghl_contact_upsert_enabled = (
+            os.getenv("OWN_FORMS_GHL_CONTACT_UPSERT_ENABLED", "false").lower() == "true"
+        )
+        own_forms_ghl_contact_token_file_value = os.getenv(
+            "OWN_FORMS_GHL_CONTACT_TOKEN_FILE", ""
+        ).strip()
+        own_forms_ghl_contact_token_file = (
+            Path(own_forms_ghl_contact_token_file_value)
+            if own_forms_ghl_contact_token_file_value
+            else None
         )
         own_forms_public_base_url = (
             os.getenv("OWN_FORMS_PUBLIC_BASE_URL", "").strip().rstrip("/")
@@ -2950,6 +2978,8 @@ class Settings:
             own_forms_registration_meta_health_path=own_forms_registration_meta_health_path,
             own_forms_registration_meta_health_key=own_forms_registration_meta_health_key,
             own_forms_registration_reminder_enabled=own_forms_registration_reminder_enabled,
+            own_forms_ghl_contact_upsert_enabled=own_forms_ghl_contact_upsert_enabled,
+            own_forms_ghl_contact_token_file=own_forms_ghl_contact_token_file,
             precheckout_first_touch_enabled=precheckout_first_touch_enabled,
             precheckout_first_touch_token=precheckout_first_touch_token,
             precheckout_delayed_first_touch_enabled=(
@@ -4319,6 +4349,28 @@ def _own_forms_registration_missing(settings: Settings) -> tuple[str, ...]:
         flow_engine_enabled=settings.flow_engine_enabled,
         native_intent_enabled=settings.flow_engine_native_intent_enabled,
     )
+
+
+def _own_forms_ghl_contact_missing(settings: Settings) -> tuple[str, ...]:
+    """Lo que falta para que un envio cree el contacto en GHL (own-forms-ghl-contact-v1).
+
+    Vacio = activo. Solo mira si el archivo del token existe y no esta vacio: no lo lee.
+    """
+
+    missing: list[str] = []
+    if not settings.own_forms_enabled:
+        missing.append("OWN_FORMS_ENABLED")
+    path = settings.own_forms_ghl_contact_token_file
+    try:
+        token_ok = path is not None and path.is_file() and path.stat().st_size > 0
+    except OSError:
+        token_ok = False
+    if not token_ok:
+        missing.append("OWN_FORMS_GHL_CONTACT_TOKEN_FILE")
+    manifest = settings.instance_manifest
+    if manifest is None or not any(form.ghl_contact for form in manifest.own_forms):
+        missing.append("ghl_contacto")
+    return tuple(missing)
 
 
 def _own_forms_registration_reminder_missing(settings: Settings) -> tuple[str, ...]:
@@ -5782,6 +5834,21 @@ def create_app(
                     ""
                     if settings.own_forms_registration_meta_health_path
                     else ":sin_salud"
+                )
+            )
+        if settings.own_forms_ghl_contact_upsert_enabled:
+            # own-forms-ghl-contact-v1: solo con el flag; apagado, el payload no cambia.
+            # ``enabled:<formularios con ghl_contacto>`` o ``inerte:<lo que falta>``. Nunca el token.
+            ghl_contact_missing = _own_forms_ghl_contact_missing(settings)
+            instance_readiness["own_forms_ghl_contact"] = (
+                "inerte:" + ",".join(ghl_contact_missing)
+                if ghl_contact_missing
+                else "enabled:"
+                + str(
+                    sum(
+                        form.ghl_contact is not None
+                        for form in settings.instance_manifest.own_forms
+                    )
                 )
             )
         ghl_adapter_risk = _ghl_adapter_risk_readiness(settings.instance_manifest)
@@ -14669,6 +14736,51 @@ def create_app(
                         type(exc).__name__,
                     )
 
+    async def _own_form_ghl_contact(form_key: str, body: dict[str, object]) -> None:
+        # own-forms-ghl-contact-v1: el mismo contrato que la copia a un webhook (D9). Un intento,
+        # despues de responder; una falla, un timeout o un 4xx/5xx no tocan el envio ni el
+        # checkout. La linea lleva el codigo, la latencia y el id del contacto si vino: nunca el
+        # token, el nombre, el correo ni el telefono.
+        token = read_ghl_contact_token(settings.own_forms_ghl_contact_token_file)
+        if token is None:
+            logger.warning(
+                "own_form_ghl_contact outcome=skipped form=%s reason=token_unavailable", form_key
+            )
+            return
+        started = time.monotonic()
+        try:
+            async with httpx.AsyncClient(
+                timeout=GHL_CONTACT_TIMEOUT_SECONDS, follow_redirects=False
+            ) as client:
+                reply = await client.post(
+                    GHL_CONTACTS_UPSERT_URL,
+                    json=body,
+                    headers=ghl_contact_upsert_headers(token),
+                )
+        except httpx.HTTPError as exc:
+            logger.warning(
+                "own_form_ghl_contact outcome=failed form=%s error=%s latency_ms=%d",
+                form_key,
+                type(exc).__name__,
+                round((time.monotonic() - started) * 1000),
+            )
+            return
+        latency_ms = round((time.monotonic() - started) * 1000)
+        try:
+            payload: object = reply.json()
+        except ValueError:
+            payload = None
+        result = ghl_contact_upsert_result(reply.status_code, payload)
+        logger.warning(
+            "own_form_ghl_contact outcome=%s form=%s status=%s latency_ms=%d contact_id=%s new=%s",
+            result.outcome,
+            form_key,
+            result.status,
+            latency_ms,
+            result.contact_id or "-",
+            "-" if result.new is None else str(result.new).lower(),
+        )
+
     @app.get("/f/{form_key}")
     async def own_form_page(form_key: str) -> Response:
         form, _route, _landing = _own_form_or_404(form_key)
@@ -14864,6 +14976,12 @@ def create_app(
                 form.webhooks,
                 webhook_copy(translation.event, form_key=form.key),
                 form.key,
+            )
+        if settings.own_forms_ghl_contact_upsert_enabled and form.ghl_contact is not None:
+            background_tasks.add_task(
+                _own_form_ghl_contact,
+                form.key,
+                ghl_contact_upsert_body(translation.event, contact=form.ghl_contact),
             )
         return reply(
             200,
