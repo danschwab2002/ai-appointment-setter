@@ -217,6 +217,11 @@ OWN_FORM_DEFAULT_DISCLAIMER = (
     "datos personales conforme a la Política de Privacidad de este sitio."
 )
 MAX_OWN_FORMS = 32
+# own-forms-ghl-contact-v1: el id de una subcuenta (location) de GHL. Los de la API v2 son
+# alfanumericos de ~20 caracteres; se acepta un margen sin dejar pasar nada que no sea un id.
+_GHL_LOCATION_ID = re.compile(r"[A-Za-z0-9]{8,64}")
+OWN_FORM_GHL_CONTACT_DEFAULT_SOURCE = "formulario propio"
+MAX_OWN_FORM_GHL_TAGS = 20
 # D-43.1 (4.3, confirmacion de registro): el tipo de un formulario propio. ``precheckout`` (el
 # default) es el de hoy: el formulario de la VSL antes del checkout. ``registro`` es la inscripcion a
 # un evento (una clase gratuita, un vivo): lleva ``evento`` (la clave con la que un flujo la nombra en
@@ -225,6 +230,21 @@ MAX_OWN_FORMS = 32
 OWN_FORM_KIND_PRECHECKOUT = "precheckout"
 OWN_FORM_KIND_REGISTRATION = "registro"
 OWN_FORM_KINDS = (OWN_FORM_KIND_PRECHECKOUT, OWN_FORM_KIND_REGISTRATION)
+
+
+@dataclass(frozen=True)
+class OwnFormGhlContact:
+    """``ghl_contacto`` de un formulario propio (own-forms-ghl-contact-v1).
+
+    Con OWN_FORMS_GHL_CONTACT_UPSERT_ENABLED, cada envio que entra crea o actualiza
+    el contacto en la subcuenta ``location_id`` de GHL por ``POST /contacts/upsert``.
+    ``tags`` vacio (el default) no manda el campo: en la API, ``tags`` reemplaza
+    todas las etiquetas del contacto que ya existe.
+    """
+
+    location_id: str
+    tags: tuple[str, ...] = ()
+    source: str = OWN_FORM_GHL_CONTACT_DEFAULT_SOURCE
 
 
 @dataclass(frozen=True)
@@ -248,6 +268,8 @@ class OwnForm:
     countries: tuple[str, ...] = ()
     thanks_url: str | None = None
     webhooks: tuple[str, ...] = ()
+    # own-forms-ghl-contact-v1 (D1): por formulario, como ``webhooks``.
+    ghl_contact: OwnFormGhlContact | None = None
     use_core: bool = True
     # D-43.1: ``precheckout`` o ``registro``; ``registration_event`` solo con ``registro``.
     kind: str = OWN_FORM_KIND_PRECHECKOUT
@@ -1342,6 +1364,7 @@ def _own_forms(
             {
                 "aclaracion", "titulo", "titulo_pagina", "boton", "links", "origenes",
                 "pais", "paises", "gracias_url", "webhooks", "usar_core", "tipo", "evento",
+                "ghl_contacto",
             },
         )
         form_key = _str(item, "clave", f"{where}.clave")
@@ -1399,6 +1422,7 @@ def _own_forms(
         for url in webhooks:
             if _OWN_FORM_URL.fullmatch(url) is None:
                 raise ManifestError(f"{where}.webhooks: cada webhook debe ser una URL https")
+        ghl_contact = _own_form_ghl_contact(item.get("ghl_contacto"), f"{where}.ghl_contacto")
         use_core = item.get("usar_core", True)
         if not isinstance(use_core, bool):
             raise ManifestError(f"{where}.usar_core debe ser true o false")
@@ -1434,6 +1458,7 @@ def _own_forms(
                 countries=countries,
                 thanks_url=thanks_url,
                 webhooks=webhooks,
+                ghl_contact=ghl_contact,
                 use_core=use_core,
                 kind=kind,
                 registration_event=registration_event,
@@ -1443,6 +1468,28 @@ def _own_forms(
     if len(set(form_keys)) != len(form_keys):
         raise ManifestError("formularios_propios: hay claves repetidas")
     return tuple(forms)
+
+
+def _own_form_ghl_contact(raw: object, where: str) -> OwnFormGhlContact | None:
+    """``ghl_contacto = { location_id = "...", etiquetas = [], fuente = "..." }`` (opcional)."""
+
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ManifestError(f"{where} debe ser una tabla {{ location_id, etiquetas, fuente }}")
+    _exact_keys(where, raw, {"location_id"}, {"etiquetas", "fuente"})
+    location_id = _str(raw, "location_id", f"{where}.location_id")
+    if _GHL_LOCATION_ID.fullmatch(location_id) is None:
+        raise ManifestError(f"{where}.location_id debe ser el id de una subcuenta de GHL (letras y numeros)")
+    tags = _str_list(raw.get("etiquetas", []), f"{where}.etiquetas")
+    if len(tags) > MAX_OWN_FORM_GHL_TAGS:
+        raise ManifestError(f"{where}.etiquetas admite hasta {MAX_OWN_FORM_GHL_TAGS} etiquetas")
+    source = (
+        _str(raw, "fuente", f"{where}.fuente")
+        if "fuente" in raw
+        else OWN_FORM_GHL_CONTACT_DEFAULT_SOURCE
+    )
+    return OwnFormGhlContact(location_id=location_id, tags=tags, source=source)
 
 
 def _client_ok(value: object) -> Mapping[str, str] | None:

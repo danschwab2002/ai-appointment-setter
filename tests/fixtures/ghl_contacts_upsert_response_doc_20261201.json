@@ -1,0 +1,26 @@
+{
+  "_capture": {
+    "estado": "no capturado, forma de la doc de GHL, 2026-12-01",
+    "origen": "Documentacion publica de la API v2 de GHL: POST /contacts/upsert. openapi de GoHighLevel/highlevel-api-docs, apps/contacts.json (commit d9cbcd5, 2026-05-01): respuesta 200 UpsertContactsSuccessfulResponseDto = {new, contact: GetContectByIdSchema, traceId}; marketplace.gohighlevel.com/docs/ghl/contacts/upsert-contact (leida el 2026-12-01): mismos campos, 201 en la version v3. Los valores son los ejemplos de la doc (id seD4PfOuKoVMLkEZqohJ, locationId ve9EPM428h8vShlRW1KT, traceId abc123trace); nombre, correo y telefono, sinteticos.",
+    "deuda": "Reemplazar por la respuesta real de la subcuenta de ATT1 (anonimizada) cuando se haga la primera llamada con el token de la integracion privada."
+  },
+  "status": 200,
+  "body": {
+    "new": true,
+    "contact": {
+      "id": "seD4PfOuKoVMLkEZqohJ",
+      "locationId": "ve9EPM428h8vShlRW1KT",
+      "name": "Prueba Sintetica",
+      "firstName": "Prueba",
+      "lastName": "Sintetica",
+      "email": "prueba.sintetica@example.com",
+      "phone": "+584121234567",
+      "tags": [],
+      "source": "formulario propio",
+      "dateAdded": "2021-07-02T05:18:26.704Z",
+      "dateUpdated": "2021-07-02T05:18:26.704Z",
+      "customFields": []
+    },
+    "traceId": "abc123trace"
+  }
+}

@@ -21,6 +21,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from importlib import resources
+from pathlib import Path
 from types import MappingProxyType
 from urllib.parse import urlencode, urlsplit
 
@@ -337,6 +338,112 @@ def webhook_copy(event: Mapping[str, object], *, form_key: str) -> dict[str, obj
         "attribution": data["attribution"],
         "consent": data["consent"],
     }
+
+
+# ------------------------------------------------------------------ contacto en GHL
+
+# own-forms-ghl-contact-v1: crear o actualizar el contacto en una subcuenta de GHL por
+# su API, con el token de una integracion privada de esa subcuenta (en vez del webhook
+# entrante de GHL, que es premium y cobra por ejecucion). Forma de la documentacion
+# publica de la API v2 (openapi de GoHighLevel/highlevel-api-docs, apps/contacts.json,
+# commit d9cbcd5 del 2026-05-01, leida el 2026-12-01): servidor
+# services.leadconnectorhq.com, ``Version`` 2021-07-28, cuerpo ``UpsertContactDto``
+# (solo ``locationId`` obligatorio) y respuesta ``{new, contact: {id, ...}, traceId}``.
+GHL_CONTACTS_UPSERT_URL = "https://services.leadconnectorhq.com/contacts/upsert"
+GHL_API_VERSION = "2021-07-28"
+# Lo que espera el bridge por la respuesta de GHL: va en segundo plano, despues de
+# contestarle a la persona, y no tiene que ocupar el proceso.
+GHL_CONTACT_TIMEOUT_SECONDS = 5.0
+_GHL_CONTACT_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def ghl_contact_upsert_body(
+    event: Mapping[str, object], *, contact: object
+) -> dict[str, object]:
+    """El cuerpo de ``POST /contacts/upsert`` para un envio (``contact``: ``OwnFormGhlContact``).
+
+    ``locationId``, ``name``, ``phone`` (E.164, el del ``buyer``), ``email`` y ``source``.
+    ``tags`` solo si el formulario declara etiquetas: en la API, mandarlo reemplaza
+    todas las del contacto que ya existe, y una lista vacia se las borraria.
+    """
+
+    data = event["data"]
+    assert isinstance(data, Mapping)
+    buyer = data["buyer"]
+    assert isinstance(buyer, Mapping)
+    body: dict[str, object] = {
+        "locationId": contact.location_id,  # type: ignore[attr-defined]
+        "name": buyer["name"],
+        "phone": buyer["phone"],
+        "email": buyer["email"],
+        "source": contact.source,  # type: ignore[attr-defined]
+    }
+    tags = tuple(contact.tags)  # type: ignore[attr-defined]
+    if tags:
+        body["tags"] = list(tags)
+    return body
+
+
+def ghl_contact_upsert_headers(token: str) -> dict[str, str]:
+    return {
+        "Authorization": f"Bearer {token}",
+        "Version": GHL_API_VERSION,
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+
+
+@dataclass(frozen=True)
+class GhlContactUpsertResult:
+    """Lo que se registra de una llamada: sin el token ni datos de la persona."""
+
+    outcome: str  # sent | rejected
+    status: int
+    contact_id: str | None = None
+    new: bool | None = None
+
+
+def ghl_contact_upsert_result(status_code: int, body: object) -> GhlContactUpsertResult:
+    """El resultado de la respuesta de GHL. Un 2xx es ``sent``; cualquier otro, ``rejected``.
+
+    De un 2xx solo se toman ``contact.id`` (si tiene forma de id) y ``new``. La doc
+    declara 200 en la version 2021-07-28 y 201 en la v3: se acepta todo 2xx.
+    """
+
+    if not 200 <= status_code < 300:
+        return GhlContactUpsertResult(outcome="rejected", status=status_code)
+    contact_id: str | None = None
+    new: bool | None = None
+    if isinstance(body, Mapping):
+        contact = body.get("contact")
+        if isinstance(contact, Mapping):
+            raw_id = contact.get("id")
+            if isinstance(raw_id, str) and _GHL_CONTACT_ID.fullmatch(raw_id):
+                contact_id = raw_id
+        raw_new = body.get("new")
+        if isinstance(raw_new, bool):
+            new = raw_new
+    return GhlContactUpsertResult(
+        outcome="sent", status=status_code, contact_id=contact_id, new=new
+    )
+
+
+def read_ghl_contact_token(path: object) -> str | None:
+    """El token de la integracion privada, leido del archivo montado; None si no se puede.
+
+    Se lee en cada envio (rotar el token es reemplazar el archivo, sin reiniciar). Nunca
+    se loguea ni se devuelve en ``/ready``.
+    """
+
+    if path is None:
+        return None
+    try:
+        token = Path(str(path)).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    if not token or any(char.isspace() for char in token):
+        return None
+    return token
 
 
 # ------------------------------------------------------------------ registro (4.3)
