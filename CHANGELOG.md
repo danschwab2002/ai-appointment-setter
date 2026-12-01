@@ -12,9 +12,27 @@ Cada tag `vX.Y.Z` publica tres imágenes en GHCR con ese tag: `ghcr.io/danschwab
 
 Lo que ya está en `main` y todavía no tiene versión. El número se elige al publicar.
 
-### Agregado
+## [1.47.0] - 2026-12-01
 
-- **El contacto de un formulario propio en una subcuenta de GHL, por su API (own-forms-ghl-contact-v1).** Con `OWN_FORMS_GHL_CONTACT_UPSERT_ENABLED`, cada envío admitido de un formulario que declara `ghl_contacto = { location_id = "..." }` crea o actualiza el contacto en esa subcuenta (`POST https://services.leadconnectorhq.com/contacts/upsert`, `Version: 2021-07-28`, con `locationId`, `name`, `phone`, `email` y `source`, por defecto `formulario propio`), con el token de una integración privada de la subcuenta. Reemplaza al webhook entrante de GHL, que es prémium y cobra por ejecución. Mismo contrato que la copia a un webhook: un intento por envío, después de responder, con 5 s de tope; si GHL falla, tarda o contesta 4xx/5xx, el envío y el checkout siguen igual. Una línea `own_form_ghl_contact outcome=sent|rejected|failed|skipped` con el código, la latencia y el id del contacto; nunca el token, el nombre, el correo ni el teléfono. `/ready` dice `own_forms_ghl_contact: enabled:<formularios>` o `inerte:<lo que falta>`. `etiquetas` queda prevista y vacía: sin etiquetas no se manda el campo, porque en la API reemplaza las del contacto que ya existe. La respuesta de GHL todavía no está capturada (el test usa la forma de la doc). Apagado por defecto. **Quien actualiza:** nada; para usarlo, montar el archivo del token, poner su ruta en `OWN_FORMS_GHL_CONTACT_TOKEN_FILE`, declarar `ghl_contacto` en el formulario y prender el flag.
+Una menor sobre la 1.46.0, con dos PR (#547 y #548) y sin migraciones. **El contacto de un formulario propio en una subcuenta de GHL por su API** (own-forms-ghl-contact-v1, #547), **apagado por defecto** detrás de `OWN_FORMS_GHL_CONTACT_UPSERT_ENABLED`; y un arreglo de pruebas que no cambia el producto (#548).
+
+### Agregado (apagado por defecto)
+
+- **El contacto de un formulario propio en una subcuenta de GHL, por su API (own-forms-ghl-contact-v1) (#547).** Con `OWN_FORMS_GHL_CONTACT_UPSERT_ENABLED`, cada envío admitido de un formulario que declara `ghl_contacto = { location_id = "..." }` crea o actualiza el contacto en esa subcuenta (`POST https://services.leadconnectorhq.com/contacts/upsert`, `Version: 2021-07-28`, con `locationId`, `name`, `phone`, `email` y `source`, por defecto `formulario propio`), con el token de una integración privada de la subcuenta. Reemplaza al webhook entrante de GHL, que es prémium y cobra por ejecución. Mismo contrato que la copia a un webhook: un intento por envío, después de responder, con 5 s de tope; si GHL falla, tarda o contesta 4xx/5xx, el envío y el checkout siguen igual. Una línea `own_form_ghl_contact outcome=sent|rejected|failed|skipped` con el código, la latencia y el id del contacto; nunca el token, el nombre, el correo ni el teléfono. `/ready` dice `own_forms_ghl_contact: enabled:<formularios>` o `inerte:<lo que falta>`. `etiquetas` queda prevista y vacía: sin etiquetas no se manda el campo, porque en la API reemplaza las del contacto que ya existe. La respuesta de GHL todavía no está capturada (el test usa la forma de la doc). Apagado por defecto. **Quien actualiza:** nada; para usarlo, montar el archivo del token, poner su ruta en `OWN_FORMS_GHL_CONTACT_TOKEN_FILE`, declarar `ghl_contacto` en el formulario y prender el flag.
+
+### Pruebas
+
+- **El borrador de campaña de los tests ya no vence contra el reloj real (#548).** El `_draft()` de `tests/test_agent_campaigns.py` armaba Black November con `hasta` = 2026-12-01 06:00Z y las rutas de campañas validan con la hora real: desde esa hora cuatro tests de `tests/test_agent_campaign_routes.py` daban `campaign_window_over`. El borrador pasa a `hasta` = 2099-12-01. Solo tests: no cambia el producto. **Qué hacer al actualizar:** nada.
+
+### Qué hace quien actualiza
+
+- **Sin migraciones.** La base queda como la dejó la 1.46.0.
+- **Con el flag apagado (el default), nada cambia:** no hay que sumar variables, montajes ni campos al manifiesto, el archivo del token no se lee y `/ready` no suma ninguna clave.
+- **Para usarlo:** montar el archivo del token de una integración privada de la subcuenta (de solo lectura, legible por el proceso del bridge), poner su ruta en `OWN_FORMS_GHL_CONTACT_TOKEN_FILE`, declarar `ghl_contacto = { location_id = "..." }` en cada `[[formularios_propios]]` que tenga que crear el contacto y prender `OWN_FORMS_GHL_CONTACT_UPSERT_ENABLED`. `/ready` dice `own_forms_ghl_contact: enabled:<formularios>` o `inerte:<lo que falta>`; cada envío deja una línea `own_form_ghl_contact outcome=…`.
+- **La vuelta atrás es la imagen, con un cuidado:** una versión anterior no conoce `ghl_contacto` y con esa clave en el manifiesto el bridge no arranca. Antes de volver, sacar `ghl_contacto` de los formularios (o volver la carpeta de la instancia) y sacar las dos variables.
+- **Profiles:** no cambian.
+- **Las tres imágenes salen del tag**, como siempre. Solo el bridge cambia de código; el conector de Slack y la revisión diaria llevan la versión nueva sin cambios de código.
+- **`/ready`:** cambia `instance_product_version`; `own_forms_ghl_contact` aparece solo con el flag prendido.
 
 ## [1.46.0] - 2026-11-30
 
