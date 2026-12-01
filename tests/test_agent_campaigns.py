@@ -55,7 +55,7 @@ LABEL, MACRO = "black-november", 77
 def _draft(**overrides: Any) -> dict[str, Any]:
     draft = {
         "clave": "black-november-2026", "nombre": "Black November", "etiqueta": LABEL, "macro_etiqueta": MACRO,
-        "desde": "2026-11-20T00:00:00-06:00", "hasta": "2026-12-01T00:00:00-06:00",
+        "desde": "2026-11-20T00:00:00-06:00", "hasta": "2099-12-01T00:00:00-06:00",
         "palabras_clave": ["Black November"], "pregunta_entrada": "¿Nos escribes por la promoción de Black November?",
         "oferta": {"precio": "37", "moneda": "USD", "cupon": "BLACK37", "reemplaza": ["precio", "moneda"]},
         "asesoramiento": ["Si pregunta por México: USD 37 con el link de la campaña."],
@@ -116,7 +116,7 @@ def test_a_campaign_is_normalized_and_keeps_only_what_it_may_say() -> None:
     ({"etiqueta": "Otra Etiqueta"}, "etiqueta"),
     ({"macro_etiqueta": "77"}, "macro_etiqueta"),
     ({"desde": "2026-11-20T00:00:00"}, "desde"),
-    ({"desde": "2026-12-20T00:00:00-06:00"}, "desde"),
+    ({"desde": "2099-12-20T00:00:00-06:00"}, "desde"),
     ({"palabras_clave": ["   ", "!!"]}, "palabras_clave"),
     ({"palabras_clave": ["Black November", "BLACK NOVEMBER"]}, "palabras_clave"),
     ({"oferta": {"cualquiera": "cosa"}}, "oferta"),
