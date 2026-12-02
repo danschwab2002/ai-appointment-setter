@@ -8237,6 +8237,38 @@ fingerprints(version, filename, present_markers, total_markers, classification) 
         ),
         1,
         'own_forms_registration_reminder'
+    union all
+    select
+        '20261201000100',
+        '20261201000100_bulk_send_audience_v1.sql',
+        -- A quien va el masivo (bulk-send-audience-v1): la columna con su check de dos valores, el borrador que
+        -- la acepta solo de service_role y la vista que la muestra.
+        (
+            select count(*)::int
+            from pg_constraint
+            where conrelid = to_regclass('public.bulk_sends')
+              and conname = 'bulk_sends_audience_check'
+              and position('compradoras' in pg_get_constraintdef(oid)) > 0
+        )
+        * coalesce((
+            select (prosecdef
+                    and position('''audience''' in definition) > 0
+                    and has_function_privilege('service_role', oid, 'EXECUTE')
+                    and not has_function_privilege('anon', oid, 'EXECUTE')
+                    and not has_function_privilege('authenticated', oid, 'EXECUTE'))::int
+            from functions
+            where oid = to_regprocedure('public.create_bulk_send_v1(jsonb,jsonb)')
+        ), 0)
+        * coalesce((
+            select (position('''audience''' in definition) > 0
+                    and not has_function_privilege('anon', oid, 'EXECUTE')
+                    and not has_function_privilege('authenticated', oid, 'EXECUTE')
+                    and not has_function_privilege('service_role', oid, 'EXECUTE'))::int
+            from functions
+            where oid = to_regprocedure('public._bulk_send_view(uuid)')
+        ), 0),
+        1,
+        'bulk_send_audience'
 )
 select
     version,

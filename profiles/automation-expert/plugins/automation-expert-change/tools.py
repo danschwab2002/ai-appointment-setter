@@ -936,7 +936,9 @@ def add_to_test_group(params: dict[str, object], **kwargs: object) -> str:
 # el envio lo confirma, lo arranca y lo frena un aprobador ahi. Ninguna respuesta trae un telefono.
 BULK_SENDS = f"{PREFIX}/bulk-sends"
 _BULK_KEYS = ("template_name", "template_language", "template_variables", "header_image_url", "scheduled_at",
-              "campaign_label", "product_refs", "window_mode")
+              "campaign_label", "product_refs", "window_mode", "audience")
+# bulk-send-audience-v1: a quien va el masivo (prospectos, el default, o compradoras).
+_BULK_AUDIENCES = ("prospectos", "compradoras")
 # Lo que el agente ofrece cuando la plantilla no tiene el boton de baja: es texto fijo, no del modelo.
 BULK_WITHOUT_OPT_OUT_NEXT = {
     "skill": "pedir-plantilla-a-meta",
@@ -962,6 +964,8 @@ def propose_bulk_send(params: dict[str, object], **kwargs: object) -> str:
     for value in variables or ():
         if isinstance(value, str) and looks_like_identifier(value):
             return _dumps({"error": "identifier_not_allowed"})
+    if params.get("audience") is not None and params["audience"] not in _BULK_AUDIENCES:
+        return _dumps({"error": "bulk_send_invalid", "reason": {"field": "audience"}})
     body: dict[str, object] = {key: params[key] for key in _BULK_KEYS if params.get(key) is not None}
     body["requested_by"] = requested_by
     out = _request("POST", BULK_SENDS, body)

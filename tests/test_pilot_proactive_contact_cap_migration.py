@@ -247,6 +247,8 @@ def test_migration_comes_right_after_the_sck_one_and_creates_no_function() -> No
         "20261128300000",
         # El recordatorio antes del evento de un registro (20261128400000, T6).
         "20261128400000",
+        # A quien va un masivo (20261201000100, bulk-send-audience-v1).
+        "20261201000100",
     ]
 
     sql = _sql()

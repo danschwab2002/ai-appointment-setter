@@ -22,6 +22,14 @@ Si una persona tiene varios, gana el primero de ``REASON_PRECEDENCE``: primero
 lo que no cambia (las bajas, el bloqueo, la compra), al final lo que pasa solo
 (estar con el equipo, haber escrito hace poco). Solo cambia el conteo por motivo.
 
+La audiencia del envio (``bulk_sends.audience``, bulk-send-audience-v1, migracion
+20261201000100): ``prospectos`` (el default) veta todo lo de arriba; ``compradoras``
+(un envio PARA quienes ya compraron: testimonios, encuestas, avisos a alumnas) no
+veta ``compro`` ni ``clienta`` y veta igual el resto. Los dos motivos se descartan
+antes de resolver la precedencia (``ignored_reasons``): quien compro y ademas pidio
+la baja sigue afuera por ``baja``, y la etiqueta ``cliente`` no tapa que la persona
+este con el equipo o haya escrito hace poco.
+
 Chatwoot se lee con el listado de conversaciones de la bandeja
 (``list_recent_conversations_with_messages`` sin mensajes, paginado con el
 techo de ``MAX_CONVERSATION_SCAN_PAGES`` por estado) y, solo para las personas
@@ -63,6 +71,15 @@ VETO_REASONS = frozenset(REASON_PRECEDENCE)
 BASE_REASONS = frozenset({"baja", "compro"})
 # Las etiquetas de Chatwoot que vetan (ETIQUETAS_VETO de masivo.py).
 LABEL_REASONS: Mapping[str, str] = {"automation_opted_out": "baja", "cliente": "clienta"}
+# La audiencia del envio (bulk-send-audience-v1): los motivos que NO vetan en cada una.
+AUDIENCE_PROSPECTOS = "prospectos"
+AUDIENCE_COMPRADORAS = "compradoras"
+AUDIENCES: tuple[str, ...] = (AUDIENCE_PROSPECTOS, AUDIENCE_COMPRADORAS)
+DEFAULT_AUDIENCE = AUDIENCE_PROSPECTOS
+AUDIENCE_IGNORED_REASONS: Mapping[str, frozenset[str]] = {
+    AUDIENCE_PROSPECTOS: frozenset(),
+    AUDIENCE_COMPRADORAS: frozenset({"compro", "clienta"}),
+}
 PAUSED_LABEL = "automation_paused"
 TEAM_STATUSES = frozenset({"open", "pending"})
 CHATWOOT_STATUSES: tuple[str, ...] = ("open", "pending", "snoozed", "resolved")
@@ -128,7 +145,20 @@ class BaseVetoReader(Protocol):
 
 
 class ChatwootVetoSource(Protocol):
-    async def vetoes_by_phone(self, phones: Iterable[str]) -> Mapping[str, str]: ...
+    """``ignored_reasons``: los motivos de la audiencia que no vetan; se descartan antes de la precedencia."""
+
+    async def vetoes_by_phone(self, phones: Iterable[str], *,
+                              ignored_reasons: frozenset[str] = frozenset()) -> Mapping[str, str]: ...
+
+
+def ignored_reasons_for(audience: object) -> frozenset[str]:
+    """Los motivos que no vetan con esta audiencia. ``None`` (una base sin la columna) es ``prospectos``;
+    cualquier otro valor fuera de ``AUDIENCES`` es ``ValueError``: no se adivina a quien se le manda."""
+    if audience is None:
+        audience = DEFAULT_AUDIENCE
+    if not isinstance(audience, str) or audience not in AUDIENCE_IGNORED_REASONS:
+        raise ValueError("invalid bulk send audience")
+    return AUDIENCE_IGNORED_REASONS[audience]
 
 
 def _canonical(phone: object) -> str | None:
@@ -188,7 +218,8 @@ class ChatwootVetoReader:
         self._max_recent = max_recent_conversations
         self.last_counts: dict[str, int] = {}
 
-    async def vetoes_by_phone(self, phones: Iterable[str]) -> Mapping[str, str]:
+    async def vetoes_by_phone(self, phones: Iterable[str], *,
+                              ignored_reasons: frozenset[str] = frozenset()) -> Mapping[str, str]:
         wanted = {c for c in (_canonical(p) for p in phones) if c is not None}
         now = self._clock()
         history_since = int((now - timedelta(days=self._history_days)).timestamp())
@@ -236,6 +267,9 @@ class ChatwootVetoReader:
                 reasons.append("con_equipo")
             if blocked:
                 reasons.append("bloqueado")
+            # La audiencia descarta sus motivos aca, antes de la precedencia: la etiqueta cliente de una
+            # compradora no tapa que este con el equipo ni evita leer si escribio hace poco.
+            reasons = [reason for reason in reasons if reason not in ignored_reasons]
             phone = _canonical(sender.get("phone_number"))
             if phone is None:
                 if reasons:
@@ -382,14 +416,20 @@ def _ghl_set(phones: Iterable[str]) -> set[str]:
 
 async def build_list_vetoes(*, list_id: str, members: Sequence[VetoMember], product_refs: Sequence[str],
                             base: BaseVetoReader, chatwoot: ChatwootVetoSource,
-                            ghl_opt_out_phones: Iterable[str] = ()) -> VetoResult:
+                            ghl_opt_out_phones: Iterable[str] = (),
+                            audience: str | None = DEFAULT_AUDIENCE) -> VetoResult:
     """Los vetos de ``members`` (la lista entera, o una tanda del envio), sin escribir nada.
 
     ``product_refs``: los productos del envio, para «compro». Vacio quiere decir «los del envio»: la
     base usa ``bulk_sends.product_refs`` (20261125000300, que el AE fija en el borrador), y sin ninguno
     falla con ``bulk_send_products_missing`` (un masivo sin producto no sabe a quien no mandarle). Si
-    llegan, tienen que ser los mismos de la columna (``bulk_send_products_mismatch``).
+    llegan, tienen que ser los mismos de la columna (``bulk_send_products_mismatch``). Con la audiencia
+    ``compradoras`` el producto se pide igual (queda como registro), pero ``compro`` y ``clienta`` no vetan.
+
+    ``audience``: la del envio (``bulk_sends.audience``); sus motivos se descartan de cada fuente antes de
+    resolver la precedencia. Un valor desconocido es ``ValueError`` (no se revisa).
     """
+    ignored = ignored_reasons_for(audience)
     if not all(isinstance(p, str) and p.strip() for p in product_refs):
         raise ValueError("invalid product_refs")
     by_phone: dict[str, list[VetoMember]] = {}
@@ -403,8 +443,11 @@ async def build_list_vetoes(*, list_id: str, members: Sequence[VetoMember], prod
         by_phone.setdefault(canonical, []).append(member)
 
     ghl = _ghl_set(ghl_opt_out_phones)
-    base_rows = await base.base_vetoes(list_id=list_id, product_refs=list(product_refs))
-    chatwoot_rows = await chatwoot.vetoes_by_phone(by_phone.keys())
+    # La base devuelve un motivo por posicion (el mas fuerte de baja y compro): si es «compro», no hubo baja.
+    base_read = await base.base_vetoes(list_id=list_id, product_refs=list(product_refs))
+    base_rows = {position: reason for position, reason in base_read.items() if reason not in ignored}
+    chatwoot_read = await chatwoot.vetoes_by_phone(by_phone.keys(), ignored_reasons=ignored)
+    chatwoot_rows = {phone: reason for phone, reason in chatwoot_read.items() if reason not in ignored}
 
     decided: dict[int, str] = {}
     for phone, group in by_phone.items():
@@ -434,17 +477,19 @@ async def build_list_vetoes(*, list_id: str, members: Sequence[VetoMember], prod
 async def apply_list_vetoes(*, store: SupabaseBulkVetoStore, list_id: str, members: Sequence[VetoMember],
                             product_refs: Sequence[str], chatwoot: ChatwootVetoSource,
                             ghl_opt_out_phones: Iterable[str] = (),
-                            base: BaseVetoReader | None = None) -> Mapping[str, Any]:
+                            base: BaseVetoReader | None = None,
+                            audience: str | None = DEFAULT_AUDIENCE) -> Mapping[str, Any]:
     """Arma los vetos de la lista entera y los deja en la base (``apply_bulk_list_vetoes_v1``).
 
     ``members`` tiene que ser la lista entera: la base reemplaza todas las exclusiones.
     Si una fuente no se lee entera no se escribe nada (``BulkVetoesUnavailable``).
     """
     result = await build_list_vetoes(list_id=list_id, members=members, product_refs=product_refs,
-                                     base=base or store, chatwoot=chatwoot, ghl_opt_out_phones=ghl_opt_out_phones)
+                                     base=base or store, chatwoot=chatwoot, ghl_opt_out_phones=ghl_opt_out_phones,
+                                     audience=audience)
     applied = await store.apply(list_id, result.exclusions)
-    logger.info("bulk_send_vetoes list_id=%s ok=%s excluded=%s eligible=%s by_reason=%s",
-                list_id, applied.get("ok"), len(result.exclusions), result.eligible,
+    logger.info("bulk_send_vetoes list_id=%s audience=%s ok=%s excluded=%s eligible=%s by_reason=%s",
+                list_id, audience or DEFAULT_AUDIENCE, applied.get("ok"), len(result.exclusions), result.eligible,
                 json.dumps(result.excluded_by_reason, sort_keys=True))
     if applied.get("ok") is True and (applied.get("excluded") != len(result.exclusions)
                                       or applied.get("eligible") != result.eligible):

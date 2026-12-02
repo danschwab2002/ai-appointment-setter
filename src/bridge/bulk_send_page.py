@@ -169,6 +169,11 @@ _EXCLUDED = {
     "bloqueado": "están bloqueados en Chatwoot",
     "escribio_hace_poco": "escribieron en las últimas 6 horas",
 }
+# bulk-send-audience-v1: un envio a compradoras no saltea a quien ya compro ni a las clientas. Se ve arriba.
+_AUDIENCE_COMPRADORAS = "compradoras"
+_AUDIENCE_COMPRADORAS_TEXT = ("Envío a compradoras: no se saltean quienes ya compraron el producto ni las que "
+                              "tienen la etiqueta cliente. Sí quedan afuera las bajas, los bloqueados, quien "
+                              "está conversando con el equipo y quien escribió en las últimas 6 horas.")
 _BRAKE = {"a_mano": "lo frenó una persona", "lista_purgada": "se borraron los teléfonos de la lista"}
 # F2: un masivo que el motor freno al arrancar porque no entraba en el calentamiento del numero.
 _WARMUP_BRAKE = "calentamiento:"
@@ -236,11 +241,12 @@ class BulkListReviewer(Protocol):
     la lista entera y las deja en la base con ``apply_bulk_list_vetoes_v1`` (que la deja ``revisada``).
 
     ``ghl_opt_out_phones`` son las bajas de GHL que la persona subio aparte (decision 4). Si una fuente
-    no se puede leer entera, levanta una excepcion y no escribe nada (falla cerrado).
+    no se puede leer entera, levanta una excepcion y no escribe nada (falla cerrado). ``audience``: la del
+    envio (``bulk_sends.audience``, bulk-send-audience-v1).
     """
 
     async def review(self, *, send_id: str, list_id: str, members: Sequence[ListMember],
-                     ghl_opt_out_phones: Sequence[str]) -> Mapping[str, Any]: ...
+                     ghl_opt_out_phones: Sequence[str], audience: str | None = None) -> Mapping[str, Any]: ...
 
 
 class BulkSendReportSource(Protocol):
@@ -601,6 +607,9 @@ def render_send(view: Mapping[str, Any], *, csrf: str, done: Mapping[str, str], 
         reason = str(view.get("brake_reason") or "")
         text = _WARMUP_BRAKE_TEXT if reason.startswith(_WARMUP_BRAKE) else _BRAKE.get(reason, reason)
         parts.append(f'<div class="notice notice--warn"><p>Frenado: {_esc(text)}.</p></div>')
+    if view.get("audience") == _AUDIENCE_COMPRADORAS:
+        parts.append(f'<div class="notice notice--warn"><p><strong>{_esc(_AUDIENCE_COMPRADORAS_TEXT)}</strong>'
+                     "</p></div>")
 
     parts.append('<section class="panel"><div class="panel-heading"><h2>La plantilla</h2></div>'
                  f'<div class="panel-body">{_template_html(template, view, image)}</div></section>')
@@ -1082,7 +1091,7 @@ def routes(*, chatwoot: Any, inbox_id: int, country_code: str | None, sending_ke
             members = [ListMember(position, m.phone) for position, m in enumerate(imported.members)]
             try:
                 reviewed = await reviewer.review(send_id=send_id, list_id=list_id, members=members,
-                                                 ghl_opt_out_phones=ghl)
+                                                 ghl_opt_out_phones=ghl, audience=view.get("audience"))
             except Exception as error:  # noqa: BLE001 - falla cerrado: la lista queda sin revisar
                 logger.warning("flow_approval route=bulk_send_review send=%s error=%s", send_id, type(error).__name__)
                 return tools.back(secret, page, hecho="revision_fallida")

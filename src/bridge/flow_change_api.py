@@ -882,11 +882,15 @@ _BULK_PRODUCT = re.compile(r"^[a-z0-9_-]{1,100}$")
 _BULK_MARKER = re.compile(r"\{\{\s*([A-Za-z0-9_]+)\s*\}\}")
 _BULK_FIRST_NAME = {"de": "nombre"}
 _BULK_WINDOW_MODES = ("centrada", "desde_la_hora")
+# bulk-send-audience-v1: a quien va el masivo. ``prospectos`` (el default) saca a quien ya compro el producto y
+# a las clientas; ``compradoras`` es un envio PARA ellas (testimonios, encuestas, avisos a alumnas) y no las saca.
+_BULK_AUDIENCES = ("prospectos", "compradoras")
+_BULK_DEFAULT_AUDIENCE = "prospectos"
 # Lo que la base devuelve de un envio y llega al agente. Afuera a proposito: los ejemplos (telefono
 # enmascarado e inicial), quien subio y quien confirmo (IDs de Slack), la huella del archivo y la nota libre
 # del origen (la escribe una persona y puede traer un telefono).
 _BULK_SEND_KEYS = ("send_id", "state", "template_name", "template_language", "template_variables",
-                   "header_image_url", "campaign_label", "product_refs", "scheduled_at", "window_mode",
+                   "header_image_url", "campaign_label", "product_refs", "audience", "scheduled_at", "window_mode",
                    "rate_millis", "recipient_cap", "created_at", "confirmed_at", "confirmed_count",
                    "confirmed_health", "started_at", "finished_at", "brake_reason", "braked_at")
 _BULK_LIST_KEYS = ("state", "uploaded_at", "source_kind", "notice_declared", "rejected_counts", "member_count",
@@ -1037,6 +1041,8 @@ def _bulk_counts(value: Any) -> dict[str, int]:
 def bulk_send_ae_view(view: Mapping[str, Any], *, origin: str) -> dict[str, Any]:
     """Lo que el agente ve de un envio: los datos del envio y los conteos. Nunca un telefono ni un ID de persona."""
     out: dict[str, Any] = {key: view.get(key) for key in _BULK_SEND_KEYS}
+    # Una base sin la columna (antes de 20261201000100) manda a prospectos: es lo que hace el motor.
+    out["audience"] = view.get("audience") or _BULK_DEFAULT_AUDIENCE
     variables = out.get("template_variables")
     out["template_variables"] = [v for v in variables if isinstance(v, str) or v == _BULK_FIRST_NAME] \
         if isinstance(variables, list) else []
@@ -1152,7 +1158,8 @@ def register_bulk_send_routes(app: FastAPI, *, token: str, store: BulkSendStore,
         authenticate(authorization)
         body = _check_keys(await _body(request), required={"template_name", "scheduled_at", "requested_by"},
                            allowed={"template_name", "template_language", "template_variables", "header_image_url",
-                                    "scheduled_at", "campaign_label", "product_refs", "window_mode", "requested_by"})
+                                    "scheduled_at", "campaign_label", "product_refs", "audience", "window_mode",
+                                    "requested_by"})
         _requested_by(body)
         name, language = body["template_name"], body.get("template_language")
         if not isinstance(name, str) or not _BULK_TEMPLATE_NAME.fullmatch(name):
@@ -1167,6 +1174,9 @@ def register_bulk_send_routes(app: FastAPI, *, token: str, store: BulkSendStore,
         window = body.get("window_mode", "centrada")
         if window not in _BULK_WINDOW_MODES:
             raise _bulk_refused("bulk_send_invalid", "window_mode")
+        audience = body.get("audience", _BULK_DEFAULT_AUDIENCE)
+        if not isinstance(audience, str) or audience not in _BULK_AUDIENCES:
+            raise _bulk_refused("bulk_send_invalid", "audience", "prospectos_or_compradoras")
         image = body.get("header_image_url")
         if image is not None and (not isinstance(image, str) or not image.startswith("https://")
                                   or len(image) > 2048 or any(c.isspace() for c in image)):
@@ -1197,7 +1207,7 @@ def register_bulk_send_routes(app: FastAPI, *, token: str, store: BulkSendStore,
             send: dict[str, Any] = {
                 "template_name": name, "template_language": template["language"].strip(),
                 "template_variables": variables, "scheduled_at": scheduled_at, "window_mode": window,
-                "product_refs": products, "created_by": "automation_expert"}
+                "product_refs": products, "audience": audience, "created_by": "automation_expert"}
             if image is not None:
                 send["header_image_url"] = image
             if label is not None:
@@ -1210,8 +1220,14 @@ def register_bulk_send_routes(app: FastAPI, *, token: str, store: BulkSendStore,
                 view = await store.read_bulk_send(instance, send_id)
             except (StoreUnavailable, StoreRejected) as error:
                 raise failure(error, "propose") from None
-        logger.info("bulk_send_ae route=propose send_id=%s status=201 variables=%s products=%s", send_id,
-                    len(variables), len(products))
+            # Una base sin 20261201000100 ignora la audiencia y deja el borrador a prospectos: no se devuelve
+            # como si fuera a compradoras.
+            if (view.get("audience") or _BULK_DEFAULT_AUDIENCE) != audience:
+                logger.info("bulk_send_ae route=propose send_id=%s status=503 code=bulk_send_audience_unavailable",
+                            send_id)
+                raise HTTPException(status_code=503, detail="bulk_send_audience_unavailable")
+        logger.info("bulk_send_ae route=propose send_id=%s status=201 variables=%s products=%s audience=%s",
+                    send_id, len(variables), len(products), audience)
         return envelope({**await with_warmup(view),
                          "upload_url": bulk_send_page_url(approval_origin, send_id),
                          "upload_note": BULK_SEND_UPLOAD_NOTE})

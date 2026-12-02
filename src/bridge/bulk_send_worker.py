@@ -40,6 +40,10 @@ Chatwoot se lee por contacto (``ChatwootBatchVetoSource``: el filtro exacto por 
 conversaciones del contacto, nunca ``/contacts/search``), y solo para las personas que no estan
 preparadas: a una preparada la revalida ``revalidate_prepared``, que ya mira lo mismo.
 
+La audiencia del envio (``audience`` de la vista, bulk-send-audience-v1) viaja en ``BulkSendSnapshot``
+y llega a los vetos de la tanda y a la revalidacion: con ``compradoras`` no vetan ``compro`` ni
+``clienta``; el resto, igual. Una vista sin la columna (la base antes de 20261201000100) es ``prospectos``.
+
 El candado del portfolio y la regla de las 24 h viven en archivos de una carpeta del host montada en
 los tres bridges del portfolio (``BULK_SEND_PORTFOLIO_LOCK_DIR``): ``masivo.lock`` con ``flock`` (un
 solo masivo a la vez en las tres instancias; un preparar cede si otro esta mandando) y
@@ -110,9 +114,11 @@ from bridge.bulk_send_prepare import (
     _live,
 )
 from bridge.bulk_send_vetoes import (
+    DEFAULT_AUDIENCE,
     BaseVetoReader,
     VetoMember,
     build_list_vetoes,
+    ignored_reasons_for,
 )
 from bridge.chatwoot import ChatwootProtocolError
 from bridge.lead_first_name import TEMPLATE_NEUTRAL_GREETING, template_greeting_name_is_safe
@@ -320,6 +326,7 @@ class BulkSendSnapshot:
     list_id: str | None = None
     brake_reason: str | None = None
     braked_by: str | None = None
+    audience: str = DEFAULT_AUDIENCE
 
     @property
     def remaining(self) -> int:
@@ -343,6 +350,10 @@ def snapshot_of(view: Mapping[str, Any]) -> BulkSendSnapshot:
         raise ValueError("scheduled_at")
     variables = view.get("template_variables") or []
     products = view.get("product_refs") or []
+    audience = view.get("audience")
+    if audience is None:
+        audience = DEFAULT_AUDIENCE
+    ignored_reasons_for(audience)  # ValueError si no es una de las dos: el envio no se lee
     return BulkSendSnapshot(
         send_id=send_id, state=str(view["state"]), template_name=str(view["template_name"]),
         template_language=str(view["template_language"]), template_variables=tuple(variables),
@@ -357,6 +368,7 @@ def snapshot_of(view: Mapping[str, Any]) -> BulkSendSnapshot:
         list_id=listing.get("list_id") if isinstance(listing.get("list_id"), str) else None,
         brake_reason=view.get("brake_reason") if isinstance(view.get("brake_reason"), str) else None,
         braked_by=view.get("braked_by") if isinstance(view.get("braked_by"), str) else None,
+        audience=str(audience),
     )
 
 
@@ -517,8 +529,9 @@ class BulkSender(Protocol):
                                                ) -> FirstTouchResult: ...
 
 
-# La revalidacion de una preparada: ``revalidate_prepared`` de bulk_send_prepare (sirve, motivo).
-Revalidate = Callable[[PreparedConversation, str, int], Awaitable[tuple[bool, str]]]
+# La revalidacion de una preparada: ``revalidate_prepared`` de bulk_send_prepare (sirve, motivo). El cuarto
+# argumento es la audiencia del envio (``BulkSendSnapshot.audience``).
+Revalidate = Callable[[PreparedConversation, str, int, str], Awaitable[tuple[bool, str]]]
 # Los vetos de una tanda: posicion -> motivo de ``bulk_list_members.exclusion_reason``. ``prepared`` son
 # las posiciones preparadas (la parte de Chatwoot las saltea: las revalida ``revalidate_prepared``).
 BatchVetoes = Callable[[BulkSendSnapshot, Sequence[BatchMember], frozenset[int]], Awaitable[Mapping[int, str]]]
@@ -610,7 +623,8 @@ class ChatwootBatchVetoSource:
         self._clock = clock
         self._recent = recent_seconds
 
-    async def vetoes_by_phone(self, phones: Iterable[str]) -> Mapping[str, str]:
+    async def vetoes_by_phone(self, phones: Iterable[str], *,
+                              ignored_reasons: frozenset[str] = frozenset()) -> Mapping[str, str]:
         out: dict[str, str] = {}
         since = int(self._clock().timestamp()) - self._recent
         for phone in phones:
@@ -627,7 +641,7 @@ class ChatwootBatchVetoSource:
                     raise ChatwootProtocolError("invalid_contact_id")
                 conversations = await self._chatwoot.client.list_contact_conversations(
                     contact_id=contact_id, inbox_id=self._chatwoot.inbox_id, messages_since_epoch=since)
-                reason = _conversation_veto(conversations, since)
+                reason = _conversation_veto(conversations, since, ignored_reasons=ignored_reasons)
                 live = _live(conversations)
                 if reason is None and live is not None and live.with_team:
                     reason = "con_equipo"
@@ -640,15 +654,16 @@ class ChatwootBatchVetoSource:
 
 def batch_vetoes(*, base: BaseVetoReader, chatwoot: Any) -> BatchVetoes:
     """Los vetos de una tanda con ``build_list_vetoes`` del encargo 4: la base (baja y compra, por la lista)
-    y Chatwoot por contacto, solo para las personas sin preparar."""
+    y Chatwoot por contacto, solo para las personas sin preparar, con la audiencia del envio."""
 
     class _OnlyUnprepared:
         def __init__(self, phones: frozenset[str]) -> None:
             self._phones = phones
 
-        async def vetoes_by_phone(self, phones: Iterable[str]) -> Mapping[str, str]:
+        async def vetoes_by_phone(self, phones: Iterable[str], *,
+                                  ignored_reasons: frozenset[str] = frozenset()) -> Mapping[str, str]:
             wanted = [p for p in phones if p in self._phones]
-            return await chatwoot.vetoes_by_phone(wanted) if wanted else {}
+            return await chatwoot.vetoes_by_phone(wanted, ignored_reasons=ignored_reasons) if wanted else {}
 
     async def run(send: BulkSendSnapshot, members: Sequence[BatchMember], prepared: frozenset[int]) -> Mapping[int, str]:
         if send.list_id is None:
@@ -658,7 +673,8 @@ def batch_vetoes(*, base: BaseVetoReader, chatwoot: Any) -> BatchVetoes:
                                if m.position not in prepared)
         result = await build_list_vetoes(
             list_id=send.list_id, members=[VetoMember(position=m.position, phone=m.phone) for m in members],
-            product_refs=send.product_refs, base=base, chatwoot=_OnlyUnprepared(unprepared))
+            product_refs=send.product_refs, base=base, chatwoot=_OnlyUnprepared(unprepared),
+            audience=send.audience)
         return {int(e["position"]): str(e["reason"]) for e in result.exclusions}  # type: ignore[call-overload]
 
     return run
@@ -1272,7 +1288,7 @@ class BulkSendWorker:
         how = "camino_de_siempre"
         if prepared is not None:
             try:
-                ok, why = await self._revalidate(prepared, phone, int(started.timestamp()))
+                ok, why = await self._revalidate(prepared, phone, int(started.timestamp()), run.send.audience)
                 run.call_failures.append(False)
             except Exception:  # noqa: BLE001 - la revalidacion que falla manda por el camino de siempre
                 ok, why = False, "prep_error"

@@ -546,7 +546,10 @@ PROPOSE_BULK_SEND = {
         "adelante); el envío se reparte alrededor de esa hora (window_mode centrada, el default) o arranca a "
         "esa hora (desde_la_hora). header_image_url solo si la plantilla tiene imagen en el encabezado. "
         "product_refs: los productos del envío (quien ya los compró queda afuera); con un solo producto en la "
-        "instancia se puede omitir. Si el pedido no cierra, reason dice qué campo. Con bulk_send_not_enabled, "
+        "instancia se puede omitir. audience: prospectos (el default: quien ya compró el producto y las clientas "
+        "quedan afuera) o compradoras (solo si el envío es PARA quienes ya compraron: testimonios, encuestas, "
+        "avisos a alumnas; ahí no se saltean, nunca para ofrecerles el mismo producto). "
+        "Si el pedido no cierra, reason dice qué campo. Con bulk_send_not_enabled, "
         "esta instancia no tiene el masivo prendido. No confirma, no arranca, no frena y no manda nada."
     ),
     "parameters": {
@@ -571,6 +574,9 @@ PROPOSE_BULK_SEND = {
             "product_refs": {"type": "array", "items": {"type": "string"},
                              "description": "Los productos del envío."},
             "window_mode": {"type": "string", "enum": ["centrada", "desde_la_hora"]},
+            "audience": {"type": "string", "enum": ["prospectos", "compradoras"],
+                         "description": ("A quién va: prospectos (default) o compradoras (un envío para quienes "
+                                         "ya compraron; no se saltean ni las que compraron ni las clientas).")},
         },
         "required": ["template_name", "scheduled_at"],
         "additionalProperties": False,

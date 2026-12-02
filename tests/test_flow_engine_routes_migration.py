@@ -236,6 +236,8 @@ def test_it_is_one_transaction_and_comes_right_after_the_t4b() -> None:
         "20261128300000_close_resolved_conversation_v1.sql",
         # El recordatorio antes del evento de un registro (20261128400000, T6).
         "20261128400000_own_forms_registration_reminder_v1.sql",
+        # A quien va un masivo (20261201000100, bulk-send-audience-v1).
+        "20261201000100_bulk_send_audience_v1.sql",
     ]
 
 

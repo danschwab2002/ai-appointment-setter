@@ -27,6 +27,16 @@ def test_propose_sends_who_asks_from_the_session_and_only_the_draft(bridge: type
     assert bridge.seen[0]["path"] == BULK and bridge.seen[0]["method"] == "POST"
 
 
+def test_propose_to_buyers_sends_the_audience(bridge: type[_Bridge]) -> None:  # noqa: F811
+    """bulk-send-audience-v1: la herramienta manda audience tal cual; sin ella, el bridge usa prospectos."""
+    bridge.routes[f"POST {BULK}"] = (201, _envelope({"send_id": SEND, "state": "borrador", "audience": "compradoras",
+                                                     "upload_url": f"https://x.test/flow-approval/masivos/{SEND}"}))
+    result = json.loads(_tools().propose_bulk_send({**DRAFT, "audience": "compradoras"}))
+    assert result["data"]["audience"] == "compradoras"
+    sent = json.loads(str(bridge.seen[0]["body"]))
+    assert sent == {**DRAFT, "audience": "compradoras", "requested_by": {"slack_user": "U0123456789"}}
+
+
 def test_without_the_opt_out_button_the_tool_says_what_to_offer(bridge: type[_Bridge]) -> None:  # noqa: F811
     bridge.routes[f"POST {BULK}"] = (422, {"detail": "bulk_send_template_without_opt_out",
                                            "reason": {"field": "template_name", "problem": "no_opt_out_quick_reply"}})
@@ -48,6 +58,13 @@ def test_without_the_opt_out_button_the_tool_says_what_to_offer(bridge: type[_Br
 def test_a_list_a_phone_or_a_wrong_draft_never_reach_the_network(bridge: type[_Bridge], params: dict,  # noqa: F811
                                                                   error: str) -> None:
     assert json.loads(_tools().propose_bulk_send(params)) == {"error": error}
+    assert bridge.seen == []
+
+
+@pytest.mark.parametrize("audience", ["todas", "Compradoras", ["compradoras"], 1])
+def test_an_unknown_audience_never_reaches_the_network(bridge: type[_Bridge], audience: object) -> None:  # noqa: F811
+    assert json.loads(_tools().propose_bulk_send({**DRAFT, "audience": audience})) == {
+        "error": "bulk_send_invalid", "reason": {"field": "audience"}}
     assert bridge.seen == []
 
 
@@ -91,12 +108,14 @@ def test_the_schemas_ask_for_no_list_and_no_phone() -> None:
     assert propose["parameters"]["additionalProperties"] is False
     properties = set(propose["parameters"]["properties"])
     assert properties == {"template_name", "template_language", "template_variables", "header_image_url",
-                          "scheduled_at", "campaign_label", "product_refs", "window_mode"}
+                          "scheduled_at", "campaign_label", "product_refs", "window_mode", "audience"}
+    assert propose["parameters"]["properties"]["audience"]["enum"] == ["prospectos", "compradoras"]
     assert not any(word in name for name in properties for word in ("phone", "telefono", "list", "file", "csv"))
     text = propose["description"]
     assert "No más mensajes" in text and "pedir-plantilla-a-meta" in text and "upload_url" in text
     assert "Nunca pidas la lista, un teléfono ni un mail" in text
     assert "No confirma, no arranca, no frena" in text
+    assert "compradoras" in text and "nunca para ofrecerles el mismo producto" in text
     for schema in (schemas.GET_BULK_SEND, schemas.LIST_BULK_SENDS):
         assert "Nunca trae un teléfono" in schema["description"] and "Solo lee" in schema["description"]
 
@@ -121,3 +140,8 @@ def test_the_skill_derives_the_list_from_elsewhere_and_never_confirms() -> None:
     assert flow_change_api.BULK_SCHEDULE_MAX_AHEAD.days == 30 and "30 días" in text
     assert "2,5 personas por segundo" in text  # rate_millis 2500 por defecto en bulk_sends (20261125000200)
     assert round(4000 / 2.5 / 60) == 27 and "unos 27 minutos" in text
+    # bulk-send-audience-v1: cuando va a compradoras, que siguen afuera y que se le dice al duenio.
+    for needed in ("`audience: compradoras`", "explícitamente PARA quienes ya compraron",
+                   "**Nunca para ofrecerles el mismo producto**", "**Decíselo al dueño en el resumen",
+                   "las bajas (también las de GHL), los bloqueados"):
+        assert needed in text, needed

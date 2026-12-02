@@ -76,7 +76,9 @@ const REVIEWED = new Set(['20261112210400_e483_payment_failure_by_phone_v1.sql',
     '20261125000200_bulk_send_store_v1.sql',
     // El recordatorio antes del evento (20261128400000, T6): lee audience_purchase_intent_id solo para volver a
     // mirar la baja y la derivacion de un registro con recordatorio; no toca la lectura ni la intencion.
-    '20261128400000_own_forms_registration_reminder_v1.sql']);
+    '20261128400000_own_forms_registration_reminder_v1.sql',
+    // A quien va un masivo (20261201000100, bulk-send-audience-v1).
+    '20261201000100_bulk_send_audience_v1.sql']);
 for (const name of names.slice(position + 1).filter((candidate) => !REVIEWED.has(candidate))) {
   const text = readFileSync(join(root, 'supabase/migrations', name), 'utf8');
   if (text.includes('flow_engine_native_campaign_origin') || text.includes('audience_purchase_intent_id')) {

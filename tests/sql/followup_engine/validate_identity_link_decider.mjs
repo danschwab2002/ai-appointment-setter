@@ -127,7 +127,9 @@ if (JSON.stringify(names.slice(position + 2)) !== JSON.stringify(['2026111400030
     // El cierre de la conversacion que Chatwoot resolvio (20261128300000, parte 3 de E-539).
     '20261128300000_close_resolved_conversation_v1.sql',
     // El recordatorio antes del evento de un registro (20261128400000, T6).
-    '20261128400000_own_forms_registration_reminder_v1.sql'])) fail('despues de la pregunta van solo la de E-565, la de E-569, la de E-575, la de E-622, la de E-627, la de E-661, la de E-665, la de E-666 y la de E-656', names.slice(position + 2));
+    '20261128400000_own_forms_registration_reminder_v1.sql',
+    // A quien va un masivo (20261201000100, bulk-send-audience-v1).
+    '20261201000100_bulk_send_audience_v1.sql'])) fail('despues de la pregunta van solo la de E-565, la de E-569, la de E-575, la de E-622, la de E-627, la de E-661, la de E-665, la de E-666 y la de E-656', names.slice(position + 2));
 const readMigration = (name) => readFileSync(join(root, 'supabase/migrations', name), 'utf8')
   .replace(/create extension if not exists pgcrypto;/gi, '-- pgcrypto is built into PGlite');
 

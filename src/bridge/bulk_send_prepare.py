@@ -35,7 +35,8 @@ Reglas:
   bloqueado, etiqueta ``cliente`` o ``automation_opted_out`` en alguna conversacion de
   la bandeja, conversacion viva con el equipo (asignada, con equipo o
   ``automation_paused``) y un entrante de la persona en las ultimas 6 h (la misma
-  lectura que la guarda G3 de ``send_first_touch``).
+  lectura que la guarda G3 de ``send_first_touch``). Con la audiencia ``compradoras``
+  (bulk-send-audience-v1) la etiqueta ``cliente`` no veta: el envio es para ellas.
 * **Fail-closed ante la API.** Cada pedido HTTP a Chatwoot cuenta (un transporte que
   los ve todos, tambien los del ``ChatwootClient`` que se reusa). Con 20 pedidos o
   mas entre los ultimos 100, si fallan mas del 20 % (error de red, 5xx, 429, 401 o
@@ -61,6 +62,7 @@ from typing import Literal, Protocol
 
 import httpx
 
+from bridge.bulk_send_vetoes import DEFAULT_AUDIENCE, ignored_reasons_for
 from bridge.chatwoot import ChatwootClient, ChatwootProtocolError, ContactConversation
 from bridge.messaging import FirstTouchRecipient, first_touch_recipient_matches
 from bridge.phones import (
@@ -101,10 +103,12 @@ class BulkMember:
 
 @dataclass(frozen=True)
 class SendSnapshot:
-    """Lo que preparar necesita del envio (``bulk_sends``)."""
+    """Lo que preparar necesita del envio (``bulk_sends``). ``audience``: la del envio
+    (bulk-send-audience-v1); con ``compradoras`` la etiqueta ``cliente`` no veta."""
 
     state: str
     campaign_label: str | None
+    audience: str = DEFAULT_AUDIENCE
 
 
 @dataclass(frozen=True)
@@ -399,10 +403,13 @@ def _check_recipient(source_id: str | None, phone: str) -> str:
     return source_id
 
 
-def _conversation_veto(conversations: Sequence[ContactConversation], since: int | None) -> str | None:
+def _conversation_veto(conversations: Sequence[ContactConversation], since: int | None, *,
+                       ignored_reasons: frozenset[str] = frozenset()) -> str | None:
+    """El veto de las conversaciones del contacto. ``ignored_reasons``: los de la audiencia que no vetan
+    (``clienta`` con ``compradoras``); se saltean sin cortar, para seguir viendo la baja y el entrante."""
     for conversation in conversations:
         for label, reason in VETO_LABELS.items():
-            if label in conversation.labels:
+            if label in conversation.labels and reason not in ignored_reasons:
                 return reason
     for conversation in conversations:
         if (since is not None and conversation.last_inbound_at is not None
@@ -426,6 +433,7 @@ async def _prepare_person(
     label: str | None,
     now: int,
     recent_inbound_seconds: int,
+    ignored_reasons: frozenset[str] = frozenset(),
 ) -> PreparedConversation:
     phone = whatsapp_delivery_phone(member.phone)
     if phone is None or canonical_whatsapp_phone(member.phone) is None:
@@ -444,7 +452,7 @@ async def _prepare_person(
         source_id = _check_recipient(source_id, phone)
         conversations = await chatwoot.client.list_contact_conversations(
             contact_id=contact_id, inbox_id=chatwoot.inbox_id, messages_since_epoch=since)
-        veto = _conversation_veto(conversations, since)
+        veto = _conversation_veto(conversations, since, ignored_reasons=ignored_reasons)
         if veto is not None:
             raise _Skip("vetado", veto)
         live = _live(conversations)
@@ -511,6 +519,11 @@ async def prepare_bulk_send(
     send = await store.read_send(send_id)
     if send.state not in _PREPARABLE_STATES:
         return finish(f"estado_{send.state}")
+    try:
+        ignored = ignored_reasons_for(send.audience)
+    except ValueError:
+        # Una audiencia que no se conoce: no se prepara a nadie (no se adivina a quien se le manda).
+        return finish("audiencia_desconocida")
     label = send.campaign_label
     try:
         if label is not None and not await chatwoot.label_exists(label):
@@ -549,13 +562,15 @@ async def prepare_bulk_send(
             if should_stop():
                 return finish("parar")
             reason = vetoed.get(member.position)
+            if reason in ignored:
+                reason = None
             if reason is not None:
                 report.counts[f"vetado_{reason}"] += 1
                 report.outcomes.append(PersonOutcome(member.position, "vetado", reason))
                 continue
             started = monotonic()
             outcome = await _one(chatwoot, member, label=label, now=int(clock()),
-                                 recent_inbound_seconds=recent_inbound_seconds)
+                                 recent_inbound_seconds=recent_inbound_seconds, ignored_reasons=ignored)
             if outcome.kind == "preparado":
                 assert isinstance(outcome, _Prepared)
                 await store.record_prepared(send_id, outcome.prepared)
@@ -590,10 +605,12 @@ async def _one(
     label: str | None,
     now: int,
     recent_inbound_seconds: int,
+    ignored_reasons: frozenset[str] = frozenset(),
 ) -> _Outcome:
     try:
         prepared = await _prepare_person(chatwoot, member, label=label, now=now,
-                                         recent_inbound_seconds=recent_inbound_seconds)
+                                         recent_inbound_seconds=recent_inbound_seconds,
+                                         ignored_reasons=ignored_reasons)
     except _Skip as skip:
         return _Outcome(skip.kind, skip.reason)
     except ChatwootProtocolError as exc:
@@ -612,6 +629,7 @@ async def revalidate_prepared(
     phone: str,
     now: int,
     recent_inbound_seconds: int = DEFAULT_RECENT_INBOUND_SECONDS,
+    audience: str | None = DEFAULT_AUDIENCE,
 ) -> tuple[bool, str]:
     """Antes de mandarle a una preparada (encargo 9): ``(sirve, motivo)``.
 
@@ -622,13 +640,17 @@ async def revalidate_prepared(
     Es ``validar_preparada`` de masivo.py por la API (masivo.py leia la base de
     Chatwoot): una lectura, con los mensajes de las conversaciones con actividad
     reciente. Un error de Chatwoot sube: el motor lo cuenta para su freno.
+
+    ``audience``: la del envio; con ``compradoras`` la etiqueta ``cliente`` no veta. Una desconocida es
+    ``ValueError`` (el motor la cuenta como una revalidacion fallida y no la manda por la preparada).
     """
+    ignored = ignored_reasons_for(audience)
     if not same_phone(prepared.source_id, phone):
         return False, "prep_otro_telefono"
     since = now - recent_inbound_seconds if recent_inbound_seconds > 0 else None
     conversations = await chatwoot.client.list_contact_conversations(
         contact_id=prepared.contact_id, inbox_id=chatwoot.inbox_id, messages_since_epoch=since)
-    veto = _conversation_veto(conversations, since)
+    veto = _conversation_veto(conversations, since, ignored_reasons=ignored)
     if veto is not None:
         return False, f"veto_{veto}"
     match = [c for c in conversations if c.conversation_id == prepared.conversation_id]

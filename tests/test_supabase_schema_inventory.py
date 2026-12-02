@@ -2729,16 +2729,32 @@ def test_close_resolved_conversation_fingerprint() -> None:
     assert "nothas_function_privilege('authenticated',oid,'EXECUTE')" in compact
 
 
-def test_registration_reminder_fingerprint_is_last() -> None:
+def test_registration_reminder_fingerprint() -> None:
     sql = INVENTORY.read_text(encoding="utf-8")
     # La fila de 20261128400000 (T6): el recordatorio antes del evento, la forma privada y el freno por salud
     # solo de service_role, con la marca en la reevaluacion.
-    row = sql.split("'20261128400000'", 1)[1].split("select\n    version,", 1)[0]
+    row = sql.split("'20261128400000'", 1)[1].split("'20261201000100'", 1)[0].rsplit("union all", 1)[0]
     compact = re.sub(r"\s+", "", re.sub(r"--[^\n]*", "", row))
 
-    assert compact.endswith(",1,'own_forms_registration_reminder')")
+    assert compact.endswith(",1,'own_forms_registration_reminder'")
     assert "defer_registration_reminder_for_meta_health_v1(uuid,text,bigint,timestamptz,text)" in compact
     assert "position('registration_reminder_health_invalid_input'indefinition)>0" in compact
     assert "own_forms_registration_reminder_timing" in compact
+    assert "nothas_function_privilege('anon',oid,'EXECUTE')" in compact
+    assert "nothas_function_privilege('authenticated',oid,'EXECUTE')" in compact
+
+
+def test_bulk_send_audience_fingerprint_is_last() -> None:
+    sql = INVENTORY.read_text(encoding="utf-8")
+    # La fila de 20261201000100 (bulk-send-audience-v1): la columna con su check de dos valores, el borrador
+    # que la acepta solo de service_role y la vista interna que la muestra, de nadie.
+    row = sql.split("'20261201000100'", 1)[1].split("select\n    version,", 1)[0]
+    compact = re.sub(r"\s+", "", re.sub(r"--[^\n]*", "", row))
+
+    assert compact.endswith(",1,'bulk_send_audience')")
+    assert "conname='bulk_sends_audience_check'" in compact
+    assert "to_regprocedure('public.create_bulk_send_v1(jsonb,jsonb)')" in compact
+    assert "to_regprocedure('public._bulk_send_view(uuid)')" in compact
+    assert "has_function_privilege('service_role',oid,'EXECUTE')" in compact
     assert "nothas_function_privilege('anon',oid,'EXECUTE')" in compact
     assert "nothas_function_privilege('authenticated',oid,'EXECUTE')" in compact
