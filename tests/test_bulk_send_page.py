@@ -92,7 +92,8 @@ class BulkDb(PostgrestEmulator):
             "window_mode": "centrada", "rate_millis": 2500, "recipient_cap": 6000, "created_by": "automation_expert",
             "created_at": "2026-11-25T16:00:00Z", "confirmed_by": None, "confirmed_at": None,
             "confirmed_count": None, "confirmed_health": None, "started_at": None, "finished_at": None,
-            "brake_reason": None, "braked_by": None, "braked_at": None, "list": None, "recipients_by_state": {}}
+            "brake_reason": None, "braked_by": None, "braked_at": None, "list": None, "recipients_by_state": {},
+            "product_refs": ["att1"], "audience": "prospectos"}
         self.members: list[dict[str, Any]] = []
         self.bulk_calls: list[tuple[str, dict]] = []
 
@@ -196,9 +197,10 @@ class FakeReviewer:
         self.failures = failures
         self.calls: list[dict[str, Any]] = []
 
-    async def review(self, *, send_id: str, list_id: str, members: Any, ghl_opt_out_phones: Any) -> dict:
+    async def review(self, *, send_id: str, list_id: str, members: Any, ghl_opt_out_phones: Any,
+                     audience: Any = None) -> dict:
         self.calls.append({"send_id": send_id, "list_id": list_id, "members": list(members),
-                           "ghl": list(ghl_opt_out_phones)})
+                           "ghl": list(ghl_opt_out_phones), "audience": audience})
         if self.failures:
             self.failures -= 1
             raise RuntimeError("chatwoot_listado_incompleto")
@@ -337,6 +339,8 @@ def test_upload_normalizes_saves_only_the_rows_and_runs_the_vetoes() -> None:
     assert "Last Name" not in json.dumps(body) and "+57 300" not in json.dumps(body)
     (call,) = harness.reviewer.calls
     assert call["list_id"] == LIST and call["send_id"] == SEND and call["ghl"] == []
+    # La audiencia del envio llega a los vetos tal como la muestra la vista (bulk-send-audience-v1).
+    assert call["audience"] == "prospectos"
     assert [(m.position, m.phone) for m in call["members"]][:2] == [(0, "573000000001"), (1, "573000000002")]
 
 
@@ -363,6 +367,27 @@ def test_the_vetted_page_shows_counts_masked_examples_the_message_and_the_window
     assert "maribel (manda este masivo)" in page and "att1" in page and "johanna" in page
     assert "La salud deja arrancar." in page
     assert 'name="conteo"' in page and 'name="confirmo"' in page and 'name="amarillo"' not in page
+
+
+def test_a_send_to_buyers_says_it_on_top_and_reaches_the_vetoes_with_its_audience() -> None:
+    """bulk-send-audience-v1: con ``compradoras`` la pagina lo dice arriba, bien visible, y los vetos la reciben;
+    el conteo por motivo se sigue mostrando."""
+    harness = Harness().sign_in()
+    harness.db.send["audience"] = "compradoras"
+    before = harness.page()
+    assert "Envío a compradoras: no se saltean quienes ya compraron el producto ni las que tienen la etiqueta " \
+           "cliente" in before
+    assert _done(harness.upload()) == "lista_revisada"
+    (call,) = harness.reviewer.calls
+    assert call["audience"] == "compradoras"
+    page = harness.page()
+    assert page.index("Envío a compradoras") < page.index("La plantilla")
+    assert "Quedaron afuera 1: 1 pidieron no recibir más" in page
+
+
+def test_a_send_to_prospects_does_not_show_the_buyers_line() -> None:
+    page = _vetted().page()
+    assert "Envío a compradoras" not in page
 
 
 def test_the_window_math_and_the_country_of_the_instance() -> None:

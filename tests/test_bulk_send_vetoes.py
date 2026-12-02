@@ -395,3 +395,77 @@ def test_a_batch_only_gets_its_own_base_rows() -> None:
         chatwoot=reader(main_scenario())))
     assert {e["position"]: e["reason"] for e in result.exclusions} == {11: "baja", 12: "compro", 13: "compro"}
     assert result.eligible == 1
+
+
+# ---------------------------------------------------------------------------
+# La audiencia del envio (bulk-send-audience-v1, migracion 20261201000100).
+# ---------------------------------------------------------------------------
+
+def test_prospects_is_the_default_and_vetoes_the_same_as_always() -> None:
+    for audience in (None, "prospectos"):
+        result = asyncio.run(bv.build_list_vetoes(
+            list_id=LIST_ID, members=MEMBERS, product_refs=PRODUCTS, base=FakeBase(BASE_ROWS),
+            chatwoot=reader(main_scenario()), ghl_opt_out_phones=GHL_FILE, audience=audience))
+        assert {e["position"]: e["reason"] for e in result.exclusions} == EXPECTED
+
+
+def test_to_buyers_neither_the_purchase_nor_the_client_label_veto() -> None:
+    """El escenario principal a compradoras: salen de las exclusiones la clienta (0) y las que compraron (12, 13,
+    la 13 tambien con la etiqueta); el resto de los motivos queda igual."""
+    result = asyncio.run(bv.build_list_vetoes(
+        list_id=LIST_ID, members=MEMBERS, product_refs=PRODUCTS, base=FakeBase(BASE_ROWS),
+        chatwoot=reader(main_scenario()), ghl_opt_out_phones=GHL_FILE, audience="compradoras"))
+    expected = {p: r for p, r in EXPECTED.items() if r not in ("compro", "clienta")}
+    assert {e["position"]: e["reason"] for e in result.exclusions} == expected
+    assert set(expected.values()) == {"baja", "baja_ghl", "bloqueado", "con_equipo", "escribio_hace_poco"}
+    assert result.eligible == 16 - len(expected)
+    assert "compro" not in result.excluded_by_reason and "clienta" not in result.excluded_by_reason
+    # El producto se sigue pidiendo: queda como registro del envio.
+    assert result.sources["chatwoot_etiqueta_cliente"] == 2
+
+
+def test_to_buyers_the_client_label_does_not_hide_the_team_or_a_recent_inbound() -> None:
+    """La etiqueta cliente se descarta antes de la precedencia: una clienta con el equipo queda «con_equipo», y
+    una que escribio hace una hora queda «escribio_hace_poco» (sus mensajes se leen)."""
+    items = [conversation(100, 0, status="open", labels=["cliente"], assignee=True),
+             conversation(106, 6, status="open", labels=["cliente"], hours_ago=1),
+             conversation(101, 1, labels=["cliente", "automation_opted_out"])]
+    members = [bv.VetoMember(position=i, phone=_phone(n)) for i, n in enumerate((0, 6, 1))]
+
+    def run_with(audience: str) -> tuple[dict[int, str], FakeChatwoot]:
+        fake = FakeChatwoot(items, {106: messages_shifted(last_hours_ago=1)})
+        result = asyncio.run(bv.build_list_vetoes(list_id=LIST_ID, members=members, product_refs=PRODUCTS,
+                                                  base=FakeBase({}), chatwoot=reader(fake), audience=audience))
+        return {e["position"]: e["reason"] for e in result.exclusions}, fake
+
+    buyers, fake = run_with("compradoras")
+    assert buyers == {0: "con_equipo", 1: "escribio_hace_poco", 2: "baja"}
+    assert f"/api/v1/accounts/{ACCOUNT}/conversations/106/messages" in fake.paths
+    prospects, fake = run_with("prospectos")
+    assert prospects == {0: "clienta", 1: "clienta", 2: "baja"}
+    assert not any(p.endswith("/messages") for p in fake.paths)
+
+
+def test_to_buyers_someone_who_bought_and_opted_out_stays_out_for_the_opt_out() -> None:
+    """La base devuelve una fila por motivo; con compro y baja de la misma persona queda la baja, tambien a
+    compradoras. Quien solo compro, a compradoras, va."""
+    rest = FakePostgrest(base_rows=[{"position": 11, "reason": "baja"}, {"position": 11, "reason": "compro"},
+                                    {"position": 12, "reason": "compro"}])
+    out = asyncio.run(bv.apply_list_vetoes(store=rest.store(), list_id=LIST_ID, members=MEMBERS,
+                                           product_refs=PRODUCTS, chatwoot=reader(FakeChatwoot([], {})),
+                                           audience="compradoras"))
+    # La 9 trae la columna de baja de GHL en la lista.
+    assert out["excluded_by_reason"] == {"baja": 1, "baja_ghl": 1}
+    assert rest.calls[1][1]["p_exclusions"] == [{"position": 9, "reason": "baja_ghl"}, {"position": 11, "reason": "baja"}]
+
+
+def test_an_unknown_audience_does_not_review() -> None:
+    fake = main_scenario()
+    for audience in ("todas", "", "Compradoras", 1):
+        with pytest.raises(ValueError):
+            asyncio.run(bv.build_list_vetoes(list_id=LIST_ID, members=MEMBERS, product_refs=PRODUCTS,
+                                             base=FakeBase(BASE_ROWS), chatwoot=reader(fake),
+                                             audience=audience))  # type: ignore[arg-type]
+    assert fake.paths == []
+    assert bv.ignored_reasons_for(None) == frozenset()
+    assert bv.ignored_reasons_for("compradoras") == frozenset({"compro", "clienta"})

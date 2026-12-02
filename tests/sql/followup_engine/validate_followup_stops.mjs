@@ -180,7 +180,9 @@ if (!same(names.slice(position + 1), ['20261102000100_recovery_coupon_by_reply_v
     // El cierre de la conversacion que Chatwoot resolvio (20261128300000, parte 3 de E-539).
     '20261128300000_close_resolved_conversation_v1.sql',
     // El recordatorio antes del evento de un registro (20261128400000, T6).
-    '20261128400000_own_forms_registration_reminder_v1.sql'])) {
+    '20261128400000_own_forms_registration_reminder_v1.sql',
+    // A quien va un masivo (20261201000100, bulk-send-audience-v1).
+    '20261201000100_bulk_send_audience_v1.sql'])) {
   fail(`despues de ${MIGRATION} va solo la renovacion por respuesta`, names.slice(position + 1));
 }
 

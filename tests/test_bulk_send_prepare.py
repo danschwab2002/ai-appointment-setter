@@ -199,10 +199,11 @@ class MemoryStore:
     """La interfaz ``BulkPrepareStore`` en memoria (la de Supabase llega con la migracion propuesta)."""
 
     def __init__(self, members: Sequence[BulkMember], *, state: str = "confirmado",
-                 label: str | None = LABEL) -> None:
+                 label: str | None = LABEL, audience: str = "prospectos") -> None:
         self.members = list(members)
         self.state = state
         self.label = label
+        self.audience = audience
         self.prepared: dict[int, PreparedConversation] = {}
         self.transitions: list[str] = []
         self.on_read_send = None
@@ -211,7 +212,7 @@ class MemoryStore:
         assert send_id == SEND
         if self.on_read_send is not None:
             self.on_read_send(self)
-        return SendSnapshot(self.state, self.label)
+        return SendSnapshot(self.state, self.label, self.audience)
 
     async def start_preparing(self, send_id: str) -> None:
         assert self.state == "confirmado"
@@ -366,6 +367,54 @@ def test_chatwoot_vetoes_leave_the_person_untouched(setup, reason):
     assert report.finished and report.counts == {f"vetado_{reason}": 1}
     assert store.prepared == {} and cw.conversations == conversations_before
     assert cw.count("POST", "/conversations") == 0
+
+
+def test_to_buyers_the_client_label_does_not_veto_and_the_person_is_prepared():
+    """bulk-send-audience-v1: a compradoras la etiqueta cliente no veta; la conversacion viva se reusa."""
+    cw = ChatwootEmulator()
+    contact = cw.seed_contact("+" + CO_1)
+    cw.seed_conversation(contact, status="resolved", labels=["cliente"])
+    store = MemoryStore([BulkMember(0, CO_1, "Ana")], audience="compradoras")
+    report, _ = run(store, cw)
+    assert report.finished and report.counts == {"preparado": 1}
+    assert list(store.prepared) == [0]
+
+
+@pytest.mark.parametrize("setup,reason", [
+    (lambda cw: cw.seed_contact("+" + CO_1, blocked=True), "bloqueado"),
+    (lambda cw: cw.seed_conversation(cw.seed_contact("+" + CO_1), labels=["cliente", "automation_opted_out"]),
+     "baja"),
+    (lambda cw: cw.seed_conversation(cw.seed_contact("+" + CO_1), labels=["cliente"], assignee=True),
+     "con_equipo"),
+])
+def test_to_buyers_the_other_chatwoot_vetoes_still_apply(setup, reason):
+    cw = ChatwootEmulator()
+    setup(cw)
+    store = MemoryStore([BulkMember(0, CO_1, "Ana")], audience="compradoras")
+    report, _ = run(store, cw)
+    assert report.finished and report.counts == {f"vetado_{reason}": 1}
+    assert store.prepared == {}
+
+
+def test_to_buyers_a_purchase_from_the_last_minute_vetoes_does_not_skip():
+    """Los vetos de la base que llegan con «compro» no sacan a nadie de un envio a compradoras; la baja si."""
+    cw = ChatwootEmulator()
+    store = MemoryStore([BulkMember(0, CO_1, "Ana"), BulkMember(1, CO_2, None)], audience="compradoras")
+
+    async def vetoes(members):
+        return {0: "compro", 1: "baja"}
+
+    report, _ = run(store, cw, vetoes=vetoes)
+    assert report.counts == {"preparado": 1, "vetado_baja": 1}
+    assert list(store.prepared) == [0]
+
+
+def test_an_unknown_audience_prepares_nobody():
+    cw = ChatwootEmulator()
+    store = MemoryStore([BulkMember(0, CO_1, "Ana")], audience="todas")
+    report, _ = run(store, cw)
+    assert report.stop_reason == "audiencia_desconocida" and store.prepared == {}
+    assert cw.count("POST", "/") == 0
 
 
 def test_someone_who_wrote_in_the_last_six_hours_is_vetoed():
@@ -552,6 +601,23 @@ def test_revalidate_rejects_what_changed_since_preparing(change, expected):
     prepared = _prepared_767(cw)
     change(cw)
     assert revalidate(cw, prepared) == expected
+
+
+def test_revalidate_to_buyers_ignores_the_client_label_but_not_the_rest():
+    cw = ChatwootEmulator()
+    prepared = _prepared_767(cw)
+    cw.conversations[6].update(labels=["cliente"])
+    assert revalidate(cw, prepared) == (False, "veto_clienta")
+    assert asyncio.run(revalidate_prepared(cw.client(), prepared, phone="520000000767", now=LONG_AFTER,
+                                           audience="compradoras")) == (True, "preparada")
+    assert asyncio.run(revalidate_prepared(cw.client(), prepared, phone="520000000767", now=LAST_INBOUND_6 + 600,
+                                           audience="compradoras")) == (False, "veto_escribio_hace_poco")
+    cw.conversations[6].update(labels=["cliente", "automation_opted_out"])
+    assert asyncio.run(revalidate_prepared(cw.client(), prepared, phone="520000000767", now=LONG_AFTER,
+                                           audience="compradoras")) == (False, "veto_baja")
+    with pytest.raises(ValueError):
+        asyncio.run(revalidate_prepared(cw.client(), prepared, phone="520000000767", now=LONG_AFTER,
+                                        audience="todas"))
 
 
 def test_revalidate_rejects_another_phone_and_a_recent_inbound():

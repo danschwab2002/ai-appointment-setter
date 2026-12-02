@@ -42,7 +42,9 @@ const fail = (error, detail) => {
 if (!names.includes(MIGRATION)) fail(`falta ${MIGRATION}`);
 // Despues va solo el recordatorio antes del evento de un registro (20261128400000, T6).
 if (JSON.stringify(names.slice(names.indexOf(MIGRATION) + 1))
-    !== JSON.stringify(['20261128400000_own_forms_registration_reminder_v1.sql'])) {
+    !== JSON.stringify(['20261128400000_own_forms_registration_reminder_v1.sql',
+                        // A quien va un masivo (20261201000100, bulk-send-audience-v1).
+                        '20261201000100_bulk_send_audience_v1.sql'])) {
   fail(`despues de ${MIGRATION} va solo la del recordatorio de T6`, names.slice(names.indexOf(MIGRATION) + 1));
 }
 

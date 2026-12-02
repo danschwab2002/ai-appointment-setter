@@ -82,7 +82,9 @@ const ONLY_CALLS = new Set(['20261108004100_flow_change_publish_native_version_g
     // El cierre de la conversacion que Chatwoot resolvio (20261128300000, parte 3 de E-539).
     '20261128300000_close_resolved_conversation_v1.sql',
     // El recordatorio antes del evento de un registro (20261128400000, T6).
-    '20261128400000_own_forms_registration_reminder_v1.sql']);
+    '20261128400000_own_forms_registration_reminder_v1.sql',
+    // A quien va un masivo (20261201000100, bulk-send-audience-v1).
+    '20261201000100_bulk_send_audience_v1.sql']);
 for (const name of names.slice(position + 1).filter((candidate) => !ONLY_CALLS.has(candidate))) {
   if (readFileSync(join(root, 'supabase/migrations', name), 'utf8').includes('_flow_engine_native_unsupported')) {
     fail(`${name} toca _flow_engine_native_unsupported: revisar esta prueba`);

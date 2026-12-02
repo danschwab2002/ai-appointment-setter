@@ -85,10 +85,12 @@ class Chatwoot:
 class Db:
     """Las tres funciones del masivo que usa el AE, con la forma de 20261125000200."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, with_audience: bool = True) -> None:
         self.calls: list[str] = []
         self.sends: dict[str, dict[str, Any]] = {}
         self.created: list[dict[str, Any]] = []
+        # Sin 20261201000100 la base ignora audience y la vista no la trae.
+        self.with_audience = with_audience
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         assert request.headers["authorization"] == f"Bearer {SERVICE_KEY}"
@@ -103,6 +105,8 @@ class Db:
         self.created.append(send)
         send_id = str(uuid.uuid4())
         self.sends[send_id] = self.view(send_id, send)
+        if self.with_audience:
+            self.sends[send_id]["audience"] = send.get("audience", "prospectos")
         return httpx.Response(200, json={"ok": True, "send_id": send_id})
 
     def _read_bulk_send_v1(self, body: dict[str, Any]) -> httpx.Response:
@@ -191,8 +195,9 @@ def test_a_draft_with_the_opt_out_button_is_saved_and_brings_the_upload_link() -
     assert db.created == [{"template_name": "att1_carrito_abandonado_01", "template_language": "es_MX",
                            "template_variables": [{"de": "nombre"}, "el Protocolo"],
                            "scheduled_at": "2026-11-30T01:00:00Z", "window_mode": "centrada",
-                           "product_refs": ["att1"], "created_by": "automation_expert",
+                           "product_refs": ["att1"], "audience": "prospectos", "created_by": "automation_expert",
                            "campaign_label": "vivo-29-11"}]
+    assert data["audience"] == "prospectos"
     send_id = data["send_id"]
     assert data["upload_url"] == f"{ORIGIN}/flow-approval/masivos/{send_id}"
     assert data["upload_url"] == flow_change_api.bulk_send_page_url(ORIGIN, send_id) == data["page_url"]
@@ -266,6 +271,9 @@ def test_a_template_not_approved_is_refused() -> None:
     ({"product_refs": ["att1", "att1"]}, "bulk_send_product_invalid", "product_refs"),
     ({"campaign_label": "Vivo 29"}, "bulk_send_invalid", "campaign_label"),
     ({"window_mode": "ya"}, "bulk_send_invalid", "window_mode"),
+    ({"audience": "todas"}, "bulk_send_invalid", "audience"),
+    ({"audience": "Compradoras"}, "bulk_send_invalid", "audience"),
+    ({"audience": ["compradoras"]}, "bulk_send_invalid", "audience"),
     ({"header_image_url": "https://img.example.test/vivo.jpg"}, "bulk_send_image_not_allowed", "header_image_url"),
     ({"header_image_url": "http://img.example.test/vivo.jpg"}, "bulk_send_image_invalid", "header_image_url"),
 ])
@@ -305,6 +313,28 @@ def test_with_several_products_the_draft_names_them() -> None:
     assert response.json()["detail"] == "bulk_send_product_required" and db.calls == []
     response = _ae(client, "POST", "", _draft(product_refs=["att1-mentoria"]))
     assert response.status_code == 201 and db.created[0]["product_refs"] == ["att1-mentoria"]
+
+
+def test_a_draft_to_buyers_saves_and_returns_its_audience() -> None:
+    """bulk-send-audience-v1: compradoras llega a la base y vuelve en la vista para el agente."""
+    client, db, _ = _app()
+    response = _ae(client, "POST", "", _draft(audience="compradoras"))
+    assert response.status_code == 201, response.text
+    assert db.created[0]["audience"] == "compradoras" and db.created[0]["product_refs"] == ["att1"]
+    data = response.json()["data"]
+    assert data["audience"] == "compradoras"
+    read = _ae(client, "GET", f"/{data['send_id']}")
+    assert read.json()["data"]["audience"] == "compradoras"
+
+
+def test_a_base_without_the_audience_does_not_pretend_a_draft_to_buyers() -> None:
+    """Una base sin 20261201000100 ignora audience: el borrador quedaria a prospectos, y no se devuelve como si
+    fuera a compradoras. A prospectos sigue andando, y la vista sin la clave se lee como prospectos."""
+    client, db, _ = _app(db=Db(with_audience=False))
+    response = _ae(client, "POST", "", _draft(audience="compradoras"))
+    assert response.status_code == 503 and response.json()["detail"] == "bulk_send_audience_unavailable"
+    response = _ae(client, "POST", "", _draft())
+    assert response.status_code == 201 and response.json()["data"]["audience"] == "prospectos"
 
 
 def test_without_the_catalog_nothing_is_saved() -> None:

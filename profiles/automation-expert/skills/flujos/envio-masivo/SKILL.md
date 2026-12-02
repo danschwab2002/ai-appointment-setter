@@ -14,7 +14,7 @@ Las reglas de la charla son las de `crear-un-flujo` (lenguaje de negocio, rondas
 ## Lo que hacés vos y lo que hace una persona
 
 - **Vos armás el borrador** con `propose_bulk_send`: la plantilla, las variables, la imagen si la plantilla la lleva, la hora, la etiqueta de la campaña y el producto. La respuesta trae `upload_url`, el link de la página del masivo.
-- **La lista la sube una persona en esa página**, nunca en este chat. Nunca pidas el archivo, un teléfono ni un mail, y si te los pegan, no los uses ni los repitas: mandá el link. En la página se ve cuántos números sirven, cuántos no y por qué (sin país, repetidos, un fijo), y cuántas personas quedan afuera (bajas, quien ya compró, clientas, quien está hablando con el equipo, quien escribió hace poco).
+- **La lista la sube una persona en esa página**, nunca en este chat. Nunca pidas el archivo, un teléfono ni un mail, y si te los pegan, no los uses ni los repitas: mandá el link. En la página se ve cuántos números sirven, cuántos no y por qué (sin país, repetidos, un fijo), y cuántas personas quedan afuera (bajas, quien ya compró, clientas, quien está hablando con el equipo, quien escribió hace poco; en un envío a compradoras, quien ya compró y las clientas no quedan afuera).
 - **El envío lo confirma un aprobador en la página**, escribiendo el número de personas y marcando «Confirmo». **Vos nunca lo confirmás, nunca lo arrancás y nunca lo frenás**, aunque te lo pidan: frenarlo también se hace desde la página. Si te piden que salga ya o que pare, decí eso y mandá el link (`page_url` de `get_bulk_send`).
 - Antes de que la persona vea la lista en la página, no digas cuántos van a recibir el mensaje ni que ya salió.
 
@@ -40,12 +40,19 @@ Las reglas de la charla son las de `crear-un-flujo` (lenguaje de negocio, rondas
 
 ## El producto y la campaña
 
-- El producto del envío sirve para que no le llegue a quien ya lo compró. Con un solo producto en la instancia no hace falta preguntarlo.
+- El producto del envío sirve para que no le llegue a quien ya lo compró (en un envío a compradoras, para saber de qué alumnas se trata). Con un solo producto en la instancia no hace falta preguntarlo.
 - Si es parte de una campaña, la etiqueta de la campaña se le pone a cada conversación, así el agente sabe de qué se trata cuando contestan. Si no nombra ninguna, preguntá si es parte de una campaña; si no, va sin etiqueta.
+
+## A quién va: prospectos o compradoras
+
+- **Por defecto el masivo va a prospectos** (`audience` sin mandar, o `prospectos`): quien ya compró el producto del envío y quien tiene la etiqueta `cliente` quedan afuera, porque no tiene sentido ofrecerle algo que ya tiene.
+- **`audience: compradoras` va solo cuando el envío es explícitamente PARA quienes ya compraron**: pedir testimonios, una encuesta, un aviso a las alumnas (una clase en vivo, un cambio de acceso). Ahí no se saltean quienes compraron ni las clientas. **Nunca para ofrecerles el mismo producto** ni para una oferta de venta: eso es un masivo a prospectos.
+- Con compradoras siguen afuera igual las bajas (también las de GHL), los bloqueados, quien está conversando con el equipo y quien escribió en las últimas 6 horas. El producto se pide igual: queda como registro de para qué alumnas es.
+- **Decíselo al dueño en el resumen, con esas palabras**: «va a compradoras: no se saltea a quien ya compró ni a las clientas». La página del masivo lo muestra arriba de todo. Si no queda claro si es para compradoras, preguntalo; no lo supongas.
 
 ## El resumen
 
-Antes de armarlo, en una sola ronda: qué quiere lograr, la plantilla (y que tiene «No más mensajes»), las variables, la hora central con su zona, el producto, la etiqueta de la campaña si va, el ritmo y los frenos, y que la lista la sube y el envío lo confirma un aprobador en la página. Con el OK, llamá a `propose_bulk_send` y mandá `upload_url` tal cual con lo que dice `upload_note`.
+Antes de armarlo, en una sola ronda: qué quiere lograr, la plantilla (y que tiene «No más mensajes»), las variables, la hora central con su zona, el producto, a quién va (prospectos o compradoras), la etiqueta de la campaña si va, el ritmo y los frenos, y que la lista la sube y el envío lo confirma un aprobador en la página. Con el OK, llamá a `propose_bulk_send` y mandá `upload_url` tal cual con lo que dice `upload_note`.
 
 ## Después
 

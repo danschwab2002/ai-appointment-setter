@@ -86,10 +86,13 @@ from bridge.bulk_send_report import (
     read_conversations,
 )
 from bridge.bulk_send_vetoes import (
+    AUDIENCES,
+    DEFAULT_AUDIENCE,
     ChatwootVetoReader,
     SupabaseBulkVetoStore,
     VetoMember,
     apply_list_vetoes,
+    ignored_reasons_for,
 )
 from bridge.bulk_send_worker import (
     FLAG,
@@ -307,9 +310,11 @@ class SupabasePrepareStore:
     async def read_send(self, send_id: str) -> SendSnapshot:
         view = await self._store.read_send(send_id)
         state, label = view.get("state"), view.get("campaign_label")
-        if not isinstance(state, str) or (label is not None and not isinstance(label, str)):
+        audience = view.get("audience") or DEFAULT_AUDIENCE
+        if (not isinstance(state, str) or (label is not None and not isinstance(label, str))
+                or audience not in AUDIENCES):
             raise BulkSendStoreUnavailable("read_bulk_send_v1_invalid_shape")
-        return SendSnapshot(state=state, campaign_label=label)
+        return SendSnapshot(state=state, campaign_label=label, audience=audience)
 
     async def start_preparing(self, send_id: str) -> None:
         moved = await self._store.transition(send_id, "preparando", None)
@@ -344,6 +349,8 @@ class BulkListVetoReviewer:
 
     Sin ``product_refs``: la base usa los del envio (``bulk_sends.product_refs``, que el AE fija en el
     borrador); sin ninguno, la base falla con ``bulk_send_products_missing`` y la lista no se revisa.
+    ``audience``: la del envio (la pagina la lee de la vista); con ``compradoras`` no vetan ``compro`` ni
+    ``clienta`` (bulk-send-audience-v1).
     """
 
     def __init__(self, *, store: SupabaseBulkVetoStore, chatwoot: Any, inbox_id: int,
@@ -354,19 +361,20 @@ class BulkListVetoReviewer:
         self._clock = clock
 
     async def review(self, *, send_id: str, list_id: str, members: Sequence[ListMember],
-                     ghl_opt_out_phones: Sequence[str]) -> Mapping[str, Any]:
+                     ghl_opt_out_phones: Sequence[str],
+                     audience: str | None = DEFAULT_AUDIENCE) -> Mapping[str, Any]:
         # Un lector por revision: guarda los conteos de la ultima pasada.
         reader = ChatwootVetoReader(chatwoot=self._chatwoot, inbox_id=self._inbox_id, clock=self._clock)
         return await apply_list_vetoes(
             store=self._store, list_id=list_id,
             members=[VetoMember(position=m.position, phone=m.phone) for m in members],
-            product_refs=(), chatwoot=reader, ghl_opt_out_phones=ghl_opt_out_phones)
+            product_refs=(), chatwoot=reader, ghl_opt_out_phones=ghl_opt_out_phones, audience=audience)
 
 
 def base_vetoes_for_prepare(*, store: SupabaseBulkSendStore, vetoes: SupabaseBulkVetoStore,
                             send_id: str) -> Callable[[Sequence[BulkMember]], Awaitable[Mapping[int, str]]]:
     """Los vetos de ultimo momento de preparar: los de la base (baja y compra) para esas personas. Los de
-    Chatwoot los mira preparar al tocar cada contacto."""
+    Chatwoot los mira preparar al tocar cada contacto. Con la audiencia ``compradoras`` la compra no veta."""
 
     async def run(members: Sequence[BulkMember]) -> Mapping[int, str]:
         view = await store.read_send(send_id)
@@ -374,9 +382,11 @@ def base_vetoes_for_prepare(*, store: SupabaseBulkSendStore, vetoes: SupabaseBul
         list_id = listing.get("list_id") if isinstance(listing, Mapping) else None
         if not isinstance(list_id, str):
             raise BulkSendStoreUnavailable("read_bulk_send_v1_without_list")
+        ignored = ignored_reasons_for(view.get("audience"))
         rows = await vetoes.base_vetoes(list_id=list_id, product_refs=())
         wanted = {m.position for m in members}
-        return {position: reason for position, reason in rows.items() if position in wanted}
+        return {position: reason for position, reason in rows.items()
+                if position in wanted and reason not in ignored}
 
     return run
 
@@ -742,8 +752,8 @@ def build_bulk_send(*, enabled: bool, environ: Mapping[str, str] | None, supabas
         labels=campaign_labels(store),
         label_conversation=conversation_labeler(control=control_client, prepare=worker_chatwoot))
 
-    async def revalidate(prepared: PreparedConversation, phone: str, at: int) -> tuple[bool, str]:
-        return await revalidate_prepared(worker_chatwoot, prepared, phone=phone, now=at)
+    async def revalidate(prepared: PreparedConversation, phone: str, at: int, audience: str) -> tuple[bool, str]:
+        return await revalidate_prepared(worker_chatwoot, prepared, phone=phone, now=at, audience=audience)
 
     prepare_store = SupabasePrepareStore(store)
     report = BulkSendRecipientsReport(

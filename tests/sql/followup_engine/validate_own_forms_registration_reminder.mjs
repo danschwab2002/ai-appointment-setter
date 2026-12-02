@@ -71,7 +71,11 @@ const CAPTURED = JSON.parse(readFileSync(join(root, 'tests/fixtures/ghl_form_mar
 const results = {};
 
 const names = readdirSync(join(root, 'supabase/migrations')).filter((n) => n.endsWith('.sql')).sort();
-if (names.at(-1) !== MIGRATION) fail(`${MIGRATION} tiene que ser la ultima`, names.slice(-3));
+// Despues va solo a quien va un masivo (20261201000100, bulk-send-audience-v1): no toca nada de lo que se prueba aca.
+if (JSON.stringify(names.slice(names.indexOf(MIGRATION) + 1))
+    !== JSON.stringify(['20261201000100_bulk_send_audience_v1.sql'])) {
+  fail(`despues de ${MIGRATION} va solo la de la audiencia del masivo`, names.slice(-3));
+}
 
 // ---------------------------------------------------------------------------
 // 0. La forma de la migracion.

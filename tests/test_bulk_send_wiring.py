@@ -346,6 +346,11 @@ def test_the_page_reviewer_takes_the_products_from_the_send(monkeypatch) -> None
     assert [(m.position, m.phone) for m in seen["members"]] == [(0, "573001234560"), (1, "5215512345678")]
     assert seen["ghl_opt_out_phones"] == ["573009999999"]
     assert seen["chatwoot"].__class__.__name__ == "ChatwootVetoReader"
+    # Sin audiencia (la pagina contra una base sin 20261201000100), la de siempre.
+    assert seen["audience"] == "prospectos"
+    run(reviewer.review(send_id=SEND_ID, list_id=LIST_ID, members=[ListMember(0, "573001234560")],
+                        ghl_opt_out_phones=[], audience="compradoras"))
+    assert seen["audience"] == "compradoras"
 
 
 def test_the_last_minute_vetoes_of_prepare_come_from_the_base_for_those_people() -> None:
@@ -359,6 +364,28 @@ def test_the_last_minute_vetoes_of_prepare_come_from_the_base_for_those_people()
     assert got == {0: "compro"}
     assert rest.calls[1] == ("read_bulk_list_base_vetoes_v1", {"p_instance": INSTANCE, "p_list_id": LIST_ID,
                                                                "p_product_refs": []})
+
+
+def test_the_last_minute_vetoes_to_buyers_drop_the_purchase_and_keep_the_opt_out() -> None:
+    """bulk-send-audience-v1: con la audiencia ``compradoras`` de la vista, «compro» no veta; la baja si."""
+    rest = Rest({"read_bulk_send_v1": view(audience="compradoras"),
+                 "read_bulk_list_base_vetoes_v1": [{"position": 0, "reason": "compro"},
+                                                   {"position": 1, "reason": "baja"},
+                                                   {"position": 1, "reason": "compro"}]})
+    vetoes = SupabaseBulkVetoStore(base_url="https://att1-rest.internal", service_role_key=SERVICE_KEY,
+                                   instance=INSTANCE, transport=rest.transport())
+    check = wiring.base_vetoes_for_prepare(store=rest.store(), vetoes=vetoes, send_id=SEND_ID)
+    got = run(check([BulkMember(0, "573001234560"), BulkMember(1, "573001234561")]))
+    assert got == {1: "baja"}
+
+
+def test_the_prepare_store_reads_the_audience_of_the_send() -> None:
+    for changes, expected in (({}, "prospectos"), ({"audience": "compradoras"}, "compradoras")):
+        prepare = wiring.SupabasePrepareStore(Rest({"read_bulk_send_v1": view(**changes)}).store())
+        assert run(prepare.read_send(SEND_ID)).audience == expected
+    prepare = wiring.SupabasePrepareStore(Rest({"read_bulk_send_v1": view(audience="todas")}).store())
+    with pytest.raises(wiring.BulkSendStoreUnavailable):
+        run(prepare.read_send(SEND_ID))
 
 
 # ------------------------------------------------------------------ la etiqueta de la campana

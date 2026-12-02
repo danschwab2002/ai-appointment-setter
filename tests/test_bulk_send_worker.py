@@ -94,8 +94,10 @@ class FakeStore:
     def __init__(self, clock: Clock, people: int, *, state: str = "confirmado", prepared: tuple[int, ...] = (),
                  confirmed_at: datetime | None = None, confirmed_health: str = "verde",
                  template_name: str = TEMPLATE.name, mode: str = "centrada", scheduled_at: datetime = CENTER,
-                 rate_millis: int = 2500) -> None:
+                 rate_millis: int = 2500, audience: str | None = None) -> None:
         self.clock = clock
+        # None: la vista de una base sin 20261201000100 (sin la clave); si no, la audiencia del envio.
+        self.audience = audience
         self.members = [{"position": i, "phone": f"57300{i:07d}", "first_name": "Ana" if i % 2 else None}
                         for i in range(people)]
         self.recipients: dict[int, dict] = {}
@@ -123,7 +125,8 @@ class FakeStore:
                 "confirmed_count": len(self.members), "confirmed_health": s["confirmed_health"],
                 "brake_reason": s["brake_reason"], "braked_by": s["braked_by"], "product_refs": ["maribel_forever"],
                 "list": {"list_id": LIST_ID, "eligible_count": len(self.members)},
-                "recipients_by_state": by_state}
+                "recipients_by_state": by_state,
+                **({} if self.audience is None else {"audience": self.audience})}
 
     async def read_sends(self):
         return [self.view()]
@@ -282,7 +285,10 @@ def make(tmp_path: Path, clock: Clock, store: FakeStore, *, sender: FakeSender |
         calls.append([m.position for m in members])
         return {} if vetoes is None else {m.position: vetoes[m.position] for m in members if m.position in vetoes}
 
-    async def valid(prepared, phone, now):
+    audiences: list[str] = []
+
+    async def valid(prepared, phone, now, audience):
+        audiences.append(audience)
         return (True, "preparada") if revalidate is None else revalidate(prepared)
 
     cfg = BulkSendWorkerConfig(instance_key="maribel", lock_dir=lock_dir or tmp_path / "candado",
@@ -294,6 +300,7 @@ def make(tmp_path: Path, clock: Clock, store: FakeStore, *, sender: FakeSender |
         notifier=SlackBulkBrakeNotifier(producer=producer or FakeProducer(), clock=clock), clock=clock,
         sleep=clock.sleep)
     worker.veto_calls = calls  # type: ignore[attr-defined]
+    worker.revalidate_audiences = audiences  # type: ignore[attr-defined]
     return worker
 
 
@@ -579,6 +586,35 @@ def test_the_vetoes_of_each_lot_and_the_revalidation_of_the_prepared(tmp_path):
     kinds = {position: kind for kind, position, _, _ in sender.calls}
     assert kinds[6] == "first_touch" and kinds[7] == "to_conversation" and 3 not in kinds and 5 not in kinds
     assert all(len(c) <= 25 for c in worker.veto_calls)  # type: ignore[attr-defined]
+    # Sin la columna en la vista, la audiencia es la de siempre, y llega a la revalidacion.
+    assert set(worker.revalidate_audiences) == {"prospectos"}  # type: ignore[attr-defined]
+
+
+def test_the_audience_of_the_send_reaches_the_lot_vetoes_and_the_revalidation(tmp_path):
+    """bulk-send-audience-v1: la audiencia viaja en el envio que lee el motor."""
+    clock = Clock(CENTER)
+    store = FakeStore(clock, 10, prepared=(2,), audience="compradoras")
+    seen: list[str] = []
+    worker = make(tmp_path, clock, store)
+
+    async def vetoes(send, members, prepared):
+        seen.append(send.audience)
+        return {}
+
+    worker._vetoes = vetoes  # noqa: SLF001
+    assert run(worker.tick()).outcome == "terminado"
+    assert set(seen) == {"compradoras"}
+    assert worker.revalidate_audiences == ["compradoras"]  # type: ignore[attr-defined]
+
+
+def test_an_unknown_audience_makes_the_send_unreadable(tmp_path):
+    clock = Clock(CENTER)
+    store = FakeStore(clock, 10, audience="todas")
+    sender = FakeSender(clock)
+    with pytest.raises(ValueError):
+        BulkSendSnapshotFrom(store)
+    run(make(tmp_path, clock, store, sender=sender).tick())
+    assert not sender.calls and not store.recipients
 
 
 def test_vetoes_that_cannot_be_read_three_times_brake(tmp_path):
@@ -630,6 +666,53 @@ def test_batch_vetoes_ask_chatwoot_only_for_the_unprepared_of_the_lot():
     result = run(vetoes(send, members, frozenset({0})))
     assert result == {1: "bloqueado", 2: "clienta", 4: "compro"}
     assert "573000000000" not in looked and "573000000001" in looked
+    # A compradoras (bulk-send-audience-v1): ni la compra ni la etiqueta cliente vetan; el bloqueo, si.
+    buyers = BulkSendSnapshotFrom(FakeStore(Clock(now), 5, audience="compradoras"))
+    assert run(vetoes(buyers, members, frozenset({0}))) == {1: "bloqueado"}
+
+
+def test_batch_vetoes_to_buyers_keep_opt_outs_team_and_recent_inbound():
+    """A compradoras: la etiqueta cliente no tapa la baja por etiqueta, el equipo ni el entrante reciente, y quien
+    compro y pidio la baja sigue afuera por baja (la base devuelve el motivo mas fuerte)."""
+    now = CENTER
+    recent = int(now.timestamp()) - 600
+
+    def conversation(*, labels=("cliente",), status="resolved", assignee=False, inbound=None):
+        return ContactConversation(conversation_id=99, status=status, last_activity_at=1, labels=labels,
+                                   assignee_present=assignee, team_present=False, last_inbound_at=inbound)
+
+    by_phone = {
+        "1": [conversation(labels=("cliente", "automation_opted_out"))],
+        "2": [conversation(status="open", assignee=True)],
+        "3": [conversation(inbound=recent)],
+        "4": [conversation()],
+    }
+
+    class FakeChatwoot:
+        inbox_id = 13
+
+        def __init__(self) -> None:
+            self.client = self
+
+        async def find_contacts(self, phone):
+            return [{"id": int(phone[-1]) + 10, "blocked": False}] if phone[-1] in by_phone else []
+
+        async def list_contact_conversations(self, *, contact_id, inbox_id, messages_since_epoch):
+            return by_phone[str(contact_id - 10)]
+
+    class FakeBase:
+        async def base_vetoes(self, *, list_id, product_refs):
+            # 0: compro y pidio la baja (la base ya devuelve la baja); 4: solo compro.
+            return {0: "baja", 4: "compro"}
+
+    vetoes = batch_vetoes(base=FakeBase(), chatwoot=ChatwootBatchVetoSource(FakeChatwoot(), clock=lambda: now))
+    members = [BatchMember(i, f"57300{i:07d}") for i in range(5)]
+    buyers = BulkSendSnapshotFrom(FakeStore(Clock(now), 5, audience="compradoras"))
+    assert run(vetoes(buyers, members, frozenset())) == {
+        0: "baja", 1: "baja", 2: "con_equipo", 3: "escribio_hace_poco"}
+    prospects = BulkSendSnapshotFrom(FakeStore(Clock(now), 5))
+    assert run(vetoes(prospects, members, frozenset())) == {
+        0: "baja", 1: "clienta", 2: "clienta", 3: "clienta", 4: "compro"}
 
 
 # ---------------------------------------------------------------------------
