@@ -12,6 +12,10 @@ Cada tag `vX.Y.Z` publica tres imágenes en GHCR con ese tag: `ghcr.io/danschwab
 
 Lo que ya está en `main` y todavía no tiene versión. El número se elige al publicar.
 
+### Arreglado
+
+- **El formulario propio se puede volver a enviar al volver con «atrás» desde Hotmart.** El navegador restauraba la página de su caché (bfcache) con el botón en «Enviando…» y deshabilitado, así que al reabrir el formulario no se podía enviar. `embed.js` escucha `pageshow` con `persisted` y lo rearma (botón, bandera de envío y mensaje), salvo que el envío anterior siga sin resolver, para no duplicarlo. Quien actualiza no hace nada: el bridge sirve el script nuevo.
+
 ## [1.48.0] - 2026-12-02
 
 Una menor sobre la 1.47.0, con un PR (#550) y una migración. **A quién va un masivo: prospectos o compradoras** (bulk-send-audience-v1): un masivo del AE puede ir a quienes ya compraron, sin los vetos `compro` y `clienta`.

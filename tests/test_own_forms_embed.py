@@ -99,7 +99,8 @@ const fetches = [];
 let pendiente = null;
 const llamadasCore = [];
 const ubicacion = { href: escenario.pagina };
-const ventana = {};
+const ventana = { listeners: {} };
+ventana.addEventListener = (t, f) => { (ventana.listeners[t] = ventana.listeners[t] || []).push(f); };
 if (escenario.core) {
   ventana.superpowers = { formSubmitted: (c) => { llamadasCore.push(c); return false; } };
 }
@@ -154,8 +155,20 @@ function correrRelojes() {
   campo('telefono').value = escenario.telefono;
   const form = creados.find((n) => n.tagName === 'FORM');
   const mensaje = creados.find((n) => n.className.indexOf('sf-mensaje') === 0);
+  const boton = creados.find((n) => n.tagName === 'BUTTON');
+  // La persona vuelve con «atras»: el navegador restaura la pagina de su cache
+  // (bfcache) y dispara pageshow con persisted; despues intenta enviar de nuevo.
+  async function volver() {
+    (ventana.listeners.pageshow || []).forEach((f) => f({ type: 'pageshow', persisted: escenario.vuelve.persisted }));
+    const restaurado = { deshabilitado: !!boton.disabled, boton: boton.textContent, mensaje: mensaje.textContent };
+    form.listeners.submit[0]({ preventDefault() {} });
+    await vaciar();
+    return { ...restaurado, envios: fetches.length, despues: boton.textContent };
+  }
+  let vuelta = null;
   form.listeners.submit[0]({ preventDefault() {} });
   await vaciar();
+  if (escenario.vuelve && escenario.vuelve.momento === 'en-curso') vuelta = await volver();
   const antes = { href: ubicacion.href, mensaje: mensaje.textContent, clase: mensaje.className };
   const tiempos = [];
   for (let ronda = 0; ronda < 3 && relojes.size; ronda++) {
@@ -169,7 +182,9 @@ function correrRelojes() {
     tiempos.push(...correrRelojes());
     await vaciar();
   }
+  if (escenario.vuelve && escenario.vuelve.momento === 'despues') vuelta = await volver();
   process.stdout.write(JSON.stringify({
+    vuelta,
     antes,
     tiempos,
     despuesDeRelojes,
@@ -317,6 +332,47 @@ def test_client_side_phone_check_still_asks_to_fix_an_impossible_number(tmp_path
     assert out["fetches"] == []
     assert out["href"] == PAGE
     assert "sf-error" in out["clase"]
+
+
+OK_CHECKOUT = {"tipo": "responde", "status": 200, "body": {
+    "status": "received", "checkout_url": BRIDGE_CHECKOUT, "gracias_url": None}}
+
+
+@pytest.mark.parametrize("fetch", [OK_CHECKOUT, {"tipo": "responde", "status": 503}, {"tipo": "red"}])
+def test_back_from_hotmart_restores_a_form_that_can_be_sent_again(tmp_path: Path, fetch: dict) -> None:
+    # PR #219 de maribel-vanessa-elprotocolo (02/12): al volver con «atras», el
+    # navegador restauraba la pagina con el boton en «Enviando…» y deshabilitado.
+    out = run(tmp_path, fetch=fetch, vuelve={"momento": "despues", "persisted": True})
+    assert out["href"] != PAGE  # se fue al checkout antes de volver
+    vuelta = out["vuelta"]
+    assert vuelta["deshabilitado"] is False
+    assert vuelta["boton"] == (FORM.button or "Enviar")
+    assert vuelta["mensaje"] == ""
+    assert vuelta["envios"] == 2  # el segundo envio sale
+    assert vuelta["despues"] == "Enviando…"
+
+
+def test_back_from_the_core_checkout_also_restores_the_form(tmp_path: Path) -> None:
+    # Con core, el formulario queda en «Enviando…» y navega el core.
+    out = run(tmp_path, core=True, fetch=OK_CHECKOUT, vuelve={"momento": "despues", "persisted": True})
+    assert out["vuelta"]["deshabilitado"] is False
+    assert out["vuelta"]["envios"] == 2
+
+
+def test_a_send_still_in_flight_is_not_duplicated_by_a_restore(tmp_path: Path) -> None:
+    out = run(tmp_path, fetch={"tipo": "cuelga"}, vuelve={"momento": "en-curso", "persisted": True})
+    vuelta = out["vuelta"]
+    assert vuelta["deshabilitado"] is True and vuelta["boton"] == "Enviando…"
+    assert vuelta["envios"] == 1
+    # Y el envio de antes sigue su curso: a los 5 s va al checkout igual.
+    assert out["despuesDeRelojes"].startswith("https://pay.hotmart.com/D98014973Y?")
+    assert len(out["fetches"]) == 1
+
+
+def test_a_normal_pageshow_does_not_touch_the_form(tmp_path: Path) -> None:
+    out = run(tmp_path, fetch=OK_CHECKOUT, vuelve={"momento": "despues", "persisted": False})
+    assert out["vuelta"]["deshabilitado"] is True
+    assert out["vuelta"]["envios"] == 1
 
 
 def test_manifest_fixture_is_the_att1_one() -> None:
