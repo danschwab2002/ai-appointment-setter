@@ -12,9 +12,17 @@ Cada tag `vX.Y.Z` publica tres imágenes en GHCR con ese tag: `ghcr.io/danschwab
 
 Lo que ya está en `main` y todavía no tiene versión. El número se elige al publicar.
 
+## [1.48.1] - 2026-12-02
+
+Un parche sobre la 1.48.0, con un PR (#552) y sin migraciones, flags ni variables nuevas. **El formulario propio se rearma al volver con «atrás»** desde Hotmart.
+
 ### Arreglado
 
-- **El formulario propio se puede volver a enviar al volver con «atrás» desde Hotmart.** El navegador restauraba la página de su caché (bfcache) con el botón en «Enviando…» y deshabilitado, así que al reabrir el formulario no se podía enviar. `embed.js` escucha `pageshow` con `persisted` y lo rearma (botón, bandera de envío y mensaje), salvo que el envío anterior siga sin resolver, para no duplicarlo. Quien actualiza no hace nada: el bridge sirve el script nuevo.
+- **El formulario propio se puede volver a enviar al volver con «atrás» desde Hotmart (#552).** El navegador restauraba la página de su caché (bfcache) con el botón en «Enviando…» y deshabilitado, así que al reabrir el formulario no se podía enviar. `embed.js` escucha `pageshow` con `persisted` y lo rearma (botón, bandera de envío y mensaje), salvo que el envío anterior siga sin resolver, para no duplicarlo. Quien actualiza no hace nada: el bridge sirve el script nuevo.
+
+### Qué hace quien actualiza
+
+- **Nada.** Sin migraciones, sin flags y sin variables: alcanza con pasar el bridge a la imagen `v1.48.1`.
 
 ## [1.48.0] - 2026-12-02
 
