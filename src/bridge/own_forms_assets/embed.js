@@ -267,6 +267,8 @@
     contenedor.appendChild(form);
 
     var enviando = false;
+    // Hay un envio al bridge sin resolver (ni respuesta, ni error, ni los 5 s).
+    var pedidoAbierto = false;
 
     function mostrar(texto, tipo) {
       mensaje.className = 'sf-mensaje' + (tipo ? ' sf-' + tipo : '');
@@ -410,6 +412,7 @@
 
       var telefono = normalizarTelefono(inputTel.value, prefijoElegido());
       enviando = true;
+      pedidoAbierto = true;
       boton.disabled = true;
       boton.textContent = MENSAJES.enviando;
       mostrar('', null);
@@ -435,6 +438,7 @@
       function resolver(fn) {
         if (resuelto) return;
         resuelto = true;
+        pedidoAbierto = false;
         clearTimeout(reloj);
         fn();
       }
@@ -477,6 +481,20 @@
         resolver(function () { sinBridge(null, 0, datos, telefono); });
       });
     });
+
+    // Volver con «atras» desde Hotmart (o desde la pagina del core) restaura la
+    // pagina de la cache del navegador (bfcache) tal como quedo: el boton en
+    // «Enviando…», deshabilitado y con la bandera de envio puesta, asi que el
+    // formulario ya no se podia volver a enviar. Al restaurarla se rearma. Si
+    // el envio de antes todavia no se resolvio, no se toca: su resolucion sigue
+    // su curso y no hay un segundo envio encima del primero.
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('pageshow', function (evento) {
+        if (!evento || !evento.persisted || pedidoAbierto) return;
+        habilitar();
+        mostrar('', null);
+      });
+    }
 
     function exito(json, datos, telefono) {
       try {
