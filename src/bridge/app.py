@@ -157,6 +157,7 @@ from bridge.own_forms import (
     OwnFormSubmission,
     SlidingWindowLimiter,
     fallback_checkout_url,
+    free_registration_target,
     render_embed_js,
     own_form_admission,
     registration_flow_missing,
@@ -14270,15 +14271,16 @@ def create_app(
         raw_payload: dict[str, object],
         route: ProductRoute,
         form: object,
+        event: str,
     ) -> PrecheckoutAdmissionResult:
         # 4.3 (D-43.3): un formulario propio de registro con el registro activo. Nunca el primer
         # contacto comercial (ni el del legado ni un flujo nativo de intencion). Desde la segunda parte
         # (20261127500000) la base lo admite y lo prueba solo en los flujos con dispara.registro igual a
         # su evento: la confirmacion. La clave del evento la manda el bridge (el envio no la trae). El
         # freno por salud de Meta (D-43.9) lo decide el bridge con la lectura de la audiencia y la base
-        # no abre ningun caso.
+        # no abre ningun caso. ``event`` es el ``evento`` del formulario o, con ``evento = "libre"`` (P7),
+        # el que mando la landing, ya validado.
         assert shared_supabase is not None
-        event = getattr(form, "registration_event", None)
         assert isinstance(event, str)
         brake = registration_health_brake(
             registration_health() if registration_health is not None else None,
@@ -14784,6 +14786,9 @@ def create_app(
     @app.get("/f/{form_key}")
     async def own_form_page(form_key: str) -> Response:
         form, _route, _landing = _own_form_or_404(form_key)
+        if form.free_event:
+            # P7: la pagina propia no tiene landing que diga el evento; todo envio daria 422.
+            raise HTTPException(status_code=404, detail="not_found")
         base = settings.own_forms_public_base_url
         html = render_page_html(form, embed_url=f"{base}/f/{form.key}/embed.js")
         return Response(
@@ -14904,6 +14909,37 @@ def create_app(
                 {"status": "received", "checkout_url": None, "gracias_url": form.thanks_url},
                 outcome="honeypot",
             )
+        # La clave del evento y la pagina de gracias. Un registro con evento fijo y todo formulario de
+        # precheckout: las del manifiesto, como siempre (lo que mande el navegador no se lee). Un
+        # registro con ``evento = "libre"`` (P7): las de la landing, validadas.
+        registration_event = form.registration_event
+        thanks_url = form.thanks_url
+        free_event_log: dict[str, object] = {}
+        if form.free_event:
+            try:
+                target = free_registration_target(form, submission)
+            except OwnFormRejection as exc:
+                # Sin clave valida no hay a que evento anotar a la persona: no se guarda nada y embed.js
+                # muestra el error del formulario (no «listo»). Una linea propia para alertarlo: es un
+                # error de la landing, no de la persona.
+                logger.warning(
+                    "own_form_free_event_rejected form=%s reason=%s",
+                    form.key,
+                    "evento_faltante" if not submission.event else "evento_invalido",
+                )
+                return refused(422, exc.code, outcome="rejected", reason=exc.code)
+            registration_event, thanks_url = target.event, target.thanks_url
+            if target.thanks_rejected is not None:
+                # La pagina de gracias de la landing no sirve: el registro entra igual con la del
+                # manifiesto. Solo el motivo y el host, nunca la URL (puede traer datos en la query).
+                logger.warning(
+                    "own_form_free_event_thanks_rejected form=%s evento=%s reason=%s host=%s",
+                    form.key,
+                    target.event,
+                    target.thanks_rejected,
+                    target.thanks_host or "-",
+                )
+            free_event_log = {"evento": registration_event}
         try:
             translation = translate_own_form_submission(
                 submission, config=route.config, landing=landing, now=datetime.now(UTC)
@@ -14954,8 +14990,9 @@ def create_app(
         )
         try:
             if admission_kind == OWN_FORM_ADMISSION_REGISTRATION:
+                assert registration_event is not None
                 admission = await _admit_registration_lead(
-                    submission_event, translation.event, route, form
+                    submission_event, translation.event, route, form, registration_event
                 )
             else:
                 admission = await _admit_portable_lead(
@@ -14988,7 +15025,7 @@ def create_app(
             {
                 "status": result["status"],
                 "checkout_url": translation.checkout_url,
-                "gracias_url": form.thanks_url,
+                "gracias_url": thanks_url,
             },
             outcome=str(result["status"]),
             delivery_id=submission_event.external_submission_id,
@@ -14997,6 +15034,7 @@ def create_app(
             phone_region=translation.phone_region,
             has_utm=str(translation.has_utm).lower(),
             has_fbclid=str(translation.has_fbclid).lower(),
+            **free_event_log,
         )
 
     @app.post("/webhooks/precheckout", status_code=status.HTTP_202_ACCEPTED)

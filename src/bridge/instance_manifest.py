@@ -230,6 +230,11 @@ MAX_OWN_FORM_GHL_TAGS = 20
 OWN_FORM_KIND_PRECHECKOUT = "precheckout"
 OWN_FORM_KIND_REGISTRATION = "registro"
 OWN_FORM_KINDS = (OWN_FORM_KIND_PRECHECKOUT, OWN_FORM_KIND_REGISTRATION)
+# P7 (registro sin un PR por evento): ``evento = "libre"`` en un formulario de registro. La clave del
+# evento y la pagina de gracias las pone la landing (``data-setter-evento`` y ``data-setter-gracias``)
+# y el bridge las valida en cada envio: la clave con el patron de siempre y la pagina contra
+# ``origenes``. Un formulario asi exige ``origenes``.
+OWN_FORM_FREE_EVENT = "libre"
 
 
 @dataclass(frozen=True)
@@ -274,6 +279,8 @@ class OwnForm:
     # D-43.1: ``precheckout`` o ``registro``; ``registration_event`` solo con ``registro``.
     kind: str = OWN_FORM_KIND_PRECHECKOUT
     registration_event: str | None = None
+    # P7: ``evento = "libre"``. ``registration_event`` queda en None: cada envio trae el suyo.
+    free_event: bool = False
 
     @property
     def is_registration(self) -> bool:
@@ -1430,9 +1437,19 @@ def _own_forms(
         if kind not in OWN_FORM_KINDS:
             raise ManifestError(f"{where}.tipo debe ser uno de {', '.join(OWN_FORM_KINDS)}")
         registration_event: str | None = None
+        free_event = False
         if kind == OWN_FORM_KIND_REGISTRATION:
             registration_event = _str(item, "evento", f"{where}.evento")
-            if _OWN_FORM_KEY.fullmatch(registration_event) is None:
+            if registration_event == OWN_FORM_FREE_EVENT:
+                # P7: la landing manda la clave y la pagina de gracias; la pagina se valida contra
+                # origenes, asi que sin origenes ninguna landing podria mandarla.
+                if not origins:
+                    raise ManifestError(
+                        f"{where}: un formulario de registro con evento = \"libre\" exige origenes"
+                    )
+                registration_event = None
+                free_event = True
+            elif _OWN_FORM_KEY.fullmatch(registration_event) is None:
                 raise ManifestError(
                     f"{where}.evento debe ser un slug de 3 a 40 caracteres (a-z, 0-9, guiones)"
                 )
@@ -1462,6 +1479,7 @@ def _own_forms(
                 use_core=use_core,
                 kind=kind,
                 registration_event=registration_event,
+                free_event=free_event,
             )
         )
     form_keys = [form.key for form in forms]

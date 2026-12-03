@@ -368,7 +368,7 @@
         }
       }
       var desdeBridge = json && typeof json.checkout_url === 'string' ? urlSegura(json.checkout_url) : null;
-      var destino = urlSegura(CONFIG.gracias_url) || desdeBridge || armarCheckout(datos, telefono);
+      var destino = /*__SF_EVENTO_LIBRE_GRACIAS__*/urlSegura(CONFIG.gracias_url) || desdeBridge || armarCheckout(datos, telefono);
       if (destino) {
         location.href = destino;
         return true;
@@ -383,7 +383,7 @@
           detail: { clave: clave, estado: estado }
         }));
       } catch (e) { /* un listener roto no frena el envío */ }
-      var detalle = json && json.detail;
+      var detalle = json && json.detail;/*__SF_EVENTO_LIBRE_SIN_EVENTO__*/
       var aviso = (estado === 422 && detalle && typeof detalle === 'object'
         && typeof detalle.mensaje === 'string' && detalle.mensaje) ? detalle.mensaje : '';
       function continuar() {
@@ -426,7 +426,7 @@
         website: trampa.value || '',
         fbc: leerCookie('_fbc'),
         fbp: leerCookie('_fbp')
-      };
+      };/*__SF_EVENTO_LIBRE_CUERPO__*/
 
       var resuelto = false;
       var controlador = null;
