@@ -26,6 +26,8 @@ from bridge.price_guard import (
     Amount,
     PriceGuard,
     correction_detail,
+    exclusive_blocks,
+    exclusive_product,
     provenance_entry,
 )
 
@@ -72,8 +74,17 @@ logger = logging.getLogger(__name__)
 AGENT_TURN_FAILED_REASON_CODE = "agent_turn_failed"
 # E-564 (price-guard-v1 §4): la guarda de precio bloqueo los dos intentos. Solo
 # aparece con AGENT_PRICE_GUARD_MODE=bloquea; deriva con su propio motivo.
+# R1 (agent-campaign-phases-v1 1.1): en una fase exclusiva el agente pidio dos
+# veces el link de otro producto. Solo aparece con una fase `exclusiva` servida
+# en el turno; deriva con su propio motivo.
+EXCLUSIVE_PHASE_OTHER_PRODUCT = "exclusive_phase_other_product"
 _AGENT_TURN_FAILURES_THAT_HAND_OFF = frozenset(
-    {"invalid_agent_output", "hermes_unavailable", PRICE_NOT_IN_CATALOG}
+    {
+        "invalid_agent_output",
+        "hermes_unavailable",
+        PRICE_NOT_IN_CATALOG,
+        EXCLUSIVE_PHASE_OTHER_PRODUCT,
+    }
 )
 
 
@@ -379,7 +390,34 @@ _RETRY_CORRECTIONS = {
     "too_many_questions": "`reply` tiene mas de una pregunta. Deja una sola.",
     "url_in_reply": "`reply` trae una direccion web; el enlace lo manda el sistema.",
     "schema": "`captured_fields` o `missing_fields` no tienen la forma pedida.",
+    EXCLUSIVE_PHASE_OTHER_PRODUCT: (
+        "pediste el enlace de otro producto. Hasta el cierre de esta fase solo se ofrece "
+        "el producto del bloque de la campana: no nombres el otro ni pidas su enlace."
+    ),
 }
+
+
+def exclusive_link_rule(
+    proposal: object,
+    *,
+    blocks: Sequence[object],
+    product_keys: tuple[str, ...],
+) -> str | None:
+    """R1: la regla del link en una fase exclusiva, o None si no aplica.
+
+    Rompe cuando el turno sirve una fase ``exclusiva`` y la propuesta pide el
+    link de un producto que no es el de la campana (``[oferta].producto``, o el
+    principal). Solo con ``[[productos]]``: con un solo producto no hay otro.
+    """
+    if not product_keys or not isinstance(proposal, dict):
+        return None
+    if proposal.get("decision") != "send_payment_link" or not exclusive_blocks(blocks):
+        return None
+    link = payment_link_product(proposal, product_keys)
+    target = exclusive_product(blocks, product_keys[0])
+    if link is None or target is None or link == target:
+        return None
+    return EXCLUSIVE_PHASE_OTHER_PRODUCT
 
 
 def retry_correction(
@@ -508,6 +546,9 @@ class HermesShadowProcessor:
         # Las claves de [[productos]] del manifiesto: las unicas que acepta
         # `product` en la propuesta. Vacio, la salida es la de siempre.
         self._product_keys = frozenset(product_keys)
+        # R1: el orden del manifiesto (la primera es el principal), para saber
+        # de que producto es una fase exclusiva sin `[oferta].producto`.
+        self._product_order = tuple(product_keys)
         self._api_key = api_key
         self._model_name = model_name
         # El conocimiento comercial de la instancia (contracts/commercial-knowledge-v1).
@@ -783,15 +824,28 @@ class HermesShadowProcessor:
         guard = self._price_guard
         # El conocimiento se fija una vez por turno: todos los intentos van con el mismo.
         system_prompt, knowledge_ref = self._knowledge_now()
-        allowed: frozenset[Amount] = (
-            guard.allowed_for_turn(
+        # R1 (agent-campaign-phases-v1 1.1): con una fase exclusiva en el turno,
+        # los permitidos salen solo de esa pieza y de su producto. Sin ella, los
+        # de siempre, byte a byte.
+        exclusive = exclusive_blocks(extra_system)
+        if guard is None:
+            allowed: frozenset[Amount] = frozenset()
+        elif exclusive:
+            allowed = guard.allowed_for_exclusive_turn(
+                # Sin [[productos]] el unico producto es el principal (clave None
+                # en la guarda), diga lo que diga `[oferta].producto`.
+                product=exclusive_product(extra_system, self._product_order[0])
+                if self._product_order
+                else None,
+                blocks=extra_system,
+                context=context,
+            )
+        else:
+            allowed = guard.allowed_for_turn(
                 texts=(system_prompt,),
                 context=context,
                 blocks=extra_system,
             )
-            if guard is not None
-            else frozenset()
-        )
         guard_attempts: list[dict[str, object]] = []
         last_rule: str | None = None
         last_proposal: object = None
@@ -901,6 +955,10 @@ class HermesShadowProcessor:
             if isinstance(proposal, dict):
                 proposal = normalize_proposal(proposal, self._product_keys)
             rule = proposal_rejection_reason(proposal, self._product_keys)
+            if rule is None and exclusive:
+                rule = exclusive_link_rule(
+                    proposal, blocks=extra_system, product_keys=self._product_order
+                )
             # E-564 (price-guard-v1 §4): la guarda mira el `reply` del intento.
             # No mira el de una derivacion: al derivar el bridge no manda el
             # reply (F-033) y cambiarle el motivo perderia, por ejemplo, el
@@ -1006,6 +1064,10 @@ class HermesShadowProcessor:
                 )
                 if link_product is not None:
                     failure["payment_link_product"] = link_product
+        elif last_rule == EXCLUSIVE_PHASE_OTHER_PRODUCT:
+            # R1: el link de otro producto no sale y no se le avisa al equipo
+            # que lo mande: en esta fase no se ofrece.
+            failure["reason"] = EXCLUSIVE_PHASE_OTHER_PRODUCT
         self._persist_result(
             digest=digest,
             result=self._attempted(failure, attempt=_MAX_PROPOSAL_ATTEMPTS),

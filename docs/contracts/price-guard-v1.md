@@ -1,7 +1,7 @@
 # Contrato: la guarda de precio (price-guard-v1)
 
 - **Estado:** escrito antes del código (MP-01 del plan de multiproducto, E-553, 2026-11-13). Describe la interfaz que va a construir MP-04 y que usan MP-03, MP-07, MP-11, MP-13, MP-19 y MP-24; no dice que nada esté construido, desplegado ni activado.
-- **Contrato:** `price-guard-v1`, versión `0.1.1` (propuesta); historial al final.
+- **Contrato:** `price-guard-v1`, versión `0.2.0` (propuesta); historial al final.
 - **Diseño:** «Multiproducto: el plan de implementación» (vault del OS, `coordinacion/etapa-1/multiproducto-plan-de-implementacion.md`, MP-04 y MP-24), la guarda de precio del diseño C (`multiproducto-diseno-c-libre.md` §5.2) y la decisión D4 de Dan del 2026-11-13 (`decisiones/2026-11-13-multiproducto-decisiones-d1-d8.md`): «tanto el aviso como la guarda desde el día 1», la guarda bloqueando, sin semana de «solo registra».
 - **Código que lo va a implementar:** `src/bridge/price_guard.py` (nuevo: el extractor y la comparación), `src/bridge/hermes.py` (la guarda como regla del bucle de intentos, el mismo enchufe de la corrección de E-486: `retry_correction`, `hermes.py:373`, y `_MAX_PROPOSAL_ATTEMPTS = 2`, `hermes.py:55`, en `262d2f9`), `src/bridge/app.py` (los montos permitidos del turno y la derivación) y la procedencia del turno.
 - **Flag:** `AGENT_PRICE_GUARD_MODE`, `off` | `bloquea`. Ausente = `off`. Con `off` el bridge no extrae nada y todo sale byte a byte como hoy. Otro valor: el bridge no arranca (`price_guard_configuration_invalid`). **No hay modo «registra»** (D4).
@@ -31,6 +31,8 @@ Un monto del `reply` pasa si está en los permitidos **de ese turno** con la mis
 2. **El contexto del turno que arma el bridge** (la actividad de la persona, por ejemplo el monto de un pago rechazado). Default de este contrato, a confirmar con la corrida en seco (§7).
 3. **Los datos estructurados:** `ProductCommerce.price`/`currency` del manifiesto (`src/bridge/instance_manifest.py:263`), `oferta.precio` y `oferta.precio_antes` de la campaña viva, y desde MP-11 `ofertas[].precio` y `ofertas[].otros_montos[].monto` del mínimo del producto en foco.
 4. **`[guarda_precio] montos_extra`** del manifiesto de la instancia (§8).
+
+**En una fase exclusiva** (`agent-campaign-phases-v1` 1.1, R1) los permitidos son otros: solo el render y la oferta de la pieza exclusiva, el precio del manifiesto de su producto, `montos_extra` y el contexto del turno. No entran el conocimiento base, los otros segmentos ni los precios de los otros `[[productos]]` (`PriceGuard.allowed_for_exclusive_turn`). Sin fase exclusiva en el turno, todo es como arriba.
 
 **No son permitidos los montos que escribió la persona** en sus mensajes: el agente no confirma un monto que no está en el catálogo solo porque la clienta lo dijo. Si la corrida en seco (§7) muestra que esto bloquea respuestas buenas (por ejemplo, «sí, los 1.397 que pagaste»), se decide ahí, con el número medido.
 
@@ -123,3 +125,4 @@ Propuesta escrita junto con el código; la evidencia de que funciona queda para 
 
 - 0.1.0 (2026-11-13, E-553, #460; completado por MP-04 en E-564, #464): el contrato y lo que fijó MP-04 (§12).
 - 0.1.1 (2026-11-14, E-570): §4.4 alineado con la rama B de `conversation-focus-v1` 0.2.0: el segundo intento ya no lo comparte el cambio de producto. Solo documentación; el código de MP-04 no cambia (no implementa el foco).
+- 0.2.0 (2026-12-03, R1): los permitidos de un turno con una fase exclusiva (§3, `agent-campaign-phases-v1` 1.1). Un turno sin fase exclusiva no cambia.

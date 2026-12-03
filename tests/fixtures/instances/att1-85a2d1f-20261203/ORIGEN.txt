@@ -1,0 +1,12 @@
+Copia de solo lectura de danschwab2002/setter-instancia-att1 en el commit 85a2d1f21f071589d04aeed5537c79d4fcaea8e8
+(main del 2026-12-03 03:50Z), bajada por la API de GitHub el 2026-12-03 (UTC) para las pruebas de la fase exclusiva
+(R1, agent-campaign-phases-v1 1.1).
+
+Archivos sin tocar:
+- instancia.toml: el manifiesto vivo, sha256 690b202eec14... Sin [[productos]] (el PR #84 de la instancia, que los
+  activa, sigue abierto): el unico producto es el principal, USD 47.
+- conocimiento/knowledge-v15.toml: el conocimiento vigente, sha256 c7a00e5dd8e0... Su unico monto sin comentarios es
+  USD 47.
+
+Ninguno trae datos personales ni secretos: nombres publicos del negocio, el numero de WhatsApp del negocio (el mismo
+que ya trae instances/att1-b7580bc-20261103), IDs publicos de productos y plantillas de Meta y codigos de oferta.

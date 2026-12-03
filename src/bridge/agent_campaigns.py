@@ -28,6 +28,11 @@ la fase cuya ventana contiene ahora y, fuera de toda fase (entre fases, despues 
 cierre o con la campana pausada), el bloque minimo. Sin el flag una campana con
 fases no se guarda ni se sirve, y una sin fases es byte a byte la de siempre.
 
+Una fase puede ser ``exclusiva`` (R1, contrato 1.1): mientras se sirve, el agente solo
+ofrece el producto de la campana. Su bloque lleva una seccion fija que lo dice, la
+guarda de precio toma los permitidos solo de esa pieza y su oferta, y el procesador no
+deja pedir el link de otro producto (``hermes.EXCLUSIVE_PHASE_OTHER_PRODUCT``).
+
 Decisiones de Dan del 2026-11-08: un ``chequeo_sha`` que no calza en una campana de
 la base **no se sirve, avisa y el bridge sigue** (la regla del 06/11 que frena el
 arranque queda solo para los archivos del manifiesto), y una sola campana viva por
@@ -82,6 +87,7 @@ __all__ = [
     "CampaignInvalid",
     "LiveSegmentCatalog",
     "campaign_pieces",
+    "exclusive_piece_keys",
     "expected_check_sha",
     "has_pieces",
     "instance_blocks",
@@ -140,6 +146,10 @@ MAX_RESTS = 5
 _PHASE_REQUIRED = {"clave", "nombre", "desde", "hasta"}
 _PHASE_SECTIONS = {"instruccion", "oferta", "asesoramiento", "se_puede_decir", "no_confirmado",
                    "promesas_prohibidas", "faq"}
+# R1 (contrato 1.1): la fase en la que el agente solo ofrece el producto de la campana. Un si/no;
+# solo se guarda en true (false es lo de siempre, como ``frenar_descuento_carrito``).
+PHASE_EXCLUSIVE = "exclusiva"
+_PHASE_FLAGS = {PHASE_EXCLUSIVE}
 _MINIMAL_REQUIRED = {"asesoramiento"}
 _MINIMAL_OPTIONAL = {"instruccion", "oferta", "se_puede_decir", "no_confirmado", "promesas_prohibidas", "faq"}
 # D-48.3: el bloque minimo no ofrece nada del lanzamiento: ni cupon, ni oferta propia, ni precio tachado.
@@ -334,7 +344,7 @@ def _parse_pieces(raw: Mapping[str, Any], draft: dict[str, Any]) -> None:
         for index, phase in enumerate(phases):
             where = f"fases[{index}]"
             if not isinstance(phase, Mapping) or _PHASE_REQUIRED - set(phase) \
-                    or set(phase) - _PHASE_REQUIRED - _PHASE_SECTIONS:
+                    or set(phase) - _PHASE_REQUIRED - _PHASE_SECTIONS - _PHASE_FLAGS:
                 raise _refused(where, "clave_nombre_desde_hasta_and_sections")
             key = phase.get("clave")
             if not isinstance(key, str) or not 1 <= len(key) <= MAX_PHASE_KEY_CHARS or set(key) - _KEY_CHARS \
@@ -354,6 +364,11 @@ def _parse_pieces(raw: Mapping[str, Any], draft: dict[str, Any]) -> None:
             if looks_like_identifier(out["nombre"]):
                 raise CampaignInvalid("identifier_not_allowed", {"field": f"{where}.nombre", "problem": "phone_or_mail"})
             _sections(phase, out, where, _PHASE_SECTIONS)
+            if PHASE_EXCLUSIVE in phase:
+                if type(phase[PHASE_EXCLUSIVE]) is not bool:
+                    raise _refused(f"{where}.{PHASE_EXCLUSIVE}", "not_a_boolean")
+                if phase[PHASE_EXCLUSIVE]:
+                    out[PHASE_EXCLUSIVE] = True
             parsed.append(out)
         if len({phase["clave"] for phase in parsed}) != len(parsed):
             raise _refused("fases", "repeated_clave")
@@ -400,6 +415,11 @@ class CampaignPiece:
     def minimal(self) -> bool:
         return self.kind == MINIMAL_PIECE
 
+    @property
+    def exclusive(self) -> bool:
+        """R1: una fase ``exclusiva``. Va en ``draft`` para que la lea ``load_campaign_segment``."""
+        return self.draft.get(PHASE_EXCLUSIVE) is True
+
 
 _SHARED = ("instruccion", "oferta", "asesoramiento", *_LIST_SECTIONS, "faq")
 
@@ -427,6 +447,9 @@ def campaign_pieces(draft: Mapping[str, Any]) -> tuple[CampaignPiece, ...]:
                     flat[section] = phase[section]
                 elif section in draft:
                     flat[section] = draft[section]
+            if phase.get(PHASE_EXCLUSIVE) is True:
+                # No va a ``segment_mapping`` (no es del esquema del segmento): lo lee el cargador.
+                flat[PHASE_EXCLUSIVE] = True
             pieces.append(CampaignPiece(key=flat["clave"], kind="fase", phase=phase["clave"], draft=flat,
                                         title=phase["nombre"]))
     else:
@@ -443,9 +466,23 @@ def campaign_pieces(draft: Mapping[str, Any]) -> tuple[CampaignPiece, ...]:
     return tuple(pieces)
 
 
-def phased_check_sha(piece_shas: Sequence[tuple[str, str]]) -> str:
-    """El ``chequeo_sha`` de una campana por piezas: la huella de los de cada pieza, en orden (D-48.5)."""
-    return _sha(_canonical({"esquema": PHASES_CONTRACT, "piezas": [[key, sha] for key, sha in piece_shas]}))
+def phased_check_sha(piece_shas: Sequence[tuple[str, str]], *, exclusive: Sequence[str] = ()) -> str:
+    """El ``chequeo_sha`` de una campana por piezas: la huella de los de cada pieza, en orden (D-48.5).
+
+    ``exclusive`` (R1, contrato 1.1): las claves de las piezas exclusivas. Entran en la huella solo si
+    hay alguna, asi una campana sin fases exclusivas tiene la huella de siempre y marcar o desmarcar
+    una fase cambia la huella (lo aprobado es con o sin exclusividad)."""
+    payload: dict[str, Any] = {"esquema": PHASES_CONTRACT, "piezas": [[key, sha] for key, sha in piece_shas]}
+    if exclusive:
+        payload["exclusivas"] = list(exclusive)
+    return _sha(_canonical(payload))
+
+
+def exclusive_piece_keys(draft: Mapping[str, Any]) -> tuple[str, ...]:
+    """Las claves de las piezas exclusivas de una campana, en orden (vacio sin fases exclusivas)."""
+    if not has_pieces(draft):
+        return ()
+    return tuple(piece.key for piece in campaign_pieces(draft) if piece.exclusive)
 
 
 def _as_list(value: Any, field: str) -> list[Any]:
@@ -559,6 +596,9 @@ def load_campaign_segment(draft: Mapping[str, Any], *, version: int, context: Ca
                                               product_names=context.product_names,
                                               principal_name=context.base.products[0].offer_name,
                                               require_approved=status == "aprobado")
+    if draft.get(PHASE_EXCLUSIVE) is True:
+        # R1 (contrato 1.1): la seccion fija «Solo este producto hasta el cierre» va en el render.
+        knowledge = replace(knowledge, exclusive=True)
     rendered = knowledge.render()
     return LoadedSegment(key=knowledge.key, label=draft["etiqueta"], priority=priority,
                          knowledge_path=f"agent_campaigns/{knowledge.key}-v{knowledge.version}",
@@ -571,7 +611,8 @@ def expected_check_sha(draft: Mapping[str, Any], *, version: int, context: Campa
 
     Con fases o bloque minimo, la huella de los ``chequeo_sha`` de cada pieza (D-48.5)."""
     if has_pieces(draft):
-        return phased_check_sha(piece_check_shas(draft, version=version, context=context))
+        return phased_check_sha(piece_check_shas(draft, version=version, context=context),
+                                exclusive=exclusive_piece_keys(draft))
     raw = segment_mapping(draft, ally_ref=context.manifest.ally_ref, version=version)
     return calcular_chequeo_sha(raw, base_sha256=context.base.rendered_sha256, otros=context.others)
 
@@ -770,8 +811,11 @@ def pieces_preview(draft: Mapping[str, Any], *, context: CampaignContext, versio
             rendered: str | None = load_campaign_segment(piece.draft, version=version, context=context).rendered
         except SegmentError:
             rendered = None
-        out.append({"clave": piece.phase or piece.kind, "tipo": piece.kind, "nombre": piece.title,
-                    "desde": piece.draft["desde"], "hasta": piece.draft["hasta"], "render": rendered})
+        entry: dict[str, Any] = {"clave": piece.phase or piece.kind, "tipo": piece.kind, "nombre": piece.title,
+                                 "desde": piece.draft["desde"], "hasta": piece.draft["hasta"], "render": rendered}
+        if piece.exclusive:
+            entry[PHASE_EXCLUSIVE] = True
+        out.append(entry)
     return out
 
 
@@ -1093,7 +1137,7 @@ class LiveSegmentCatalog:
             shas = piece_check_shas(draft, version=version, context=self._context)
         except (ChequeoError, SegmentCheckError, SegmentError, ValueError) as error:
             raise _NotServable(NOT_SERVED_CHECK) from error
-        if phased_check_sha(shas) != check_sha:
+        if phased_check_sha(shas, exclusive=exclusive_piece_keys(draft)) != check_sha:
             raise _NotServable(NOT_SERVED_CHECK)
         segments = []
         try:

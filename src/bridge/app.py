@@ -105,7 +105,7 @@ from bridge.checkout_delivery import CheckoutDeliveryError, deliver_checkout_iss
 from bridge.payment_link_coupon import coupon_applied_in_context, fixed_coupon_fits_product, mark_payment_link_coupon, mark_segment_link_coupon, segment_cart_discount_brake, segment_coupon_fits_product, segment_coupon_for_labels, segment_link_coupon, segment_link_offer, SegmentOfferLink, validate_payment_link_coupon_code  # noqa: E501 - una sola linea: las citas por linea de app.py (flow_parity.py) no se corren
 from bridge.filtering import ConversationResolved, EventDecision, LabelRemoval, classify_chatwoot_conversation_resolved, classify_chatwoot_event, classify_chatwoot_label_removal  # noqa: E501
 from bridge.agent_provenance import AgentTurn, CONTEXT_BUILDER_VERSION
-from bridge.hermes import AGENT_TURN_FAILED_REASON_CODE, HermesShadowProcessor, agent_turn_failure_to_hand_off, payment_link_product  # noqa: E501 - una sola linea: las citas por linea de app.py (flow_parity.py) no se corren
+from bridge.hermes import AGENT_TURN_FAILED_REASON_CODE, EXCLUSIVE_PHASE_OTHER_PRODUCT, HermesShadowProcessor, agent_turn_failure_to_hand_off, payment_link_product  # noqa: E501 - una sola linea: las citas por linea de app.py (flow_parity.py) no se corren
 from bridge.hotmart import (
     EVENT_CART_ABANDONMENT,
     EVENT_PURCHASE_APPROVED,
@@ -10782,9 +10782,15 @@ def create_app(
                 "qualification_status": "needs_human",
                 # E-564 (price-guard-v1 §4): la guarda bloqueo los dos
                 # intentos y deriva con su propio motivo.
+                # R1: en una fase exclusiva, el link de otro producto pedido
+                # dos veces tambien deriva con su propio motivo.
                 "reason_code": (
-                    price_guard_module.PRICE_NOT_IN_CATALOG
-                    if failure_reason == price_guard_module.PRICE_NOT_IN_CATALOG
+                    failure_reason
+                    if failure_reason
+                    in (
+                        price_guard_module.PRICE_NOT_IN_CATALOG,
+                        EXCLUSIVE_PHASE_OTHER_PRODUCT,
+                    )
                     else AGENT_TURN_FAILED_REASON_CODE
                 ),
             }

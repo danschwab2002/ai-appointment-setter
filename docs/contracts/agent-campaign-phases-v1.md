@@ -1,7 +1,7 @@
 # Contrato: el lanzamiento por fechas, fases de una campaña del AE (v1)
 
 - **Estado:** propuesto. Escrito al construir el 4.8 de la lista definitiva, el 2026-11-26, antes de cualquier merge o despliegue. Describe la interfaz; no dice que nada esté desplegado ni activado.
-- **Contrato:** `agent-campaign-phases-v1`, versión `1.0.0`. Extiende [agent-campaigns-v1](agent-campaigns-v1.md) sin cambiar nada de una campaña sin fases.
+- **Contrato:** `agent-campaign-phases-v1`, versión `1.1.0` (historial al final). Extiende [agent-campaigns-v1](agent-campaigns-v1.md) sin cambiar nada de una campaña sin fases.
 - **Migración:** `20261126800000_agent_campaign_phases_v1.sql`.
 - **Código:** `src/bridge/agent_campaigns.py` (la forma, las piezas y el catálogo vivo), `agent_campaign_api.py` (la vista previa por piezas), `campaign_approval.py` (la página), `campaign_check.py` (el juez por pieza) y `supabase.py` (la lectura del reposo).
 - **Flag:** `AGENT_CAMPAIGN_PHASES_ENABLED`, apagado por defecto; exige `AGENT_CAMPAIGNS_ENABLED`. Apagado: el parser del bridge no acepta `fases` ni `bloque_minimo` (una campaña con fases no se puede guardar ni previsualizar: `campaign_invalid` con las claves de más), una fila guardada con fases no se sirve (`contenido_invalido`), el bridge no llama a `get_agent_campaign_rests_v1` y una campaña sin fases se arma, se juzga y se sirve byte a byte igual. `/ready` suma solo la clave `agent_campaign_phases` con `disabled`, y solo donde ya está `agent_campaigns`.
@@ -15,7 +15,7 @@ Un lanzamiento cambia de fase a horas fijas (preventa, carrito abierto, último 
 
 Una campaña puede traer, además de lo de siempre:
 
-- **`fases`** (1 a 6, en orden, sin pisarse, adentro de `desde`/`hasta` de la campaña; puede haber huecos entre fases): cada una con `clave` (1 a 24, minúsculas, números y guiones, sin `--` ni guion en las puntas, y nunca `minimo`), `nombre`, `desde`, `hasta` y, opcional, cualquiera de `instruccion`, `oferta`, `asesoramiento`, `se_puede_decir`, `no_confirmado`, `promesas_prohibidas` y `faq`. **Una sección que la fase trae reemplaza entera la de la campaña; la que no trae, la hereda** (D-48.2). Para que una fase no tenga oferta, la oferta va en las fases y no arriba.
+- **`fases`** (1 a 6, en orden, sin pisarse, adentro de `desde`/`hasta` de la campaña; puede haber huecos entre fases): cada una con `clave` (1 a 24, minúsculas, números y guiones, sin `--` ni guion en las puntas, y nunca `minimo`), `nombre`, `desde`, `hasta` y, opcional, cualquiera de `instruccion`, `oferta`, `asesoramiento`, `se_puede_decir`, `no_confirmado`, `promesas_prohibidas` y `faq`, y desde la 1.1 `exclusiva` (ver «La fase exclusiva»). **Una sección que la fase trae reemplaza entera la de la campaña; la que no trae, la hereda** (D-48.2). Para que una fase no tenga oferta, la oferta va en las fases y no arriba.
 - **`bloque_minimo`** (obligatorio con `fases`; se puede traer solo, sin fases): `asesoramiento` (obligatorio) y, opcional, `instruccion`, `oferta`, `se_puede_decir`, `no_confirmado`, `promesas_prohibidas`, `faq`. **Su oferta no puede traer `cupon`, `codigo_oferta`, `precio_antes` ni `frenar_descuento_carrito`** (D-48.3): es lo durable del producto (qué es, el precio de siempre, que es digital, los medios), nunca el lanzamiento. No hereda nada de la campaña. Sin `instruccion`, el bridge le pone una fija que queda en la fila (se juzga y se aprueba con ella): que no hay ninguna fase abierta, que no ofrezca precio de lanzamiento, cupón, bonos ni fechas del lanzamiento, y que las novedades se informan por el mismo chat.
 - La campaña entera sigue cabiendo en los 32768 bytes de la fila y la clave de la campaña, en 102 caracteres.
 
@@ -73,6 +73,32 @@ La página `/flow-approval/c/{id}` muestra cada pieza con su ventana y lo que el
 
 No cambia: un lanzamiento por fases es **una** fila, así que ocupa un solo lugar de `live_scope` (`product-card-v1` §7). Pausar un producto pausa sus campañas; con bloque mínimo, esas campañas pasan a servir su bloque mínimo.
 
+## La fase exclusiva (1.1, R1)
+
+**Por qué.** R1 de los lanzamientos de enero (Marce): si el ticket es alto, la IA vende solo ese producto hasta el cierre del carrito, aunque la persona diga que no tiene plata o pregunte por algo más barato; el downsell va después del cierre. La medición del 2026-12-03 (vault del OS, `2026-12-03-medicion-derivaciones-y-guarda-de-precio.md`, B.4) encontró el hueco: el conocimiento vigente de ATT1 (v15) y de Maribel (v10) no nombra otro producto con precio, pero el manifiesto de Maribel declara `[[productos]]` con Forever Young a USD 199, y `guard_from_manifest` suma ese precio a los permitidos de **todos** los turnos; además el agente puede pedir el link de Forever Young. Fixtures: `tests/fixtures/instances/maribel-980e91c-20261203` y `att1-85a2d1f-20261203`.
+
+**La forma.** `"exclusiva": true` en una fase. Un si/no: otro valor es `campaign_invalid` con `fases[i].exclusiva` / `not_a_boolean`; `false` no se guarda (la fila queda igual que sin la clave). No va en el bloque mínimo (después del cierre se puede ofrecer otro producto) ni en una campaña sin fases. La base no cambia: `_agent_campaign_draft_is_valid` ya acepta claves de más en una fase. Detrás de `AGENT_CAMPAIGN_PHASES_ENABLED`, sin flag nuevo.
+
+**El producto de la fase** es el de su oferta (`[oferta].producto`, la de la fase o la heredada de la campaña) o, sin él, el principal (el primero de `[[productos]]`; sin `[[productos]]`, el único).
+
+Mientras se sirve una fase exclusiva:
+
+1. **El bloque** termina con una sección fija del producto, `## Solo este producto hasta el cierre`: que hasta el cierre no ofrezca ni nombre otro producto ni su precio, aunque la persona diga que no tiene el dinero o pregunte por algo más barato; que ofrezca las formas de pago del bloque y pida su enlace; y que en esa fase solo sale el enlace de ese producto. La pone el producto, como el preámbulo, y solo en esa pieza: las otras fases y el bloque mínimo no cambian.
+2. **La guarda de precio** (con `AGENT_PRICE_GUARD_MODE=bloquea`; apagada, este punto no hace nada) toma los permitidos del turno solo de: el render de la pieza exclusiva y los datos de su oferta, el precio del manifiesto de **su** producto, `[guarda_precio] montos_extra` y el contexto del turno (`price-guard-v1` §3.2). **No** del conocimiento base, de otro segmento del turno ni de los otros `[[productos]]`. Consecuencia: todo monto que el agente tenga que decir en esa fase (precio de lanzamiento, cuotas) tiene que estar escrito en la fase; el AE lo sabe (`armar-una-campana`).
+3. **El link.** Con `[[productos]]`, una propuesta `send_payment_link` de otro producto rompe el intento con la regla `exclusive_phase_other_product`. El segundo intento lleva la corrección fija («pediste el enlace de otro producto. Hasta el cierre de esta fase solo se ofrece el producto del bloque de la campana…»), así que si el agente puede contestar igual, contesta sin derivar. Si el segundo intento vuelve a pedirlo, el turno termina `failed` con ese motivo y deriva con `reason_code = "exclusive_phase_other_product"`, **sin** la nota de la guarda (ese link no se le pide al equipo). Si en el mismo intento también bloquea la guarda, la corrección dice las dos cosas y manda esta regla. Sin `[[productos]]` (ATT1 hoy) no hay otro link y la regla no corre.
+4. **La huella.** `chequeo_sha` de la campaña suma `exclusivas` (las claves de las piezas exclusivas, en orden) solo si hay alguna:
+
+   ```
+   sha256(canónico({"esquema": "agent-campaign-phases-v1", "piezas": [...], "exclusivas": ["<clave>--carrito"]}))
+   ```
+
+   Sin fases exclusivas la huella es la de la 1.0, byte a byte. Marcar o desmarcar una fase cambia la huella: una fila aprobada sin la marca no se sirve con ella (`chequeo_no_calza`). El `chequeo_sha` de cada pieza no cambia: el juez lee el TOML del segmento, que no lleva la marca.
+5. **La vista previa** suma `"exclusiva": true` en la entrada de `piezas` de esa fase (las demás quedan igual) y **la página** muestra «Exclusiva» arriba del bloque de esa fase.
+
+**El SOUL común no cambia.** El diseño (vault del OS, `2026-12-02-diseno-lanzamiento-operado-desde-el-ae.md`, P1) proponía una línea en el SOUL común condicionada a la marca de la pieza. Se reemplazó por la sección fija del bloque: el SOUL común mide 19.988 caracteres contra el corte de 20.000 de Hermes (`tests/test_common_soul.py`), así que la línea obligaba a reescribir otras reglas que leen todas las instancias; y la sección va solo en la pieza exclusiva, que es la condición. Mismo criterio que el preámbulo de los segmentos (D4 de E-310).
+
+**Lo que no hace.** No saca de la conversación los otros segmentos que la persona tenga (por ejemplo, la etiqueta de una campaña de Forever Young): siguen yendo al modelo, aunque sus montos no se permiten. No cambia el bloque mínimo, la entrada, `customer_status` ni la ruta «Es cliente».
+
 ## `/ready`
 
 `agent_campaign_phases`: `disabled` sin el flag; con el flag, `pieced=N,resting=N,rest_not_served=N,rests_refresh=ok|failing:N`.
@@ -87,3 +113,9 @@ No cambia: un lanzamiento por fases es **una** fila, así que ocupa un solo luga
 
 - Ninguna corrida real del juez sobre una campaña por piezas (los tests van con el juez grabado).
 - El comportamiento del agente con el bloque mínimo en una conversación real: se mide en el E2E, con el flag prendido en una instancia.
+- La fase exclusiva (1.1) en una conversación real: los tests van con el juez grabado, los manifiestos y conocimientos capturados y respuestas reales de F2 con el monto cambiado. Se mide con los tres avatares de la prueba conversando (diseño P1) en Maribel, con la guarda en `bloquea`.
+
+## Historial
+
+- 1.0.0 (2026-11-26, 4.8): fases fechadas y bloque mínimo.
+- 1.1.0 (2026-12-03, R1): la fase exclusiva.

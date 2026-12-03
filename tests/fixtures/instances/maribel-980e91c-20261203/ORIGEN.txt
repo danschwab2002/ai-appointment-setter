@@ -1,0 +1,13 @@
+Copia de solo lectura de danschwab2002/setter-instancia-maribel en el commit 980e91c8101569f97f26dab476856de544e5c6bb
+(main del 2026-12-03 05:22Z), bajada por la API de GitHub el 2026-12-03 (UTC) para las pruebas de la fase exclusiva
+(R1, agent-campaign-phases-v1 1.1).
+
+Archivos sin tocar:
+- instancia.toml: el manifiesto vivo, sha256 159e599438e6... Declara [[productos]]: "maribel" (el principal,
+  MXN 1397) y "forever-young" (USD 199). Es el hueco medido el 2026-12-03: guard_from_manifest suma el USD 199 a los
+  permitidos de todos los turnos. Ningun campo es secreto (lo dice su cabecera).
+- conocimiento/knowledge-v10.toml: el conocimiento vigente (firmado por Dan Schwab el 2026-11-20), sha256
+  e4e9c2f5723d... Sus montos sin comentarios son MXN 1.397 y MXN 1.204,31; no nombra otro producto con precio.
+
+Ninguno trae datos personales: nombres publicos del negocio, IDs publicos de productos y plantillas de Meta, codigos de
+oferta y el canal de Slack de la instancia.
