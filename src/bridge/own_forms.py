@@ -47,10 +47,35 @@ _EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
 _EMAIL_MAX_LENGTH = 254
 _NAME_MAX_LENGTH = 200
 _URL_MAX_LENGTH = 2048
+# P7: la clave del evento que manda la landing (el patron de flow_definition y de la base,
+# ``^[a-z0-9][a-z0-9-]{2,39}$``) y la pagina de gracias, una URL https.
+FREE_EVENT_KEY = re.compile(r"[a-z0-9][a-z0-9-]{2,39}")
+_EVENT_MAX_READ = 64
+_THANKS_URL = re.compile(r"https://[^\s\"'<>]+")
 _ASCII_TRIM_CHARS = " \t\n\r\f\v"
 _UTM_FIELDS = ("utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term")
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _CONFIG_MARKER = "/*__SF_CONFIG__*/null"
+# P7: los dos lugares de embed.js que cambian para un registro con ``evento = "libre"``. Para todo
+# otro formulario el marcador se borra y el script sale byte a byte como antes de P7.
+_FREE_EVENT_BODY_MARKER = "/*__SF_EVENTO_LIBRE_CUERPO__*/"
+_FREE_EVENT_THANKS_MARKER = "/*__SF_EVENTO_LIBRE_GRACIAS__*/"
+# Despues del cuerpo del envio: la clave del evento y la pagina de gracias de la landing.
+_FREE_EVENT_BODY_CODE = (
+    "\n      cuerpo.evento = contenedor.getAttribute('data-setter-evento') || '';"
+    "\n      cuerpo.gracias = contenedor.getAttribute('data-setter-gracias') || '';"
+)
+# Sin respuesta util del bridge: la pagina de gracias de la landing si es de un origen declarado
+# (la misma regla que aplica el bridge); si no, la del manifiesto, como un registro con evento fijo.
+_FREE_EVENT_THANKS_CODE = (
+    "(function () {"
+    " var g = urlSegura(contenedor.getAttribute('data-setter-gracias'));"
+    " if (!g) return null;"
+    " try { var u = new URL(g); } catch (e) { return null; }"
+    " var origenes = Array.isArray(CONFIG.gracias_origenes) ? CONFIG.gracias_origenes : [];"
+    " return (u.protocol === 'https:' && !u.username && !u.password && origenes.indexOf(u.origin) !== -1) ? g : null;"
+    " })() || "
+)
 # El checkout de Hotmart del core (lancemos/core src/superpowers/checkouts.js).
 _HOTMART_CHECKOUT_MODE = "10"
 _HOTMART_UTMS = ("source", "medium", "campaign", "content", "term")
@@ -107,6 +132,10 @@ class OwnFormSubmission:
     referrer: str
     honeypot: str
     fbc: str = ""
+    # P7: lo que pone la landing de un formulario de registro con ``evento = "libre"``
+    # (``data-setter-evento`` y ``data-setter-gracias``). Los demas formularios no lo leen.
+    event: str = ""
+    thanks: str = ""
 
     @classmethod
     def from_json(cls, body: object) -> OwnFormSubmission:
@@ -125,6 +154,8 @@ class OwnFormSubmission:
             referrer=text("referrer")[:_URL_MAX_LENGTH],
             honeypot=text("website"),
             fbc=text("fbc")[:512],
+            event=text("evento")[:_EVENT_MAX_READ],
+            thanks=text("gracias")[:_URL_MAX_LENGTH + 1],
         )
 
 
@@ -505,6 +536,39 @@ def own_form_admission(form: object, *, registration_active: bool) -> str:
     return OWN_FORM_ADMISSION_TODAY
 
 
+def free_registration_target(form: object, submission: OwnFormSubmission) -> tuple[str, str | None]:
+    """P7: la clave del evento y la pagina de gracias de un envio a un registro con ``evento = "libre"``.
+
+    La clave es la que manda la landing (``data-setter-evento``), con el patron de siempre: a-z, 0-9 y
+    guiones, de 3 a 40, empezando por letra o numero (el de ``dispara.registro`` y el que exige la base
+    en ``p_registration_event``). Sin clave o con otra forma: ``OwnFormRejection("evento")``.
+
+    La pagina de gracias es la de la landing (``data-setter-gracias``) si vino: una URL https, sin
+    usuario ni clave, cuyo origen (``https://host[:puerto]``) es uno de ``origenes`` del formulario;
+    si no, ``OwnFormRejection("gracias")``. Si no vino, la ``gracias_url`` del manifiesto.
+    """
+
+    event = submission.event
+    if FREE_EVENT_KEY.fullmatch(event) is None:
+        raise OwnFormRejection("evento")
+    raw = submission.thanks
+    if not raw:
+        return event, form.thanks_url  # type: ignore[attr-defined]
+    if len(raw) > _URL_MAX_LENGTH or _THANKS_URL.fullmatch(raw) is None:
+        raise OwnFormRejection("gracias")
+    try:
+        parts = urlsplit(raw)
+        port = parts.port
+    except ValueError:
+        raise OwnFormRejection("gracias") from None
+    if parts.scheme != "https" or parts.username is not None or parts.password is not None or not parts.hostname:
+        raise OwnFormRejection("gracias")
+    origin = f"https://{parts.hostname}" + (f":{port}" if port is not None else "")
+    if origin not in form.origins:  # type: ignore[attr-defined]
+        raise OwnFormRejection("gracias")
+    return event, raw
+
+
 # ------------------------------------------------------------------ limits
 
 
@@ -609,6 +673,11 @@ def render_embed_js(
         "gracias_url": form.thanks_url,  # type: ignore[attr-defined]
         "checkout_respaldo": fallback_checkout,
     }
+    free_event = getattr(form, "free_event", False) is True
+    if free_event:
+        # P7: solo en este formulario; los demas llevan la configuracion de siempre.
+        config["evento_libre"] = True
+        config["gracias_origenes"] = list(form.origins)  # type: ignore[attr-defined]
     # Seguro dentro de un <script>: sin "</" ni separadores de linea de JS.
     payload = (
         json.dumps(config, ensure_ascii=False)
@@ -619,6 +688,13 @@ def render_embed_js(
     source = _asset("embed.js")
     if source.count(_CONFIG_MARKER) != 1:
         raise RuntimeError("embed.js must contain the config marker exactly once")
+    for marker, code in (
+        (_FREE_EVENT_BODY_MARKER, _FREE_EVENT_BODY_CODE),
+        (_FREE_EVENT_THANKS_MARKER, _FREE_EVENT_THANKS_CODE),
+    ):
+        if source.count(marker) != 1:
+            raise RuntimeError(f"embed.js must contain {marker} exactly once")
+        source = source.replace(marker, code if free_event else "")
     return source.replace(_CONFIG_MARKER, payload)
 
 

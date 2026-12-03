@@ -12,6 +12,10 @@ Cada tag `vX.Y.Z` publica tres imágenes en GHCR con ese tag: `ghcr.io/danschwab
 
 Lo que ya está en `main` y todavía no tiene versión. El número se elige al publicar.
 
+### Agregado
+
+- **El formulario de registro sin un PR por evento (P7, own-forms-v1 «Evento libre»).** Un formulario de registro declarado con `evento = "libre"` toma la clave del evento y la página de gracias de la landing (`data-setter-evento` y `data-setter-gracias`). El bridge valida la clave con el patrón de siempre (a-z, 0-9, guiones, de 3 a 40) y que la página sea de un origen de `origenes` (si no, 422 `evento` o `gracias`, sin guardar nada), y la manda a la misma entrada de la base que un evento fijo. La base no cambia: una clave que ningún flujo confirma se admite sin mandar nada (`ruta = sin_flujo`). Un registro con evento fijo y los formularios de precheckout no cambian: el `embed.js` que sirve el bridge para ellos es byte a byte el de la v1.48.1. Quien actualiza no hace nada (sin migraciones, flags ni variables); para usarlo, un formulario `tipo = "registro"` con `evento = "libre"` y `origenes` en el manifiesto de la instancia (por PR, una vez) y los flags del registro de siempre.
+
 ## [1.48.1] - 2026-12-02
 
 Un parche sobre la 1.48.0, con un PR (#552) y sin migraciones, flags ni variables nuevas. **El formulario propio se rearma al volver con «atrás»** desde Hotmart.

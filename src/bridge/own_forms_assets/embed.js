@@ -368,7 +368,7 @@
         }
       }
       var desdeBridge = json && typeof json.checkout_url === 'string' ? urlSegura(json.checkout_url) : null;
-      var destino = urlSegura(CONFIG.gracias_url) || desdeBridge || armarCheckout(datos, telefono);
+      var destino = /*__SF_EVENTO_LIBRE_GRACIAS__*/urlSegura(CONFIG.gracias_url) || desdeBridge || armarCheckout(datos, telefono);
       if (destino) {
         location.href = destino;
         return true;
@@ -426,7 +426,7 @@
         website: trampa.value || '',
         fbc: leerCookie('_fbc'),
         fbp: leerCookie('_fbp')
-      };
+      };/*__SF_EVENTO_LIBRE_CUERPO__*/
 
       var resuelto = false;
       var controlador = null;

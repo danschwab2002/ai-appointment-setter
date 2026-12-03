@@ -362,6 +362,31 @@ El token del adaptador es su única barrera y lo lee cualquier usuario de la sub
 
 La guarda completa, con lo que responde `/ready` en cada caso, está en [ghl-precheckout-adapter-v1.md](contracts/ghl-precheckout-adapter-v1.md), *La aceptación escrita del riesgo*.
 
+## `[[formularios_propios]]`, opcional
+
+El formulario que dibuja el bridge en una landing, en vez del de GHL ([own-forms-v1.md](contracts/own-forms-v1.md)). Una tabla por formulario; exige `intencion` en `eventos`. El bloque de abajo son solo los campos del tipo y del evento; el resto (`aclaracion`, `links`, `pais`, `paises`, `webhooks`, `ghl_contacto`…) está en el contrato.
+
+```toml
+[[formularios_propios]]
+clave = "att1-registro"                 # a-z, 0-9, guiones; 3 a 40
+landing_id = "alimenta-tu-tiroides"     # la landing de una sola oferta
+tipo = "registro"                       # default "precheckout"
+evento = "libre"                        # o la clave fija de un evento: "clase-28-11"
+origenes = ["https://site.metodoraizana.com.mx"]
+gracias_url = "https://site.metodoraizana.com.mx/gracias"
+usar_core = false
+```
+
+| Campo | Qué es | Si está mal |
+|---|---|---|
+| `tipo` | `"precheckout"` (el default: el formulario antes del checkout) o `"registro"` (la inscripción a una clase o un vivo, que nunca va a Hotmart) | Otro valor no carga |
+| `evento` | Solo con `tipo = "registro"`. La clave del evento (a-z, 0-9, guiones, de 3 a 40), la misma que nombra el flujo de confirmación en `dispara.registro`. Con `"libre"` (P7) el formulario se declara una vez y la clave la pone la landing en `data-setter-evento`: un evento nuevo no pide PR | Sin `evento` en un registro, con otra forma o en un `precheckout`, no carga |
+| `origenes` | Desde dónde se puede enviar el embebible (`https://dominio`, sin ruta). Con `evento = "libre"` es obligatorio: la página de gracias que manda la landing (`data-setter-gracias`) tiene que ser de uno de ellos | Con `evento = "libre"` y sin `origenes`, no carga |
+| `gracias_url` | A dónde va la persona después de anotarse. Obligatoria en un registro. Con `evento = "libre"` es la de respaldo: la que se usa si la landing no manda la suya o si el bridge no contesta y la de la landing no es de un origen declarado | Sin ella en un registro, no carga |
+| `usar_core` | En un registro, `false` obligatorio: el core armaría el checkout | `true` en un registro no carga |
+
+Con `evento = "libre"`, la landing lleva `<div data-setter-form="<clave>" data-setter-evento="clase-15-01" data-setter-gracias="https://…">`. Un envío con una clave mal formada o una página de gracias fuera de `origenes` se rechaza (422 `evento` o `gracias`) y no se guarda; una clave bien formada que ningún flujo confirma se admite sin mandar nada. La sección sola no prende nada: los formularios corren con `OWN_FORMS_ENABLED` y el registro con los flags de *Registro a un evento* del contrato.
+
 ## `[[productos]]`, opcional
 
 Los productos de la aliada. Atan cada producto con su sección del conocimiento y le ponen a cada conversación la etiqueta del producto en Chatwoot, para que el equipo vea en el inbox de qué producto es. Con un solo producto, lo que se vende sale de `[hotmart]`.
