@@ -77,6 +77,8 @@ class Nodo {
 const eventos = [];
 const contenedor = new Nodo('div');
 contenedor.setAttribute('data-setter-form', 'att1-org-b');
+// Lo que escribe la landing en el contenedor (P7: data-setter-evento, data-setter-gracias).
+Object.entries(escenario.atributos || {}).forEach(([k, v]) => contenedor.setAttribute(k, v));
 const documento = {
   readyState: 'complete',
   currentScript: null,

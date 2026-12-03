@@ -1,6 +1,6 @@
 # Contrato: formularios propios (own-forms-v1)
 
-Estado: propuesto el 2026-11-26. Reemplaza al formulario de GHL en las landings de Lancemos (hito «Maribel y ATT1 sin GHL»). La evidencia de funcionamiento va a `docs/operations/` después del primer envío medido.
+Estado: propuesto el 2026-11-26; revisión del 2026-12-03 (P7, «Evento libre», abajo: el registro sin un PR por evento). Reemplaza al formulario de GHL en las landings de Lancemos (hito «Maribel y ATT1 sin GHL»). La evidencia de funcionamiento va a `docs/operations/` después del primer envío medido.
 
 ## Qué es
 
@@ -41,6 +41,8 @@ Declarar un formulario equivale a listarlo en `[adaptadores.ghl].formularios`: s
  "referrer": "<document.referrer>", "website": "", "fbc": "<cookie _fbc>", "fbp": "<cookie _fbp>"}
 ```
 
+Solo un registro con `evento = "libre"` suma `"evento"` y `"gracias"` (P7, abajo); los demás formularios no los mandan y el bridge no los lee.
+
 El bridge arma el mismo `lead.precheckout` 1.1.0 que el adaptador de GHL (mismas reglas de teléfono, incluido el `+521` de México, del `sck` del core y de los caracteres que la base no guarda), con la landing y la oferta del formulario y la atribución de la URL de `pagina` (`fbclid` de la URL o, si no, de `_fbc`). Lo valida con `parse_lead_precheckout` y lo admite por `_admit_portable_lead`, el mismo camino del adaptador: el envío queda en `precheckout_submissions` con el evento como `raw_payload`, y según los flags de la instancia planifica el primer contacto o entra al motor nativo.
 
 Respuestas:
@@ -53,6 +55,7 @@ Respuestas:
 | 403 | `{"detail": {"codigo": "origen"}}` | el `Origin` no está en `origenes` ni es el del bridge |
 | 413 / 415 | `largo` / `tipo` | cuerpo grande / no es JSON |
 | 422 | `{"detail": {"codigo": "nombre" \| "email" \| "telefono", "mensaje"}}` | dato inválido; `mensaje` se le muestra a la persona |
+| 422 | `{"detail": {"codigo": "evento"}}` | solo un registro con `evento = "libre"`: la landing no mandó la clave del evento o la mandó con otra forma (P7). Sin `mensaje` ni `checkout_url`; no se guarda nada y la página muestra el error del formulario |
 | 429 | `limite` | más de 10 envíos por IP en 10 minutos o 3 por teléfono en una hora (en memoria, por proceso) |
 | 503 | `no_disponible` | la base no responde |
 
@@ -64,7 +67,7 @@ Ningún rechazo deja a la persona sin checkout (A del 30/11, propuesto): `embed.
 own_form outcome=<received|duplicate|conflict|honeypot|rejected|error> status=<código> reason=<motivo|-> form=<clave> [...]
 ```
 
-Motivos: `origin`, `content_type`, `ip_limit`, `too_large`, `invalid_json`, `nombre`, `email`, `telefono`, `phone_limit`, `translation_rejected` (rechazos) y `supabase`, `persist` (errores). Un envío que entró agrega `delivery_id`, `landing`, `offer`, `phone_region`, `has_utm` y `has_fbclid`; nunca el nombre, el correo ni el teléfono. La copia a un webhook va en otra línea, `own_form_webhook outcome=sent|failed`.
+Motivos: `origin`, `content_type`, `ip_limit`, `too_large`, `invalid_json`, `nombre`, `email`, `telefono`, `evento`, `phone_limit`, `translation_rejected` (rechazos) y `supabase`, `persist` (errores). Un envío que entró agrega `delivery_id`, `landing`, `offer`, `phone_region`, `has_utm` y `has_fbclid` (y `evento`, solo en un registro con `evento = "libre"`); nunca el nombre, el correo ni el teléfono. La copia a un webhook va en otra línea, `own_form_webhook outcome=sent|failed`.
 
 **Procedencia (C del 30/11, propuesto).** El payload canónico que guarda la base (`precheckout_submissions.canonical_payload`) lleva `source.ingress = own_form:<clave>`; el del adaptador de GHL, `ghl_adapter:<formulario>`. El evento crudo (`raw_payload`) es el `lead.precheckout` 1.1.0 de siempre, sin la clave: el contrato no cambia, y la base solo lee rutas del canónico. Así se separan los dos caminos, y dos formularios propios de la misma landing (en ATT1, `att1-org-a` y `att1-org-b`, los dos con la oferta `bmaztyhg`, porque el producto admite una landing por oferta), con `canonical_payload #>> '{source,ingress}'`. Los envíos de antes no tienen la clave.
 
@@ -107,6 +110,38 @@ usar_core = false                  # obligatorio con tipo = "registro" (D-43.5)
   - **D-43.9 · el freno por salud de Meta.** El bridge lee la salud con la misma lectura y el mismo veredicto que el disparo por audiencia (`FLOW_AUDIENCE_META_HEALTH_PATH`, `FLOW_AUDIENCE_META_HEALTH_KEY`, `health_verdict`: rojo o amarillo, `BLOCKED`, límite de 2.000 o menos, lectura de más de 26 h o ilegible). Con un freno, la base no crea contacto, ancla ni caso: cada flujo deja `motor_no_arranca` con `meta_salud:<qué>` en `flow_engine_native_intent_admissions` y en `flow_engine_start_rejections` (MOT-002 lo avisa). Sin el archivo, frena (`meta_salud:sin_lectura`). Como en la audiencia, el freno se mira al admitir y no otra vez al mandar: la confirmación sale sin espera.
   - **D-43.10 · la regla 14.** Con los cuatro flags el bridge publica `native_registration_enabled: true` en el runtime de `/ready` y la regla 14 deja publicar el flujo; apagado, el runtime es el de hoy (la clave no aparece) y el flujo sigue «todavía no».
   - **D-43.11 · `/ready`.** Con los cuatro flags, `own_forms_registration: confirma:<formularios de registro>`, y `:sin_salud` al final si falta el archivo de la salud.
+
+## Evento libre (P7, propuesto el 2026-12-03)
+
+Propuesto, sin desplegar ni activar. Mapa: `2026-12-02-diseno-lanzamiento-operado-desde-el-ae` §2 P7. Hasta acá cada evento era un formulario declarado (`evento = "clase-28-11"`), o sea un PR al manifiesto por evento. Con `evento = "libre"` el formulario se declara una vez y la clave la pone la landing:
+
+```toml
+[[formularios_propios]]
+clave = "att1-registro"
+landing_id = "alimenta-tu-tiroides"
+tipo = "registro"
+evento = "libre"
+origenes = ["https://site.metodoraizana.com.mx"]   # obligatorio con evento = "libre"
+gracias_url = "https://site.metodoraizana.com.mx/gracias"   # la de respaldo
+usar_core = false
+```
+
+```html
+<div data-setter-form="att1-registro"
+     data-setter-evento="clase-15-01"
+     data-setter-gracias="https://site.metodoraizana.com.mx/gracias-clase-15-01"></div>
+<script src="https://<bridge>/f/att1-registro/embed.js" async></script>
+```
+
+- **D-P7.1 · el manifiesto.** `evento = "libre"` vale solo con `tipo = "registro"`, y además de `gracias_url` y `usar_core = false` (D-43.5) exige `origenes` no vacío: la página de gracias de la landing se valida contra ellos. `libre` queda reservado: no es la clave de un evento.
+- **D-P7.2 · el envío.** `embed.js` de ese formulario suma al cuerpo `evento` (el `data-setter-evento` del contenedor) y `gracias` (el `data-setter-gracias`), vacíos si el atributo no está. El `lead.precheckout` 1.1.0 no cambia: la clave no viaja en el evento crudo, la pasa el bridge (D-43.6).
+- **D-P7.3 · la validación.** El bridge exige `evento` con el patrón de siempre (`^[a-z0-9][a-z0-9-]{2,39}$`, el de `dispara.registro` y el que la base exige en `p_registration_event`). Sin clave, o con otra forma, no hay a qué evento anotar a la persona: 422 `evento`, sin `mensaje` ni `checkout_url`, no se guarda nada, y una línea propia para alertarlo, `own_form_free_event_rejected form=<clave> reason=evento_faltante|evento_invalido`. La página de gracias **no frena el registro**: si `gracias` no vino, o no cumple la regla de D-P7.5, el envío se admite igual con la `gracias_url` del manifiesto, y si vino y no cumple queda `own_form_free_event_thanks_rejected form=<clave> evento=<clave> reason=forma|credenciales|origen host=<host o ->` (nunca la URL, que puede traer datos en la query). Se valida con los flags del registro prendidos o apagados.
+- **D-P7.4 · la admisión.** Con los cuatro flags del registro (D-43.4), la clave validada va a `admit_and_route_registration_lead_precheckout_v1` como `p_registration_event`, igual que la de un formulario con evento fijo; el `200` lleva en `gracias_url` la página que se usó (la de la landing o la del manifiesto). La base no cambia: si ningún flujo nativo del producto dispara con `{evento: intencion, registro: <esa clave>}`, admite el envío y devuelve `ruta = sin_flujo` sin caso ni mensaje (20261127500000). O sea: **una clave bien formada que no tiene flujo** (inventada, o mal escrita pero con la forma del patrón) se guarda y no manda nada, con `own_form_registration_admitted ... evento=<clave> route=sin_flujo` en el log; **una clave con otra forma o ausente** no se guarda (D-P7.3). Con algún flag apagado, el formulario va como hoy va un registro sin el registro activo (como uno de `precheckout`, D-43.4), con la clave y la página validadas igual.
+- **D-P7.5 · la página de gracias y el navegador.** La regla es una sola, en el bridge y en `embed.js`: sirve una URL absoluta que empieza con `https://` (el esquema sin importar mayúsculas; una ruta relativa no se resuelve contra la página), de hasta 2.048 caracteres, sin espacios ni `"'<>`, sin usuario ni clave, cuyo origen normalizado (esquema y host en minúsculas, sin el `:443` por defecto, como `URL.origin`) es uno de `origenes` (el bridge se los pasa a `embed.js` como `gracias_origenes`). Así `HTTPS://Host/x` y `https://host:443/x` valen en los dos lados, y `/gracias` en ninguno. En el navegador: con 2xx va a `gracias_url` de la respuesta; con un 422 `evento`, muestra el error del formulario («No pudimos enviar tus datos…»), no dice «listo» y no redirige; sin otra respuesta útil (cualquier otro no 2xx, red, 5 s), a la `data-setter-gracias` si cumple la regla y si no a la `gracias_url` del manifiesto. Nunca a Hotmart.
+- **D-P7.6 · byte a byte.** Un registro con evento fijo y todo formulario de `precheckout` no cambian: el bridge no lee `evento` ni `gracias` de su envío, su `embed.js` no los manda, y el script que sirve el bridge es el mismo de la v1.48.1 (el código del evento libre vive entre tres marcadores de `embed.js` que se borran para los demás formularios; lo fija un test con el sha256 de la v1.48.1).
+- **D-P7.7 · sin página propia.** `GET /f/<clave>` de un formulario con `evento = "libre"` responde 404: la página propia no tiene una landing que diga el evento, y todo envío desde ahí sería un 422. El embebible (`/f/<clave>/embed.js`) se sirve igual; si la landing no tiene el contenedor con `data-setter-evento`, el que crea el script no lo trae y el envío da el error de D-P7.5.
+- **Cómo lo opera el equipo.** El flujo de confirmación se arma en el AE con la clave del evento (`dispara: {evento: intencion, registro: clase-15-01}`) y la misma clave va en `data-setter-evento` de la landing. Una clave nueva no pide PR, deploy ni reinicio.
+- **Lo que no hace:** el bridge no sabe qué claves tienen flujo, así que no avisa de una clave de la landing sin confirmación (es un `sin_flujo` en el log); la simulación de un flujo comercial sigue contando estos registros (Riesgos, abajo).
 
 ## Recordatorio antes del evento (T6, propuesto el 2026-11-28)
 
