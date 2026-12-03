@@ -74,6 +74,10 @@ Desde la 0.17.0 (4.9 parte 2, D-49.9) suma probar una campana validada conversan
 transcripcion (``get_campaign_conversation``). Sin ``AUTOMATION_EXPERT_CAMPAIGN_CONVERSATION_ENABLED`` el
 bridge no tiene esas rutas: ``conversation_not_enabled``.
 
+Desde la 0.18.0 (contact-export-v1.1, P2 / R5) ``export_contacts`` pide tambien las listas para ir a buscar
+(``filtros.lista`` = ``carrito_sin_contacto`` o ``pago_rechazado``, con ``desde`` y ``hasta``), y las fechas de los
+filtros con la forma exacta de una fecha ya no se confunden con un telefono.
+
 Con el canal del link prendido (ciclo 1.9.0), una validacion que deja la
 propuesta ``validada`` postea el boton «Revisar y aprobar» en el mismo DM
 (``approval_button.py``). El boton es un link a la pagina del bridge: tampoco
@@ -1060,6 +1064,12 @@ def estado_pausa(params: dict[str, object], **kwargs: object) -> str:
 # personal, y lo que el agente manda son filtros: ni telefonos ni mails.
 CONTACT_EXPORTS = f"{PREFIX}/contact-exports"
 _EXPORT_KEYS = ("filtros", "columnas")
+# Las fechas de los filtros (AAAA-MM-DD o un instante ISO 8601 con zona) tienen ocho digitos seguidos y la regla de
+# identificadores las tomaria por un telefono: en estas claves, una fecha con esta forma exacta pasa; cualquier otra
+# cosa sigue pasando por la regla.
+_EXPORT_DATE_KEYS = frozenset({"formulario_desde", "formulario_hasta", "desde", "hasta"})
+_EXPORT_DATE = re.compile(
+    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,6})?)?(Z|[+-][0-9]{2}:[0-9]{2}))?$")
 
 
 def export_contacts(params: dict[str, object], **kwargs: object) -> str:
@@ -1074,7 +1084,9 @@ def export_contacts(params: dict[str, object], **kwargs: object) -> str:
     filters = params.get("filtros")
     if filters is not None and not isinstance(filters, dict):
         return _dumps({"error": "contact_export_filter_invalid"})
-    for value in (filters or {}).values():
+    for key, value in (filters or {}).items():
+        if key in _EXPORT_DATE_KEYS and isinstance(value, str) and _EXPORT_DATE.fullmatch(value):
+            continue
         texts = value if isinstance(value, list) else [value]
         if any(isinstance(text, str) and looks_like_identifier(text) for text in texts):
             return _dumps({"error": "identifier_not_allowed"})

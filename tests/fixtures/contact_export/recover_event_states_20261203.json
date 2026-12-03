@@ -1,0 +1,252 @@
+{
+  "_capture": {
+    "origen": "Bases de ATT1 (servicio setter-att1_att1-db) y de Maribel (maribel_db del stack maribel), public.webhook_events de Hotmart PURCHASE_OUT_OF_SHOPPING_CART y PURCHASE_CANCELED recibidos entre 2026-11-03T04:00Z y 2026-12-03T04:00Z, agrupados por (event_type, processing_status, processing_error, estado del caso por recovery_case_events o por abandonment_event_id). Lectura por psql dentro del contenedor en sesion de solo lectura (default_transaction_read_only=on), el 2026-12-03 ~04:10Z.",
+    "captured_at": "2026-12-03T04:10:00Z",
+    "anonimizado": "No hay datos personales: solo los estados y cuantos eventos hay en cada uno.",
+    "lo_que_prueba": "Todos los estados reales que puede tener un evento de las listas para ir a buscar en las dos instancias que facturan. test_contact_export_recover_lists clasifica cada uno con la regla del reporte al equipo (reporte_equipo.py del OS). La misma noche se corrio la funcion _contact_export_recover_events (como SELECT de solo lectura) + la clasificacion contra leer_base + agrupar del reporte, en ventanas de 1, 7 y 30 dias de las dos instancias: los conteos coincidieron (personas, contactadas, en espera, para ir a buscar y su motivo, pendientes cancelados)."
+  },
+  "instancias": {
+    "att1": [
+      {
+        "event_type": "PURCHASE_CANCELED",
+        "processing_status": "failed",
+        "processing_error": "payment_failure_correlation_unresolved",
+        "case_status": null,
+        "events": 12
+      },
+      {
+        "event_type": "PURCHASE_CANCELED",
+        "processing_status": "failed",
+        "processing_error": "payment_failure_not_a_refusal",
+        "case_status": null,
+        "events": 1
+      },
+      {
+        "event_type": "PURCHASE_CANCELED",
+        "processing_status": "processed",
+        "processing_error": "",
+        "case_status": "cancelled",
+        "events": 1
+      },
+      {
+        "event_type": "PURCHASE_OUT_OF_SHOPPING_CART",
+        "processing_status": "failed",
+        "processing_error": "create_recovery_case_failed",
+        "case_status": null,
+        "events": 1
+      },
+      {
+        "event_type": "PURCHASE_OUT_OF_SHOPPING_CART",
+        "processing_status": "failed",
+        "processing_error": "flow_engine_no_start:no_entra:permiso",
+        "case_status": null,
+        "events": 17
+      },
+      {
+        "event_type": "PURCHASE_OUT_OF_SHOPPING_CART",
+        "processing_status": "processed",
+        "processing_error": "",
+        "case_status": "active",
+        "events": 1
+      },
+      {
+        "event_type": "PURCHASE_OUT_OF_SHOPPING_CART",
+        "processing_status": "processed",
+        "processing_error": "",
+        "case_status": "cancelled",
+        "events": 2
+      },
+      {
+        "event_type": "PURCHASE_OUT_OF_SHOPPING_CART",
+        "processing_status": "processed",
+        "processing_error": "",
+        "case_status": "paused",
+        "events": 3
+      },
+      {
+        "event_type": "PURCHASE_OUT_OF_SHOPPING_CART",
+        "processing_status": "processed",
+        "processing_error": "",
+        "case_status": "sequence_exhausted",
+        "events": 39
+      },
+      {
+        "event_type": "PURCHASE_OUT_OF_SHOPPING_CART",
+        "processing_status": "processed",
+        "processing_error": "",
+        "case_status": "won",
+        "events": 3
+      }
+    ],
+    "maribel": [
+      {
+        "event_type": "PURCHASE_CANCELED",
+        "processing_status": "failed",
+        "processing_error": "flow_engine_no_start:error_interno:23514",
+        "case_status": null,
+        "events": 1
+      },
+      {
+        "event_type": "PURCHASE_CANCELED",
+        "processing_status": "failed",
+        "processing_error": "flow_engine_no_start:no_entra:permiso",
+        "case_status": null,
+        "events": 6
+      },
+      {
+        "event_type": "PURCHASE_CANCELED",
+        "processing_status": "failed",
+        "processing_error": "payment_failure_correlation_unresolved",
+        "case_status": null,
+        "events": 14
+      },
+      {
+        "event_type": "PURCHASE_CANCELED",
+        "processing_status": "failed",
+        "processing_error": "payment_failure_not_a_refusal",
+        "case_status": null,
+        "events": 5
+      },
+      {
+        "event_type": "PURCHASE_CANCELED",
+        "processing_status": "failed",
+        "processing_error": "pilot_scope_rejected:pilot_runtime_not_armed",
+        "case_status": null,
+        "events": 14
+      },
+      {
+        "event_type": "PURCHASE_CANCELED",
+        "processing_status": "ignored",
+        "processing_error": "product_native_not_claimed:no_es_un_rechazo",
+        "case_status": null,
+        "events": 8
+      },
+      {
+        "event_type": "PURCHASE_CANCELED",
+        "processing_status": "ignored",
+        "processing_error": "product_without_recovery_flows",
+        "case_status": null,
+        "events": 54
+      },
+      {
+        "event_type": "PURCHASE_CANCELED",
+        "processing_status": "processed",
+        "processing_error": "",
+        "case_status": "cancelled",
+        "events": 7
+      },
+      {
+        "event_type": "PURCHASE_CANCELED",
+        "processing_status": "processed",
+        "processing_error": "",
+        "case_status": "sequence_exhausted",
+        "events": 13
+      },
+      {
+        "event_type": "PURCHASE_CANCELED",
+        "processing_status": "processed",
+        "processing_error": "",
+        "case_status": "won",
+        "events": 1
+      },
+      {
+        "event_type": "PURCHASE_OUT_OF_SHOPPING_CART",
+        "processing_status": "failed",
+        "processing_error": "create_recovery_case_failed",
+        "case_status": null,
+        "events": 1
+      },
+      {
+        "event_type": "PURCHASE_OUT_OF_SHOPPING_CART",
+        "processing_status": "failed",
+        "processing_error": "flow_engine_no_start:error_interno:23514",
+        "case_status": null,
+        "events": 3
+      },
+      {
+        "event_type": "PURCHASE_OUT_OF_SHOPPING_CART",
+        "processing_status": "failed",
+        "processing_error": "flow_engine_no_start:no_entra:permiso",
+        "case_status": null,
+        "events": 19
+      },
+      {
+        "event_type": "PURCHASE_OUT_OF_SHOPPING_CART",
+        "processing_status": "failed",
+        "processing_error": "pilot_scope_rejected:buyer_without_phone",
+        "case_status": null,
+        "events": 12
+      },
+      {
+        "event_type": "PURCHASE_OUT_OF_SHOPPING_CART",
+        "processing_status": "failed",
+        "processing_error": "pilot_scope_rejected:pilot_audience_consented_intent_not_authorized",
+        "case_status": null,
+        "events": 1
+      },
+      {
+        "event_type": "PURCHASE_OUT_OF_SHOPPING_CART",
+        "processing_status": "failed",
+        "processing_error": "pilot_scope_rejected:pilot_audience_intent_unresolved",
+        "case_status": null,
+        "events": 28
+      },
+      {
+        "event_type": "PURCHASE_OUT_OF_SHOPPING_CART",
+        "processing_status": "failed",
+        "processing_error": "pilot_scope_rejected:pilot_runtime_not_armed",
+        "case_status": null,
+        "events": 184
+      },
+      {
+        "event_type": "PURCHASE_OUT_OF_SHOPPING_CART",
+        "processing_status": "ignored",
+        "processing_error": "product_native_not_claimed:fuera_de_cohorte",
+        "case_status": null,
+        "events": 2
+      },
+      {
+        "event_type": "PURCHASE_OUT_OF_SHOPPING_CART",
+        "processing_status": "ignored",
+        "processing_error": "product_without_recovery_flows",
+        "case_status": null,
+        "events": 21
+      },
+      {
+        "event_type": "PURCHASE_OUT_OF_SHOPPING_CART",
+        "processing_status": "processed",
+        "processing_error": "",
+        "case_status": "active",
+        "events": 9
+      },
+      {
+        "event_type": "PURCHASE_OUT_OF_SHOPPING_CART",
+        "processing_status": "processed",
+        "processing_error": "",
+        "case_status": "cancelled",
+        "events": 3
+      },
+      {
+        "event_type": "PURCHASE_OUT_OF_SHOPPING_CART",
+        "processing_status": "processed",
+        "processing_error": "",
+        "case_status": "escalated",
+        "events": 1
+      },
+      {
+        "event_type": "PURCHASE_OUT_OF_SHOPPING_CART",
+        "processing_status": "processed",
+        "processing_error": "",
+        "case_status": "sequence_exhausted",
+        "events": 199
+      },
+      {
+        "event_type": "PURCHASE_OUT_OF_SHOPPING_CART",
+        "processing_status": "processed",
+        "processing_error": "",
+        "case_status": "unreachable",
+        "events": 9
+      }
+    ]
+  }
+}

@@ -84,7 +84,9 @@ const ONLY_CALLS = new Set(['20261108004100_flow_change_publish_native_version_g
     // El recordatorio antes del evento de un registro (20261128400000, T6).
     '20261128400000_own_forms_registration_reminder_v1.sql',
     // A quien va un masivo (20261201000100, bulk-send-audience-v1).
-    '20261201000100_bulk_send_audience_v1.sql']);
+    '20261201000100_bulk_send_audience_v1.sql',
+    // Las listas para ir a buscar de la exportacion (20261203100000, contact-export-v1.1).
+    '20261203100000_contact_export_recover_lists_v1.sql']);
 for (const name of names.slice(position + 1).filter((candidate) => !ONLY_CALLS.has(candidate))) {
   if (readFileSync(join(root, 'supabase/migrations', name), 'utf8').includes('_flow_engine_native_unsupported')) {
     fail(`${name} toca _flow_engine_native_unsupported: revisar esta prueba`);

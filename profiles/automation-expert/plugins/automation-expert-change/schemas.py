@@ -754,7 +754,10 @@ EXPORT_CONTACTS = {
         "pegues ni pidas teléfonos, mails o nombres en el chat. Sin filtros salen todas las personas que no "
         "pidieron «No más mensajes» (opted_out_excluded dice cuántas bajas quedaron afuera). Si el pedido no "
         "cierra, reason dice qué campo. Con contact_export_not_enabled, esta instancia no tiene la exportación "
-        "prendida. No manda nada a nadie."
+        "prendida. No manda nada a nadie. Para la lista de carritos abandonados o pagos rechazados que hay que ir a "
+        "buscar a mano (la del reporte del recuperador), filtros.lista con desde y hasta, sin ningún otro filtro: "
+        "list_summary trae los conteos (personas, contactadas, compraron_sin_mensaje, en_espera, para_ir_a_buscar y "
+        "por_motivo)."
     ),
     "parameters": {
         "type": "object",
@@ -777,14 +780,27 @@ EXPORT_CONTACTS = {
                                       "description": "Solo si la persona lo pide: incluye las bajas."},
                     "etiquetas_dias": {"type": "integer", "minimum": 1, "maximum": 365,
                                        "description": "Días de conversaciones para las etiquetas (90)."},
+                    "lista": {"type": "string", "enum": ["carrito_sin_contacto", "pago_rechazado"],
+                              "description": "La lista para ir a buscar: carritos abandonados o pagos rechazados "
+                                             "a los que el sistema no les escribió, que no compraron después y que "
+                                             "no esperan el primer mensaje. Va solo con desde y hasta."},
+                    "desde": {"type": "string",
+                              "description": "Con lista: desde AAAA-MM-DD (el día entero, en la zona de la "
+                                             "instancia) o un instante ISO 8601 con zona. Obligatorio."},
+                    "hasta": {"type": "string",
+                              "description": "Con lista: hasta AAAA-MM-DD (incluido) o un instante ISO 8601 con "
+                                             "zona (no incluido). Sin hasta, hasta ahora."},
                 },
                 "additionalProperties": False,
             },
             "columnas": {
                 "type": "array",
                 "items": {"type": "string", "enum": ["nombre", "telefono", "email", "etiquetas", "compro",
-                                                     "ultimo_formulario", "pais", "baja", "productos"]},
-                "description": "Por defecto nombre, telefono, email, etiquetas, compro y ultimo_formulario.",
+                                                     "ultimo_formulario", "pais", "baja", "productos", "producto",
+                                                     "oferta", "cuando", "motivo", "conversacion"]},
+                "description": ("Por defecto nombre, telefono, email, etiquetas, compro y ultimo_formulario. Con "
+                                "lista, otras: nombre, telefono, email, producto, oferta, cuando, motivo, baja y "
+                                "conversacion (todas por defecto)."),
             },
         },
         "additionalProperties": False,

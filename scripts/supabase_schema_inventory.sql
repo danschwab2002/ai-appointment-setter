@@ -8269,6 +8269,49 @@ fingerprints(version, filename, present_markers, total_markers, classification) 
         ), 0),
         1,
         'bulk_send_audience'
+    union all
+    select
+        '20261203100000',
+        '20261203100000_contact_export_recover_lists_v1.sql',
+        -- Las listas para ir a buscar de la exportacion (contact-export-v1.1): la restriccion de las columnas con
+        -- el juego nuevo, el pedido que acepta `lista` solo de service_role, los eventos de la ventana solo de
+        -- service_role y la lectura de la pagina sin execute para la API ni para service_role.
+        (
+            select count(*)::int
+            from pg_constraint
+            where conrelid = to_regclass('public.contact_exports')
+              and conname = 'contact_exports_columns_check'
+              and position('conversacion' in pg_get_constraintdef(oid)) > 0
+        )
+        * coalesce((
+            select (prosecdef
+                    and position('''lista''' in definition) > 0
+                    and has_function_privilege('service_role', oid, 'EXECUTE')
+                    and not has_function_privilege('anon', oid, 'EXECUTE')
+                    and not has_function_privilege('authenticated', oid, 'EXECUTE'))::int
+            from functions
+            where oid = to_regprocedure('public.create_contact_export_v1(jsonb,jsonb)')
+        ), 0)
+        * coalesce((
+            select (prosecdef
+                    and has_function_privilege('service_role', oid, 'EXECUTE')
+                    and not has_function_privilege('anon', oid, 'EXECUTE')
+                    and not has_function_privilege('authenticated', oid, 'EXECUTE'))::int
+            from functions
+            where oid = to_regprocedure(
+                'public.read_contact_export_recover_v1(jsonb,text,timestamptz,timestamptz,integer)')
+        ), 0)
+        * coalesce((
+            select (prosecdef
+                    and not has_function_privilege('anon', oid, 'EXECUTE')
+                    and not has_function_privilege('authenticated', oid, 'EXECUTE')
+                    and not has_function_privilege('service_role', oid, 'EXECUTE'))::int
+            from functions
+            where oid = to_regprocedure(
+                'public.approver_read_contact_export_recover_v1(jsonb,text,uuid,timestamptz,timestamptz,integer)')
+        ), 0),
+        1,
+        'contact_export_recover_lists'
 )
 select
     version,

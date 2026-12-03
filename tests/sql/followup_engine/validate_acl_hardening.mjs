@@ -390,7 +390,10 @@ const rows = await db.query(`
       -- 20261128300000: el cierre de la conversacion que Chatwoot resolvio (parte 3 de E-539).
       ('close_resolved_conversation_v1(bigint,text,timestamp with time zone)'),
       -- 20261128400000: el freno por salud del recordatorio de un registro (T6).
-      ('defer_registration_reminder_for_meta_health_v1(uuid,text,bigint,timestamp with time zone,text)')
+      ('defer_registration_reminder_for_meta_health_v1(uuid,text,bigint,timestamp with time zone,text)'),
+      -- 20261203100000: las listas para ir a buscar de la exportacion (contact-export-v1.1); la de la pagina es
+      -- de flow_change_approver.
+      ('read_contact_export_recover_v1(jsonb,text,timestamp with time zone,timestamp with time zone,integer)')
   ), functions as (
     select p.oid, p.prorettype::regtype::text result_type,
            p.oid::regprocedure::text signature,
@@ -444,6 +447,7 @@ const result = rows.rows[0];
 // 20261128200000 (la reanudacion por la decision vista, E-577) suma la suya: 275.
 // 20261128300000 (el cierre al resolver, parte 3 de E-539) suma el suyo: 276.
 // 20261128400000 (el recordatorio antes del evento, T6) suma su freno por salud: 277.
+// 20261203100000 (las listas para ir a buscar, contact-export-v1.1) suma la lectura de los eventos: 278.
 // Historical baseline guard was `result.expected_count !== 63`; the current
 // baseline is 68 RPCs, daily feedback adds fourteen, payment links add three,
 // the one-shot operator disposition adds one, and correlation event context
@@ -495,7 +499,7 @@ const result = rows.rows[0];
 // claim, settle and block the retry, and mark the 131026 notice.
 // The personal coupon of a native step (20261112210500, E-483, C2) adds the read of the bridge.
 if (result.api_leaks !== 0 || result.trigger_leaks !== 0
-    || result.allowlist_mismatches !== 0 || result.expected_count !== 277) {
+    || result.allowlist_mismatches !== 0 || result.expected_count !== 278) {
   throw new Error(`ACL hardening failed: ${JSON.stringify(result)}`);
 }
 // 20260930000100: el criterio de intencion con consentimiento es un helper

@@ -326,7 +326,10 @@ expected_service_role(signature) as (
         -- 20261128300000: el cierre de la conversacion que Chatwoot resolvio (parte 3 de E-539).
         ('public.close_resolved_conversation_v1(bigint, text, timestamp with time zone)'),
         -- 20261128400000: el freno por salud del recordatorio de un registro (T6).
-        ('public.defer_registration_reminder_for_meta_health_v1(uuid, text, bigint, timestamp with time zone, text)')
+        ('public.defer_registration_reminder_for_meta_health_v1(uuid, text, bigint, timestamp with time zone, text)'),
+        -- 20261203100000: las listas para ir a buscar de la exportacion (contact-export-v1.1); la de la pagina es
+        -- de flow_change_approver.
+        ('public.read_contact_export_recover_v1(jsonb, text, timestamp with time zone, timestamp with time zone, integer)')
 ),
 functions as (
     select
