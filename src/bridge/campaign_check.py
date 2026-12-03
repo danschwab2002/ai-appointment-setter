@@ -48,7 +48,8 @@ from typing import Any
 
 import httpx
 
-from .agent_campaigns import campaign_pieces, has_pieces, parse_campaign, phased_check_sha, render_toml, segment_mapping
+from .agent_campaigns import (campaign_pieces, exclusive_piece_keys, has_pieces, parse_campaign, phased_check_sha,
+                              render_toml, segment_mapping)
 from .campaign_gate import CRITERIO, razon_de_freno
 from .instance_manifest import InstanceManifest
 from .segment_check import (
@@ -255,7 +256,8 @@ def _check_pieces(draft: Mapping[str, Any], *, manifest: InstanceManifest, versi
             notices.append(item)
         every_run.extend(report.runs)
     clean = all(report.clean for _, report in reports)
-    sha = phased_check_sha([(key, report.chequeo_sha) for key, report in reports]) \
+    sha = phased_check_sha([(key, report.chequeo_sha) for key, report in reports],
+                           exclusive=exclusive_piece_keys(draft)) \
         if clean and all(isinstance(report.chequeo_sha, str) for _, report in reports) else None
     first = reports[0][1]
     merged = replace(first, items=items, notices=notices, runs=every_run,

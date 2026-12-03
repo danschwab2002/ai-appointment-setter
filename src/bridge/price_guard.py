@@ -380,16 +380,50 @@ def block_offer_amounts(block: object) -> frozenset[Amount]:
     return frozenset(found)
 
 
+def exclusive_blocks(blocks: Iterable[object]) -> tuple[object, ...]:
+    """Los bloques del turno que son de una fase ``exclusiva`` (R1, agent-campaign-phases-v1 1.1).
+
+    Un ``TurnSegment`` lleva el ``LoadedSegment``, que lleva el conocimiento con su
+    marca. Sin fases exclusivas, vacio: el turno es el de siempre.
+    """
+    return tuple(
+        block
+        for block in blocks
+        if getattr(getattr(getattr(block, "segment", None), "knowledge", None), "exclusive", False) is True
+    )
+
+
+def exclusive_product(blocks: Iterable[object], principal: str | None) -> str | None:
+    """El producto de la fase exclusiva del turno: ``[oferta].producto``, o el principal.
+
+    ``principal`` es la clave del primer ``[[productos]]`` (None sin productos
+    declarados, donde el unico producto es el principal). Lo usan la guarda y la
+    regla del link.
+    """
+    for block in exclusive_blocks(blocks):
+        offer = getattr(block.segment.knowledge, "offer", None)  # type: ignore[attr-defined]
+        product = getattr(offer, "product", None)
+        return product if isinstance(product, str) else principal
+    return principal
+
+
 @dataclass(frozen=True)
 class PriceGuard:
     """La guarda de una instancia, en modo `bloquea`.
 
     ``structured``: los montos fijos de la instancia (el precio del principal y
     de cada producto del manifiesto, y `[guarda_precio] montos_extra`).
+
+    ``by_product`` y ``extra`` (R1): lo mismo, separado, para el turno de una
+    fase exclusiva: el precio de cada producto con su clave (None = el
+    principal sin ``[[productos]]``) y los ``montos_extra``. No cambian
+    ``allowed_for_turn``.
     """
 
     structured: frozenset[Amount] = frozenset()
     mode: str = MODE_BLOCK
+    by_product: tuple[tuple[str | None, Amount], ...] = ()
+    extra: frozenset[Amount] = frozenset()
 
     def allowed_for_turn(
         self,
@@ -402,6 +436,41 @@ class PriceGuard:
         for text in texts:
             allowed |= extract_amounts(allowed_text(text))
         for block in blocks:
+            rendered = getattr(block, "rendered", None)
+            allowed |= extract_amounts(allowed_text(rendered if isinstance(rendered, str) else None))
+            allowed |= block_offer_amounts(block)
+        if context is not None:
+            for text in _context_texts(context):
+                allowed |= extract_amounts(text)
+        return frozenset(allowed)
+
+    def allowed_for_exclusive_turn(
+        self,
+        *,
+        product: str | None,
+        blocks: Iterable[object],
+        context: Mapping[str, object] | None = None,
+        principal: str | None = None,
+        texts: Iterable[str | None] = (),
+    ) -> frozenset[Amount]:
+        """Los permitidos de un turno con una fase exclusiva (R1, agent-campaign-phases-v1 1.1).
+
+        La pieza de la campana (su render y los datos de su oferta), el precio
+        del manifiesto de SU producto, los ``montos_extra`` y el contexto del
+        turno. ``texts`` (el conocimiento base) cuenta solo si el producto de la
+        fase es el principal (``principal``): sus montos son de ese producto (en
+        Maribel, el MXN 1.204,31 que el v10 manda decir desde otros paises). En
+        una fase exclusiva de otro ``[[productos]]``, el conocimiento base queda
+        afuera. Nunca cuentan los otros segmentos del turno ni los precios de
+        los otros ``[[productos]]``: un «Forever Young sale USD 199» en el
+        lanzamiento de El Protocolo se bloquea.
+        """
+        allowed: set[Amount] = set(self.extra)
+        if product == principal:
+            for text in texts:
+                allowed |= extract_amounts(allowed_text(text))
+        allowed |= {amount for key, amount in self.by_product if key == product}
+        for block in exclusive_blocks(blocks):
             rendered = getattr(block, "rendered", None)
             allowed |= extract_amounts(allowed_text(rendered if isinstance(rendered, str) else None))
             allowed |= block_offer_amounts(block)
@@ -436,21 +505,32 @@ def guard_from_manifest(manifest: object) -> PriceGuard:
     `[[productos]]` con Hotmart propio y `[guarda_precio] montos_extra`.
     """
     structured: set[Amount] = set()
+    by_product: list[tuple[str | None, Amount]] = []
+    extras: set[Amount] = set()
+    products = tuple(getattr(manifest, "products", ()) or ())
+    principal_key = products[0].key if products else None
     principal = amount_of(getattr(manifest, "price", None), getattr(manifest, "currency", None))
     if principal is not None:
         structured.add(principal)
-    for product in getattr(manifest, "products", ()) or ():
+        by_product.append((principal_key, principal))
+    for product in products:
         commerce = getattr(product, "commerce", None)
         if commerce is None:
             continue
         amount = amount_of(getattr(commerce, "price", None), getattr(commerce, "currency", None))
         if amount is not None:
             structured.add(amount)
+            by_product.append((product.key, amount))
     for extra in getattr(manifest, "price_guard_extra_amounts", ()) or ():
         amount = amount_of(extra.value, extra.currency)
         if amount is not None:
             structured.add(amount)
-    return PriceGuard(structured=frozenset(structured))
+            extras.add(amount)
+    return PriceGuard(
+        structured=frozenset(structured),
+        by_product=tuple(by_product),
+        extra=frozenset(extras),
+    )
 
 
 def correction_detail(blocked: Iterable[Amount], allowed: Iterable[Amount]) -> str:

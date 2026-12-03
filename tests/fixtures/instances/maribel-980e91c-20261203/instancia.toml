@@ -1,0 +1,562 @@
+# Manifiesto de la instancia maribel del setter.
+# Referencia de cada campo: docs/referencia-manifiesto.md del repo del producto
+# (danschwab2002/ai-appointment-setter). Ningun campo de este archivo es secreto.
+#
+# Cada <COMPLETAR: ...> dice que va y de donde se mide (docs/instalar.md del producto, paso 2: todo
+# se mide en la fuente, no se pregunta de memoria). Un marcador no carga a proposito: mientras quede
+# uno, `validate` falla y verificar.py lo nombra. Cada valor que se completa lleva al lado, en un
+# comentario, de donde salio y la fecha (como en conocimiento/knowledge-fuentes.md).
+#
+# Los nombres del producto no cambian con la instancia: tenant_ref = "lancemos" es el tenant del
+# portfolio de las aliadas (el mismo en todas), y las variables LANCEMOS_PILOT_* de despliegue/ son
+# nombres del codigo.
+
+schema = "setter-instancia/v2"
+producto = "v1.49.0"   # el tag del producto que se instala (E-325: las listas para ir a buscar en la exportacion y el registro con evento libre; ningun flag cambia; la vuelta atras es la v1.48.1, con las imagenes, la carpeta y bridge.env de antes: VUELTA-ATRAS.md del kit scripts-2026-12-03/release-v1-49-0/kit-maribel)
+
+# Solo lo que ya llega de verdad (instalar.md, paso 3). "intencion" va si los formularios de la
+# landing entran por el adaptador de GHL ([adaptadores.ghl], abajo) o por /webhooks/lead.
+eventos = ["carrito", "pago_fallido", "compra", "entrante", "intencion", "ficha_impresa"]   # intencion: el formulario «VSL Maribel» por el adaptador de GHL (E-131, 2026-10-26); entra cuando Dan crea en GHL el workflow que lo manda al bridge
+# "ficha_impresa" (E-195): la ficha de pago en efectivo de Hotmart (PURCHASE_BILLET_PRINTED). Ya llega de verdad: 3
+# fichas de OXXO entre el 29/10 18:20Z y el 30/10 02:54Z (reporte E-189, solo lectura). Declararla no cambia nada: el
+# webhook la sigue guardando (la acepta porque el pago rechazado esta prendido) y el worker la sigue dejando failed con
+# unsupported_persisted_event_type hasta que se cargue PORTABLE_HOTMART_PAYMENT_SLIP_ENABLED en el archivo del bridge.
+
+[instancia]
+tenant_ref = "lancemos"
+ally_ref = "maribel"
+funnel_ref = "maribel"
+binding_version = 2   # v2 (E-131): del inbox 12, la bandeja provisoria, al inbox de WhatsApp del numero. La publica scripts/publish_inbox_binding_version.py del producto (despliegue/camino-a-produccion.md, «El numero: el binding v2»)
+marca = "El Protocolo"   # PROVISIONAL: la marca del sitio (www.elprotocolo.net, title «El Protocolo de Juventud Epigenetica») y del checkout; medido 2026-10-23 (E-041). Se confirma en la llamada de arranque
+zona_horaria = "America/Mexico_City"   # PROVISIONAL: el checkout cobra en MXN y el pedido a Marcela del 23/10 pide un chip de Mexico; medido 2026-10-23 (E-041). Se confirma con el pais de los carritos
+
+[hotmart]
+# Todo se mide en la landing publicada y en el checkout publico (pay.hotmart.com/<hotlink>).
+product_id = 8443991   # el principal de la central Infinity INC; confirmado por E-043 y aprobado por Dan el 2026-10-23 23:35Z (reportes/E-043.md). Fuera: el viejo 7556706, el order bump 8451764 y el upsell 7596407
+hotlink = "F107441770M"   # el boton de ads-a arma pay.hotmart.com/F107441770M (buildCheckoutUrl, plan del 2x2 del 21/10) y abre el checkout real; medido 2026-10-23 (E-041)
+product_name = "El Protocolo Biohacking +"   # confirmado por E-043 y aprobado por Dan el 2026-10-23 23:35Z (reportes/E-043.md). La API de Hotmart lo devuelve con un espacio al final; el bridge recorta (hotmart._str hace strip) y la base compara con btrim, asi que va sin el espacio. El data.product.name del webhook no esta medido: se mira con la primera compra
+moneda = "MXN"   # el checkout F107441770M?off=u8ikyx78, «Total de MXN 1.204,31»; medido 2026-10-23 (E-041)
+precio = "1397"   # MXN 1.397, el precio de la oferta u8ikyx78 (265 de 368 ventas en 30 dias; el resto son totales en cuotas); confirmado por E-043 y aprobado por Dan el 2026-10-23 23:35Z (reportes/E-043.md)
+
+# Una por landing (instalar.md, paso 2). Exactamente una lleva por_defecto = true. Una oferta que
+# ninguna landing usa no va. Una oferta de la recuperacion de otra plataforma (GHL) queda afuera a
+# proposito: el lead vuelve a la oferta que vio.
+[[hotmart.ofertas]]
+codigo = "u8ikyx78"   # la oferta de la pauta (/epma/evg/vsl/ads -> ads-a), 85 % de las ventas del principal; confirmado por E-043 y aprobado por Dan el 2026-10-23 23:35Z (reportes/E-043.md)
+site = "elprotocolo"
+landing_id = "epma-vsl-ads-a"
+url = "https://www.elprotocolo.net/epma/evg/vsl/ads-a"   # 200; /epma/evg/vsl sin version da 404; medido 2026-10-23 (E-041)
+origen = "pauta"   # pauta, organico u otro
+por_defecto = true
+
+# Las tres de abajo se suman a la instancia que ya corre con scripts/add_instance_offers.py del producto
+# (v1.21.0, E-163; README, «Sumar las ofertas de org-a, ret/ads-a1 y ret/ads-a2»). Mismo producto, mismo
+# precio: MXN 1.204,31 sin IVA en el checkout (= MXN 1.397 con IVA), como u8ikyx78; medido en el
+# __NUXT_DATA__ publico de pay.hotmart.com/F107441770M?off=<codigo> el 2026-10-28 (E-163). Se agregan al
+# final y en este orden: el script solo suma, y frena si una oferta de la base cambia de lugar.
+[[hotmart.ofertas]]
+codigo = "mmliigg5"   # la organica org-a: window.HOTMART_OFFER = "mmliigg5" en la pagina publicada (200), con el formulario MazKMboXGJHzkoINIcsC; sin upsell; PROTOCOLO10+ aplica; medido 2026-10-28 (E-163)
+site = "elprotocolo"
+landing_id = "epma-vsl-org-a"
+url = "https://www.elprotocolo.net/epma/evg/vsl/org-a"
+origen = "organico"
+
+[[hotmart.ofertas]]
+codigo = "s4y32uzp"   # /epma/evg/ret/ads-a1 (200): HOTMART_OFFER y el link directo off=s4y32uzp, sin formulario; medido 2026-10-28 (E-164, E-163)
+site = "elprotocolo"
+landing_id = "epma-ret-ads-a1"
+url = "https://www.elprotocolo.net/epma/evg/ret/ads-a1"
+origen = "pauta"   # PARA REVISAR: «ret» se lee como retargeting; no esta medido en Meta
+
+[[hotmart.ofertas]]
+codigo = "o11h7tn3"   # /epma/evg/ret/ads-a2 (200): HOTMART_OFFER y el link directo off=o11h7tn3, sin formulario; medido 2026-10-28 (E-164, E-163)
+site = "elprotocolo"
+landing_id = "epma-ret-ads-a2"
+url = "https://www.elprotocolo.net/epma/evg/ret/ads-a2"
+origen = "pauta"   # PARA REVISAR: como la de arriba
+
+# f06kp6ed (30/11, oferta-f06kp6ed): la VSL de pauta en dolares /epma/evg/vsl/ads-usd, clon de org-a con su propio
+# player de VTurb y el mismo formulario MazKMboXGJHzkoINIcsC (PR #200 de lancemos/maribel-vanessa-elprotocolo, de
+# Danitza, mergeado el 2026-11-23 20:07Z; src/pages/epma/evg/vsl/ads-usd.astro, HOTMART_OFFER = "f06kp6ed", en main
+# 35dbb23). Medido el 2026-11-30 ≈11:57Z: la pagina publicada da 200 con off f06kp6ed; el __NUXT_DATA__ publico de
+# pay.hotmart.com/F107441770M?off=f06kp6ed dice «El Protocolo Biohacking +» y USD 69 (PayPal USD 69; con tarjeta, la
+# conversion a la moneda local), como i5fyy4jf; PROTOCOLO10+ aplica (USD 62,10). Tiene pauta: el Sheet «Trafico activo a
+# Landings» (06:01 ART del 30/11) da USD 205,08 el 29/11 y USD 20,54 hoy, 4 anuncios, en la cuenta 01 de Maribel.
+# Estaba huerfana: hotmart_unknown_offers tiene 38 PURCHASE_OUT_OF_SHOPPING_CART (29/11 08:03Z a 30/11 11:49Z) y 1
+# PURCHASE_CANCELED (30/11 03:23Z), offer_not_declared. Se suma con add_instance_offers.py (kit
+# scripts-2026-11-30/oferta-f06kp6ed/ del programa etapa-1), al final, como las tres de arriba.
+# PARA REVISAR (Dan): OTRO PRECIO Y OTRA MONEDA que el binding (MXN 1.397), lo que hasta hoy dejaba afuera a i5fyy4jf.
+# El link de pago sale bien (la oferta del carrito o de la landing: USD 69, lo que vio la persona), pero si la persona
+# pregunta el precio el agente dice MXN 1.397 (el conocimiento v10 no da montos en dolares). Default de la trabajadora:
+# declararla igual, porque hoy esos carritos y formularios no entran a nada; lo del precio, con una campana o el
+# conocimiento, aparte. README, «La oferta en dolares de ads-usd (f06kp6ed)».
+[[hotmart.ofertas]]
+codigo = "f06kp6ed"   # /epma/evg/vsl/ads-usd: HOTMART_OFFER = "f06kp6ed" en la pagina publicada (200), con el formulario MazKMboXGJHzkoINIcsC; USD 69; medido 2026-11-30 (oferta-f06kp6ed)
+site = "elprotocolo"
+landing_id = "epma-vsl-ads-usd"
+url = "https://www.elprotocolo.net/epma/evg/vsl/ads-usd"
+origen = "pauta"   # medido en el Sheet de trafico pago (30/11): 4 anuncios con gasto desde el 29/11
+
+# Quedan afuera, pendientes (E-164, E-163): i5fyy4jf (/epma/evg/vsl/org-ausd, USD 69) y 3cmdmamp
+# (/epma/evg/vsl/ads-aprueba, USD 5), del mismo producto pero con otro precio y otra moneda: el binding
+# tiene un solo precio y una sola moneda, y el manifiesto no declara precio por oferta. Y las landings
+# ads-a-b, ads-a-c, ads-a-d y ads-a-control, que usan u8ikyx78 con otra URL: el manifiesto lleva una
+# landing por oferta. Lo que falta para cada una, en el README.
+
+[chatwoot]
+# Settings -> Inboxes (el ID esta en la URL del inbox) y Settings -> Teams, sin comillas.
+account_id = 3   # la cuenta «Maribel» del Chatwoot del VPS, creada el 2026-10-23 22:45Z con rails runner (E-041, OK de Dan, opcion A)
+inbox_id = 13   # binding v2 (E-131): el inbox «Maribel WhatsApp», Channel::Whatsapp, cuenta 3, creado por Dan el 2026-10-26 (medido en solo lectura). Antes: 12, la bandeja API «Maribel provisoria (API)», creada el 2026-10-23 22:45Z (E-041)
+equipo_derivacion = 3   # el team «maribel - revisión humana», vacio, creada el 2026-10-23 22:45Z con rails runner (E-041, OK de Dan, opcion A)
+
+# El canal de las tarjetas del conector de la instancia (HND-001 de cada derivacion, MOT-001/MOT-002 del motor,
+# COR-* con «Revisar caso»): #feed-chatwoot-elprotocolo-maribel, en el workspace Lancemos (TNTLBQ72T). Publica
+# la app «maribel Setter» (A0CCQ1A0DFW, bot U0CCL4W0V5Y), creada e invitada por Dan el 2026-10-27 (E-145).
+# El bridge no lo lee: lo guarda el conector (SLACK_TENANT_CHANNELS_JSON, que arma generar.py desde aca).
+# Las alertas van a otro canal ([alertas].canal de despliegue.toml), con otra app. El dia 0 fue sin Slack
+# (decision de Dan, 2026-10-23): hasta este canal, las derivaciones iban solo al team de Chatwoot, y siguen
+# yendo ahi tambien.
+[slack]
+canal = "C0CCM98HWL9"
+
+[inbound]
+scope_key = "maribel-inbound"
+scope_version = 2   # la v2 la publica el binding v2 (copia de la v1 con el inbox nuevo); la v1 queda con el 12
+
+[consentimiento]
+# La etiqueta del texto de consentimiento que ve la persona en el formulario. El texto y donde se
+# midio van en consentimiento/maribel-whatsapp-contact-v1.md. Si el texto cambia, cambia la version.
+copy_version = "maribel-whatsapp-contact-v1"
+# El permiso de WhatsApp de la aliada para los flujos con permiso de compra (F-151, desde la v1.26.0 del producto: un
+# bridge anterior no carga el manifiesto con esta clave, por eso entra en el mismo PR que sube a la v1.26.0; lo traia el
+# #46 de E-265, que queda reemplazado). El Automation Expert lo lee en list_flows (client_ok) y lo copia a cada flujo
+# nuevo en vez de preguntarlo. Valor dado por Dan el 2026-11-01.
+ok_del_cliente = { quien = "los clientes de Maribel al llenar el formulario de la landing", medio = "checkbox de consentimiento de WhatsApp del formulario de la landing", fecha = "2026-09-01" }
+
+[plantillas]
+# Una por plantilla APROBADA en Meta, con el nombre y el idioma exactos (una aprobada en otro idioma
+# es otra plantilla). Una que todavia no esta aprobada se deja comentada: su flujo no se puede
+# prender y validate lo avisa. El juego por defecto, con sus textos y su categoria, esta en
+# plantillas/README.md, y de ahi sale cada linea de abajo.
+# precheckout: el carrito de GHL como primer contacto tras el formulario (decision de Dan del 2026-10-25), copiada
+# en el vault (productos/soporte-infoproductores/documentacion/plantillas-meta-maribel.json, E-097). Se mergea
+# recien con la plantilla APROBADA en Meta en la WABA del numero (E-130): el nombre y el idioma, los exactos.
+precheckout = { nombre = "maribel_retomar_proceso_01", idioma = "es_MX", parametros = ["nombre", "producto"] }
+# carrito: el carrito de Hotmart (maribel-recuperacion) con la MISMA plantilla del primer contacto, ya APROBADA en Meta
+# como MARKETING (id 2485253711966773): su texto es el del carrito de GHL. Decision de Dan del 2026-10-27 (E-140, E-142).
+carrito = { nombre = "maribel_retomar_proceso_01", idioma = "es_MX", parametros = ["nombre", "producto"] }
+# pago_fallido: el pago rechazado de Hotmart (PURCHASE_CANCELED, en el mismo scope maribel-recuperacion) con la MISMA
+# plantilla, ya APROBADA como MARKETING: su texto («Tu inscripcion no se proceso», el 10 % y «Retomar proceso») le
+# calza a quien intento pagar. Va con la categoria comun (WABA_TEMPLATE_CATEGORY=MARKETING), sin
+# WABA_PAYMENT_FAILURE_TEMPLATE_CATEGORY. Pedido de Dan del 2026-10-27 (E-153). GHL de Maribel no tiene este flujo.
+pago_fallido = { nombre = "maribel_retomar_proceso_01", idioma = "es_MX", parametros = ["nombre", "producto"] }
+# E-378 (decision de Dan del 2026-11-09): A1, A2 y Z del carrito y las variantes y el seguimiento del pago rechazado NO
+# se declaran aca: el producto no tiene lugar para ellas en [plantillas] (son del runtime, como en la primera
+# instancia). Sus nombres estan en FIJAS de despliegue/secretos/generar.py y sus flags, apagados. Con los flags en
+# false, carrito y pago_fallido siguen saliendo con la linea de arriba.
+# reactivacion = { nombre = "maribel_reactivacion_01", idioma = "<COMPLETAR: es_MX...>" }
+# descuento: el seguimiento con cupon (CONVERSATION_FOLLOWUP_ENABLED): a quien conversa, recibe la respuesta del agente
+# y se queda callado entre 24 y 72 h sin comprar, una vez. APROBADA en Meta como MARKETING el 2026-10-28 14:23Z, en la
+# WABA del inbox 13: {{1}} el nombre, {{2}} el producto y un solo boton de URL, https://pay.hotmart.com/{{1}}, que lleva
+# el cupon CUPON de generar.py (offDiscount). Su texto esta en el vault (documentacion/plantillas-meta-maribel.json,
+# letra «descuento»). Sin parametros: el seguimiento arma sus variables en su codigo (docs/referencia-manifiesto.md).
+# Desde E-343 (2026-11-07) es la _02 (id 1881009843262535, APPROVED, MARKETING, es_MX, medida el 2026-11-06): el
+# mismo cuerpo, las mismas variables y el mismo boton de URL que la _01, y despues la respuesta rapida «No más
+# mensajes» (decision de Dan del 2026-11-02: toda plantilla de marketing la lleva). Dos botones, en este orden: el
+# checkout (posicion 0, la del parametro que manda el bridge) y la baja. La acepta parse_followup_template desde el
+# producto v1.27.0 (E-272, PR #397); con el orden al reves la rechaza (followup_template_checkout_button_not_first).
+# generar.py toma el nombre de esta linea. La _01 sigue aprobada en Meta y no se borra hasta que la _02 salga bien.
+descuento = { nombre = "maribel_seguimiento_descuento_02", idioma = "es_MX" }
+# ficha y ficha_vence_hoy: C1 y C3 de la ficha de OXXO (E-195, M11; diseno en el reporte E-189). APROBADAS en Meta como
+# UTILITY, es_MX, en la WABA del inbox 13: subidas por API el 2026-11-02 22:00Z (ids 1812613503340771 y
+# 5718925444999327), APPROVED medido por la coordinadora el 2026-11-04 ~14:50Z (meta_plantillas.py listar --instancia
+# maribel; definiciones en evidencia/2026-11-04-plantillas-ficha.txt). E-330 las declara y pone [flujos].ficha = true.
+# Declararlas no manda nada: generar.py escribe con ellas WABA_PAYMENT_SLIP_TEMPLATE_* y
+# WABA_PAYMENT_SLIP_DUE_DAY_TEMPLATE_* (FICHA_CATEGORIAS, UTILITY), y la ficha sale recien con
+# PORTABLE_HOTMART_PAYMENT_SLIP_ENABLED=true en el archivo del bridge, maribel-ficha v1 publicada y armada y el redeploy
+# (README, «La ficha de OXXO», tramos A y B). Los textos y los botones, en plantillas/README.md («La ficha de OXXO»).
+# Los parametros van escritos porque el orden de C3 no es el de C1 (la tienda va antes del producto):
+#   C1 maribel_ficha_efectivo_01, UTILITY: {{1}} nombre, {{2}} producto, {{3}} tienda, {{4}} vencimiento («domingo 1 de
+#      noviembre»). Botones: URL «Ver mi ficha» = boton_prefijo + {{1}} de la fila de Mexico de [[ficha.medios]], y la
+#      respuesta rapida «No mas mensajes». Con el flag, el bridge no arranca si WABA_PAYMENT_SLIP_TEMPLATE_NAME no es
+#      este nombre (lo escribe generar.py desde esta linea).
+#   C3 maribel_ficha_vence_hoy_01, UTILITY: {{1}} nombre, {{2}} tienda, {{3}} producto. Los mismos dos botones. Sale el
+#      dia del vencimiento desde las 09:00 de CDMX (el segundo paso de maribel-ficha-dos-toques v1).
+#   C2 (ficha_vence_manana) no va (D2 del reporte E-189): generar.py frena si se declara. Es la misma forma que corre
+#      en la primera instancia desde la v3 de su ficha (C1 y C3; su C2 queda declarada sin ningun paso que la use).
+ficha = { nombre = "maribel_ficha_efectivo_01", idioma = "es_MX", parametros = ["nombre", "producto", "tienda", "vencimiento"] }
+ficha_vence_hoy = { nombre = "maribel_ficha_vence_hoy_01", idioma = "es_MX", parametros = ["nombre", "tienda", "producto"] }
+
+[agente]
+# El profile del agente comercial en el Hermes propio de la instancia (el servicio hermes del stack,
+# instalado desde hermes.toml). Tiene que ser el HERMES_MODEL_NAME del bridge, o no arranca.
+modelo = "agente-comercial"
+conocimiento = "conocimiento/knowledge-v10.toml"   # v10 (20/11): la v9 mas A1, A2, A3, R3 y R5 de las derivaciones (DAN-1120); firmada por Dan Schwab el 2026-11-20. La v9 queda como historia (y es la vuelta atras: este renglon con knowledge-v9.toml)
+# antes:   # v9 (E-418, 10/11): la v8 mas los medios y la moneda de cada pais, los meses solo en Mexico y «salvo una campana vigente»; firmada por Dan Schwab el 2026-11-11. La v8 queda como historia (y es la vuelta atras: este renglon con knowledge-v8.toml)
+# antes:   # v8 (E-186, 29/10): la v7 mas coupon_applied (pide el producto v1.22.0 con PAYMENT_LINK_COUPON_RECOVERY_ONLY=true) y la presentacion una sola vez. Firmada por Dan Schwab el 2026-10-29
+# antes:   # v7 (28/10): la v6 mas el seguimiento con cupon; firmada por Dan Schwab el 2026-10-28. La v7 queda como historia (y es la vuelta atras: este renglon con knowledge-v7.toml y producto = "v1.21.0")
+# antes:   # v6 (E-153, 2026-10-27): la v5 mas una regla para quien toca «Retomar proceso» despues de un pago rechazado. Sin firmar: la firma la pone Dan. La v5 (firmada por Dan el 2026-10-27) queda como historia
+
+[flujos]
+# Todos en false (instalar.md, paso 3). Se prenden de a uno al final, cada uno con su PR, su flag en
+# el archivo del bridge y su prueba controlada (despliegue/camino-a-produccion.md). El manifiesto es
+# el techo: un flag prendido con su flujo en false no arranca. inbound = true exige el conocimiento
+# aprobado.
+inbound = true   # E-131: el entrante, con el conocimiento v4 aprobado (la firma 1). Sus flags van a mano en el archivo del bridge (cabecera de generar.py, «Entrante»)
+precheckout = true   # E-131: el primer contacto tras el formulario (maribel-primer-contacto). Exige la aceptacion del riesgo de [adaptadores.ghl]; sus flags van a mano (cabecera de generar.py)
+carrito = true   # E-142: la recuperacion v2 (el carrito de Hotmart), primero en cohorte (maribel-recuperacion v3). Su flag va a mano: PORTABLE_HOTMART_RECOVERY_ENABLED (cabecera de generar.py)
+pago_fallido = true   # E-153: el pago rechazado (B1 sin variantes: un mensaje, con el scope y la politica del carrito, espera 0). Su flag va a mano: PORTABLE_HOTMART_PAYMENT_FAILURE_ENABLED (cabecera de generar.py). Exige la aceptacion del riesgo de [adaptadores.ghl], ya firmada
+reactivacion = false
+descuento = true   # el seguimiento con cupon (PROTOCOLO10 en el boton). Su flag va a mano: CONVERSATION_FOLLOWUP_ENABLED, primero con CONVERSATION_FOLLOWUP_ONLY_PHONE y _MIN_AGE_SECONDS=900 (README, «El seguimiento con cupon»). No pasa por META_FINAL_EFFECT_ENABLED ni por la frontera del piloto
+ficha = true   # E-330 (antes false, E-195): la ficha de OXXO (C1 y C3), con sus dos plantillas APROBADAS en Meta el 2026-11-04 y declaradas en [plantillas]. Volver atras: false (y las dos lineas de [plantillas] se pueden dejar). Prenderla aca no manda nada: hace falta PORTABLE_HOTMART_PAYMENT_SLIP_ENABLED en el archivo del bridge y maribel-ficha v1 publicada y armada (README, «La ficha de OXXO»). Usa la intencion como permiso, asi que tambien exige la aceptacion del riesgo de [adaptadores.ghl], ya firmada
+
+# La ficha de pago en efectivo (E-195, producto v1.11.0 o mas nuevo): que medio en que pais tiene una ficha a la que se
+# le escribe. Solo Mexico: las 11 fichas de Maribel medidas el 2026-10-30 (3 impresas, 6 vencidas, 2 pagadas; reporte
+# E-189, solo lectura) son CASHPAYMENT de MX en MXN, con la referencia (billet_barcode) de 34 digitos y el vencimiento
+# AAAAMMDD en los digitos 19 a 26 (en las 11, el dia de generada en CDMX mas 3), y billet_url siempre con la base de
+# boton_prefijo (mas 48 hexadecimales). Es la misma fila que corre en la primera instancia desde el 2026-10-19. La tienda
+# es OXXO (la base del boton es la de OXXO). Otro medio u otro pais queda ignored con payment_slip_method_not_enabled.
+# Un pais nuevo es otra fila, medida, y una plantilla con su base. Sin el flag las filas no se usan.
+[[ficha.medios]]
+medio = "CASHPAYMENT"
+pais = "MX"
+tienda = "OXXO"
+zona_horaria = "America/Mexico_City"
+referencia_largo = 34
+vencimiento_digitos = [19, 26]
+vencimiento_dias_si_falta = 3
+boton_prefijo = "https://customer-local-latam.ebanx.com/print/oxxo?hash="
+habilitada = true
+
+# PARA REVISAR (D9 de E-195, default de la corrida sin Dan): el pais que elige el bridge es el del checkout
+# (data.purchase.checkout_country.iso), no el de la tienda. De las 11 fichas medidas, 2 son de OXXO, en MXN y de la
+# oferta u8ikyx78, con el checkout en otro pais: una impresa (la del 30/10 02:54Z, de una persona que lleno el
+# formulario dos minutos antes) con US, y una vencida con BR. Con la fila de MX sola esas quedan ignored
+# (payment_slip_method_not_enabled): no reciben C1 y el primer contacto del formulario no se cancela. Estas dos filas
+# son la de Mexico con otro pais (misma tienda, misma base del boton, misma regla del vencimiento, que E-189 verifico en
+# las 11). Para sacarlas: habilitada = false en cada una, sin borrar la fila.
+[[ficha.medios]]
+medio = "CASHPAYMENT"
+pais = "US"
+tienda = "OXXO"
+zona_horaria = "America/Mexico_City"
+referencia_largo = 34
+vencimiento_digitos = [19, 26]
+vencimiento_dias_si_falta = 3
+boton_prefijo = "https://customer-local-latam.ebanx.com/print/oxxo?hash="
+habilitada = true
+
+[[ficha.medios]]
+medio = "CASHPAYMENT"
+pais = "BR"
+tienda = "OXXO"
+zona_horaria = "America/Mexico_City"
+referencia_largo = 34
+vencimiento_digitos = [19, 26]
+vencimiento_dias_si_falta = 3
+boton_prefijo = "https://customer-local-latam.ebanx.com/print/oxxo?hash="
+habilitada = true
+
+[guardas]
+# Si un mensaje nombra uno de estos terminos junto con una accion, el bridge deriva a una persona sin
+# pasar por el agente. Son raices ("levotiroxin" cubre levotiroxina). No dejar acciones_sensibles
+# vacia: con una lista vacia la guarda encuentra cualquier palabra y deriva todos los mensajes.
+# PROVISIONAL (E-041): raices genericas de salud (medicamentos, suplementos, hormonas); se revisan en la llamada y con el conocimiento.
+terminos_sensibles = ["medicacion", "medicamento", "farmaco", "pastilla", "suplement", "hormon"]
+acciones_sensibles = ["dejar", "suspender", "interrumpir"]
+
+[adaptadores.ghl]
+# Si los formularios de la landing son de GHL (manual de recursos, secciones 8 y 9). Para usarla:
+# "intencion" en eventos, y cada formulario se lista SOLO despues de verificar que muestra la
+# aclaracion de consentimiento.copy_version (listarlo afirma whatsapp_contact = true para cada envio).
+# MazKMboXGJHzkoINIcsC  «VSL Maribel», el modal «Ultimo paso» de ads-a (epma-vsl-ads-a). Medido en su
+#                       widget publico el 2026-10-26 a las 22:33Z (E-131): arriba de Enviar, sin casilla,
+#                       la frase de Lancemos del 03/10 («... conforme a la Politica de Privacidad de este
+#                       sitio.»), con nombre completo, telefono y correo obligatorios; la politica
+#                       enlazada (/politica-de-privacidad) nombra WhatsApp. El texto byte a byte esta en
+#                       consentimiento/maribel-whatsapp-contact-v1.md. El mismo formulario esta en la
+#                       organica org-a (la oferta mmliigg5, desde E-163): es el mismo formulario de GHL,
+#                       con el mismo widget y la misma aclaracion. PARA REVISAR: en org-a se verifico el
+#                       id del formulario en la pagina publicada (2026-10-28), no el texto renderizado.
+#                       Hasta que la base tenga mmliigg5 (README), un envio desde org-a da 422
+#                       ghl_landing_unknown.
+#                       Tambien en ads-usd (la oferta f06kp6ed, desde oferta-f06kp6ed, 30/11): clon de
+#                       org-a con el mismo FormModal y el mismo id (src/pages/epma/evg/vsl/ads-usd.astro,
+#                       medido en la pagina publicada el 2026-11-30). PARA REVISAR: como org-a, el id y no
+#                       el texto renderizado.
+formularios = ["MazKMboXGJHzkoINIcsC"]
+#
+# La aceptacion del riesgo del adaptador: las tres o ninguna, escritas A MANO por quien decide por la
+# instancia, en un PR propio (mergearlo es la firma). Ningun codigo las escribe. Sin ellas, con esta
+# seccion, el bridge no arranca con precheckout ni pago_fallido en true, ni con un scope del piloto de
+# audiencia con consentimiento y la frontera prendida. El marcador entre < y > no carga.
+# LA FIRMA (E-131): este PR la trae. Las dos primeras lineas las escribe A MANO quien decide,
+# reemplazando el marcador entero (con los < >): su nombre, y la fecha del dia en que firma, sin
+# comillas (por ejemplo 2026-10-27). La tercera es el nombre del contrato que se acepta y no se
+# cambia. Mientras quede un marcador, validate falla. Firmar confirma tambien, para Maribel, el riesgo
+# del texto del formulario (consentimiento/maribel-whatsapp-contact-v1.md, «El riesgo que queda»).
+riesgo_aceptado_por = "Dan Schwab"
+riesgo_aceptado_el  = 2026-10-26
+riesgo_contrato     = "ghl-precheckout-adapter-v1"
+
+[revision_diaria]
+# La revision diaria (despliegue/revision-diaria/; README, «La revision diaria de Maribel»). Los cuatro los decidio
+# Dan el 2026-10-28 (E-167): Dan, Juan, Marcela y Mariana, los mismos de la revision de la primera instancia. Forma
+# "reviewer_ref:SLACK_USER_ID": el reviewer_ref en minusculas (el mismo de cada persona en las otras instancias,
+# asi el feedback que baja al vault los junta) y el ID U... del workspace de [revision_diaria].slack_team_id de
+# despliegue.toml (Lancemos). Cada uno entra a la pagina con su usuario de Slack y es responsable del borrado del
+# lote a las 72 h. El bridge no los lee: los toma despliegue/revision-diaria/generar-revision.py para
+# DAILY_FEEDBACK_REVIEWERS_JSON (el producto exige exactamente cuatro), y el servicio los escribe en la base al
+# arrancar. Sumar o cambiar a alguien no le abre los lotes ya confirmados.
+# Los ID van como marcador A PROPOSITO: los completa Dan con
+#   python3 despliegue/revision-diaria/completar-revision.py revisores <ID de Dan> <ID de Juan> <ID de Marcela> <ID de Mariana>
+# que rechaza un marcador, un ID sin la forma U... y uno repetido. Mientras quede uno, verificar.py da error y
+# generar-revision.py frena (validate del producto no mira [revision_diaria]).
+revisores = [
+  "dan-schwab:U0BQRS38SNM",
+  "juan-martitegui:U0AUVULG326",
+  "marcela-pineda:UNKC76SSV",
+  "mariana-marin:U055VSY5C2D",
+]
+
+# --- E-630 avisos de permiso de forever-young: inicio · E-630 (completar-b.sh) y E-659 (a mano, 17/11; lo completa scripts-2026-11-17/e659/completar.sh del programa etapa-1) ---
+# El permiso de WhatsApp del combo sin formulario (E-624, opcion A; M1 = E-627, #484; M2 = E-628, #485; M4 = E-630). El
+# consentimiento se da ANTES del abandono (Dan, 16/11): en el checkout de Hotmart, cerca de los datos, y en la pagina de
+# venta, junto al boton que lleva al checkout. Con PERMISSION_NOTICE_CONNECTOR_ENABLED=true el bridge los carga al arrancar y
+# escribe el permiso de cada carrito o pago rechazado de forever-young con telefono que va a un flujo nativo; el de checkout
+# gana sobre el de landing. Apagado no se usan, pero el manifiesto igual los valida. Un texto nuevo es una copy_version y un
+# ref nuevos (la base no deja cambiar un aviso cargado); para cerrarlo, vigente_hasta. Sale con el bloque de E-568 en la
+# vuelta atras (README, «Forever Young como segundo producto»).
+#
+# E-659 (17/11): los v1 de E-630 ya estan CARGADOS en la base (paso 0 del kit, 17/11 13:30Z) con vigente_desde
+# 2026-11-16T23:40:36Z, pero el aviso NUNCA estuvo publicado (medido 17/11 12:42Z: ausente en venta-a, venta-b y el
+# checkout). La base no deja cambiarlos (permission_notice_conflict), asi que:
+#  - el v1 del checkout queda IGUAL a lo cargado, con vigente_hasta = su vigente_desde: al arrancar, el bridge lo registra
+#    («unchanged») y lo cierra (close_permission_notice_v1); la base admite valid_until = valid_from, y desde ahi no respalda
+#    ningun evento (permission_connectors.valid_at y record_permission_grant_v1 piden valid_from <= t < valid_until);
+#  - el v1 de landing NO puede quedar en el manifiesto: tiene psy41i56 en /venta y el v2 la tiene en /venta-a, y el
+#    manifiesto no deja una oferta en avisos de dos landings (aunque uno este cerrado). Sin el en el manifiesto el bridge
+#    nunca lo elige (no hay permisos nuevos con el); en la base queda abierto hasta que se cierre a mano (kit de E-659);
+#  - los v2 van con la medicion de la coordinadora (17/11): el checkout 13:05:42Z (el texto de Danitza, EXACTO en el texto
+#    visible de off=psy41i56 y off=6lnqbphb; Hotmart lo arma con JS) y venta-a/venta-b 13:07:34Z (EXACTO en el HTML publicado,
+#    PR #168 del sitio, mergeado 13:06:36Z).
+# ESTADO: completo (E-659, 17/11).
+
+# El v1 del checkout, tal cual quedo cargado (E-630, completar-b.sh, 16/11), cerrado en su propio vigente_desde (E-659).
+[[permisos.avisos]]
+ref = "maribel-forever-young-checkout-v1"
+conector = "hotmart_checkout"
+producto = "forever-young"
+ofertas = ["psy41i56"]
+usos = ["recuperacion"]
+url = "https://pay.hotmart.com/F108511026A?off=psy41i56"
+copy_version = "maribel-whatsapp-aviso-checkout-v1"
+texto = "Al ingresar tus datos, aceptas que El Protocolo te contacte por WhatsApp al número que registres en el pago, con información sobre tu compra y sobre este programa, incluidos recordatorios si no la terminas. Puedes pedir que no te escribamos más en cualquier momento."
+casilla = "ninguna"
+medido_en = 2026-11-16T23:40:36Z
+medido_por = "declarado por Dan el 16/11: el aviso es obligatorio en todas las landings y checkouts; publicacion a cargo de Danitza, sin medir todavia"
+vigente_desde = 2026-11-16T23:40:36Z
+vigente_hasta = 2026-11-16T23:40:36Z   # E-659: cerrado sin ventana; nunca estuvo publicado
+ventana_horas = 24
+
+# El checkout, v2 (E-659): el Checkout Builder de Hotmart usa UNA pagina de pago para todas las ofertas del combo
+# («Pagina para precio base», sin paginas por oferta; medido por la coordinadora el 17/11). ofertas vacia = todo el
+# producto (referencia-manifiesto, [[permisos.avisos]]): cubre las cuatro de USD 199 declaradas. La base 0by2cjc8 no
+# esta declarada (huerfana, sin flujos), asi que cubrirla no le da permiso a ningun evento.
+[[permisos.avisos]]
+ref = "maribel-forever-young-checkout-v2"
+conector = "hotmart_checkout"   # en el checkout de Hotmart del combo, cerca de los datos
+producto = "forever-young"
+ofertas = []
+usos = ["recuperacion"]
+url = "https://pay.hotmart.com/F108511026A"
+copy_version = "maribel-whatsapp-aviso-checkout-publicado-v1"   # el texto que publico Danitza en el Checkout Builder (captura de Dan, 17/11 ~13:40Z), distinto del de Dan: consentimiento/maribel-whatsapp-aviso-checkout-publicado-v1.md
+texto = "Al hacer clic en «Comprar», aceptas que El Protocolo te contacte por WhatsApp al número que registres en el pago, con información sobre tu compra y sobre los programas de Black Forever Young, incluidos recordatorios si no la terminas. Puedes pedir que no te escribamos más en cualquier momento. Consulta la Política de Privacidad y los Términos y Condiciones."
+casilla = "ninguna"   # solo texto, sin casilla
+medido_en = 2026-11-17T13:05:42Z
+medido_por = "coordinadora etapa-1 (Andy), navegador y curl"
+vigente_desde = 2026-11-17T13:05:42Z
+ventana_horas = 24   # el max_lookback del scope de intencion de cada oferta (24 hours)
+
+# La pagina de venta A, v2 (E-659): desde el PR #165 de lancemos/maribel-vanessa-elprotocolo (17/11 05:46Z) /venta-a usa
+# psy41i56 y /venta-b usa 6lnqbphb (src/black/foreveryoung-venta.js, CHECKOUT.a y .b); /venta da 404 (17/11 12:53Z).
+[[permisos.avisos]]
+ref = "maribel-forever-young-landing-a-v2"
+conector = "landing"   # en /venta-a, junto al boton que lleva al checkout
+producto = "forever-young"
+ofertas = ["psy41i56"]
+usos = ["recuperacion"]
+url = "https://www.elprotocolo.net/black/foreveryoung/venta-a"
+copy_version = "maribel-whatsapp-aviso-landing-v1"   # el mismo texto de Dan: consentimiento/maribel-whatsapp-aviso-landing-v1.md
+texto = "Al continuar a la compra, aceptas que El Protocolo te contacte por WhatsApp al número que registres en el pago, con información sobre tu compra y sobre este programa, incluidos recordatorios si no la terminas. Puedes pedir que no te escribamos más en cualquier momento."
+casilla = "ninguna"
+medido_en = 2026-11-17T13:07:34Z
+medido_por = "coordinadora etapa-1 (Andy), navegador y curl"
+vigente_desde = 2026-11-17T13:07:34Z
+ventana_horas = 24
+oferta_exclusiva = true   # PARA REVISAR (Dan): psy41i56 solo en venta-a.astro (repo del sitio, main 4004f45, 17/11); «Pauta A» en
+                          # Hotmart. El link del agente (la oferta por defecto) va directo al checkout: ahi cubre el del checkout, que gana.
+
+# La pagina de venta B, v2 (E-659): 6lnqbphb, «199USD Pauta B».
+# CERRADO (25/11, ofertas-forever-young): desde el commit a309d25 del sitio (2026-11-19T05:39:44Z, «venta-b: oferta de
+# Hotmart gd7nlh8k (antes 6lnqbphb)») el boton de /venta-b lleva gd7nlh8k, no 6lnqbphb; y desde a220803 (19/11 15:22Z)
+# www.elprotocolo.net/black/foreveryoung/venta-b redirige (307) a https://www.quierolaoferta.com/, que sirve la venta-b.
+# Lo que este aviso afirma (6lnqbphb solo se llega desde esta pagina) dejo de ser cierto ese momento: se cierra ahi.
+# Medido el 25/11 13:14Z: 6lnqbphb cobra USD 1361 (Danitza la borro en Hotmart el 19/11) y no la usa ninguna pagina del
+# repo del sitio (main 35dbb23). En la base: 0 permisos con este aviso. No va un v3 para gd7nlh8k: no es exclusiva de una
+# landing (el equipo la pega a mano en el chat: conversaciones 376, 377 y 390) y la cubre el aviso del checkout v2, que gana.
+[[permisos.avisos]]
+ref = "maribel-forever-young-landing-b-v2"
+conector = "landing"   # en /venta-b, junto al boton que lleva al checkout
+producto = "forever-young"
+ofertas = ["6lnqbphb"]
+usos = ["recuperacion"]
+url = "https://www.elprotocolo.net/black/foreveryoung/venta-b"
+copy_version = "maribel-whatsapp-aviso-landing-v1"
+texto = "Al continuar a la compra, aceptas que El Protocolo te contacte por WhatsApp al número que registres en el pago, con información sobre tu compra y sobre este programa, incluidos recordatorios si no la terminas. Puedes pedir que no te escribamos más en cualquier momento."
+casilla = "ninguna"
+medido_en = 2026-11-17T13:07:34Z
+medido_por = "coordinadora etapa-1 (Andy), navegador y curl"
+vigente_desde = 2026-11-17T13:07:34Z
+vigente_hasta = 2026-11-19T05:39:44Z   # el commit a309d25 del sitio: venta-b pasa a gd7nlh8k (ver arriba)
+ventana_horas = 24
+oferta_exclusiva = true   # 6lnqbphb era solo de venta-b.astro (repo del sitio, main 4004f45, 17/11) hasta el 19/11 05:39Z; «Pauta B» en Hotmart.
+# --- E-630 avisos de permiso de forever-young: fin ---
+
+# --- E-568 forever-young: inicio · lo escribe scripts-2026-11-14/e568/completar.sh del programa etapa-1 (OS); no se edita a mano ---
+# Forever Young (el Black Pack de Ana Lucia, venta del 19/11 al 30/11) como segundo producto (E-563, MP-05 y MP-06).
+# Pide el producto v1.39.0 o mas nuevo: un bridge anterior no arranca con [[productos]] y el conocimiento de una capa.
+# El conocimiento no cambia: el v9 es de una capa y cuenta como el del principal; forever-young no tiene seccion
+# (validate lo avisa) y el agente sabe de el su nombre (product_name) y lo que diga la campana vigente que lo nombra
+# en oferta.producto. Los pasos de despues (siembra, webhook, reinicio, campana, flujos, vuelta atras), en el README,
+# «Forever Young como segundo producto».
+# ESTADO: completado por completar.sh el 2026-11-16 (dato de Danitza (Slack, 15/11) y medido en el panel de Hotmart (15/11); la URL de venta, Dan 16/11).
+[[productos]]
+clave = "maribel"   # el principal: lo suyo sale de [hotmart] y de [instancia], como siempre; la clave de sus flujos publicados (flujos/publicados/maribel/)
+etiqueta = "producto-el-protocolo"
+macro_etiqueta = 18   # macro global de la cuenta 3 con UNA accion add_label producto-el-protocolo; dato de Danitza (Slack, 15/11) y medido en el panel de Hotmart (15/11); la URL de venta, Dan 16/11, 2026-11-16
+
+[[productos]]
+clave = "forever-young"
+funnel_ref = "forever-young"   # = la clave (D5 de E-563): los flujos nativos y la siembra van por el funnel_ref; el agente, las etiquetas y oferta.producto, por la clave
+binding_version = 1
+etiqueta = "producto-forever-young"
+macro_etiqueta = 19   # macro global de la cuenta 3 con UNA accion add_label producto-forever-young; dato de Danitza (Slack, 15/11) y medido en el panel de Hotmart (15/11); la URL de venta, Dan 16/11, 2026-11-16
+
+[productos.hotmart]
+product_id = 8982432   # el combo de Hotmart, un producto propio en la cuenta de Infinity; dato de Danitza (Slack, 15/11) y medido en el panel de Hotmart (15/11); la URL de venta, Dan 16/11, 2026-11-16
+hotlink = "F108511026A"   # pay.hotmart.com/F108511026A; dato de Danitza (Slack, 15/11) y medido en el panel de Hotmart (15/11); la URL de venta, Dan 16/11, 2026-11-16
+product_name = "Black Pack Forever Young"   # medido en el <title> del checkout publico pay.hotmart.com/F108511026A?off=psy41i56 el 2026-11-15 (y el 2026-11-16); el bridge lo compara con data.product.name del pago rechazado y de la ficha, y es el nombre que ve el agente
+moneda = "USD"   # precio unico en dolares; Hotmart convierte por pais (reunion del 13/11, Danitza)
+precio = "199"   # USD 199, precio unico; dato de Danitza (Slack, 15/11) y medido en el panel de Hotmart (15/11); la URL de venta, Dan 16/11, 2026-11-16
+
+[[productos.hotmart.ofertas]]
+codigo = "psy41i56"   # el off= del combo; dato de Danitza (Slack, 15/11) y medido en el panel de Hotmart (15/11); la URL de venta, Dan 16/11, 2026-11-16
+site = "elprotocolo"   # del host de la pagina Black Pro
+landing_id = "black-foreveryoung-venta"   # de la ruta de la pagina Black Pro
+url = "https://www.elprotocolo.net/black/foreveryoung/venta"   # la pagina de venta Black Pro (la que se pasa despues del en vivo); dato de Danitza (Slack, 15/11) y medido en el panel de Hotmart (15/11); la URL de venta, Dan 16/11, 2026-11-16
+origen = "otro"   # la pagina de venta que se pasa despues del en vivo del 19/11: no es una landing de pauta
+por_defecto = true
+# --- E-568 forever-young: fin ---
+
+# --- E-659 ofertas de forever-young: inicio · escrito a mano (E-659, 17/11); sale con el bloque de E-568 en la vuelta atras ---
+# Las otras tres ofertas de USD 199 del combo (producto 8982432, hotlink F108511026A). Fuente: el panel de Hotmart, combo
+# 8982432 «Fijacion de precios y ofertas» (central Infinity INC, leido por la coordinadora el 2026-11-17 ≈13:05Z): cinco
+# ofertas activas de pago al contado, 0by2cjc8 «Precio base» USD 1361, psy41i56 «199USD Pauta A», 6lnqbphb «199USD Pauta B»,
+# gd7nlh8k «199USD Organico» y v273rff3 «199USD Recuperaciones»; y el __NUXT_DATA__ publico de
+# pay.hotmart.com/F108511026A?off=<codigo> el 2026-11-17 ≈12:55Z: las cuatro de 199 dicen «Black Pack Forever Young» y
+# USD 199 (ARS 366.664 con tarjeta), como psy41i56. Mismo precio que el binding: la guarda de precio no cambia.
+# 0by2cjc8 (USD 1361) queda afuera a proposito (decision de la coordinadora, 17/11, opcion A): declararla le crea una fila en
+# el catalogo y el link de recuperacion usa la oferta del carrito (recovery_checkout_issuance_v1): un carrito suyo saldria con
+# un link de USD 1361 mientras el agente dice 199. Afuera es huerfana: no entra a forever-young y no sale ningun flujo.
+# Se suman a la instancia que ya corre con scripts/add_instance_offers.py del producto (completa la fila del binding
+# forever-young v1, sin binding_version nuevo; README, «La segunda oferta de Forever Young, las otras dos de 199 y los avisos v2»). Van al
+# final y en este orden: el script solo suma, y frena si una oferta de la base cambia de lugar. psy41i56 no se toca
+# (su URL /venta da 404 desde el PR #165 del sitio: cambiarla es cambiar el binding, y el script frena; ver el README).
+[[productos.hotmart.ofertas]]
+codigo = "6lnqbphb"   # «199USD Pauta B»: el boton de /black/foreveryoung/venta-b (src/black/foreveryoung-venta.js, CHECKOUT.b, PR #165 de lancemos/maribel-vanessa-elprotocolo, mergeado 2026-11-17 05:46Z); USD 199 medido 2026-11-17 (E-659)
+site = "elprotocolo"
+landing_id = "black-foreveryoung-venta-b"
+url = "https://www.elprotocolo.net/black/foreveryoung/venta-b"   # 200, medido 2026-11-17 12:53Z (E-659)
+origen = "pauta"   # «Pauta B» en el panel de Hotmart; PARA REVISAR: no esta medido en Meta
+# 25/11 (ofertas-forever-young): desde el 19/11 05:39Z (commit a309d25 del sitio) /venta-b usa gd7nlh8k y ninguna pagina usa
+# 6lnqbphb (main 35dbb23); Danitza la borro en Hotmart el 19/11 y hoy cobra USD 1361 (__NUXT_DATA__, 25/11 13:14Z). Su fila del
+# catalogo esta retirada desde el kit oferta-gd7nlh8k (19/11). landing_id y url quedan como estan: son la fila del binding
+# forever-young v1 de la base, y cambiarlas es cambiar el binding (add_instance_offers.py frena y /ready da 503). Sigue
+# declarada para que un carrito o una compra vieja de 6lnqbphb entre a forever-young.
+
+[[productos.hotmart.ofertas]]
+codigo = "gd7nlh8k"   # «199USD Organico»: USD 199 medido 2026-11-17 (E-659). NINGUNA pagina la usa todavia (repo del sitio, main 4004f45 y los ultimos 30 PR, 17/11)
+site = "elprotocolo"
+landing_id = "black-foreveryoung-organico-sin-pagina"
+url = "https://www.elprotocolo.net/black/foreveryoung/organico-sin-pagina"   # NO es una pagina (404): el manifiesto pide una URL por oferta y esta no tiene. Nadie la pide (sin formulario). Cuando una pagina la use, se cambia con un binding nuevo (README)
+origen = "organico"
+# 25/11 (ofertas-forever-young): lo de arriba ya no es cierto. Desde el 19/11 05:39Z (commit a309d25 del sitio,
+# src/black/foreveryoung-venta.js, CHECKOUT.b) gd7nlh8k es el boton de /black/foreveryoung/venta-b, que se publica en la
+# raiz de https://www.quierolaoferta.com/ (vercel.json: / de ese host -> /black/foreveryoung/venta-b; las de registro A,
+# AORG, B y C y www.elprotocolo.net/black/foreveryoung/venta-b redirigen ahi). Medido 25/11 13:14Z: la raiz da 200 con
+# off=gd7nlh8k (5 veces) y el aviso de landing; gd7nlh8k cobra USD 199. El equipo tambien la pega a mano en el chat.
+# Desde el kit oferta-gd7nlh8k (19/11) es la por defecto del catalogo de la base. landing_id y url NO se cambian: son la
+# fila del binding forever-young v1 (additional_offer_landings) y cambiarlas es cambiar el binding (add_instance_offers.py
+# frena y /ready da 503). No tienen efecto: el combo no tiene formulario y el agente nunca manda la URL de la landing.
+
+[[productos.hotmart.ofertas]]
+codigo = "v273rff3"   # «199USD Recuperaciones» (la creo Danitza para el recuperador): USD 199 medido 2026-11-17 (E-659). Declarada sin usarla como link del agente: Dan, 17/11, la atribucion ya sale del sck (D3 de E-659)
+site = "elprotocolo"
+landing_id = "black-foreveryoung-recuperaciones-sin-pagina"
+url = "https://www.elprotocolo.net/black/foreveryoung/recuperaciones-sin-pagina"   # NO es una pagina (404), como la de arriba
+origen = "otro"
+
+# ydfe5imu (25/11, ofertas-forever-young): «199USD sin conversion» en el panel de Hotmart, el link «directo en USD» que el
+# equipo pega a mano en el chat (conversacion 376, 20/11). Ninguna pagina la usa (repo del sitio, main 35dbb23). Medido en
+# el __NUXT_DATA__ publico de pay.hotmart.com/F108511026A?off=ydfe5imu el 2026-11-25 13:14Z: «Black Pack Forever Young»,
+# USD 199, sin precio en moneda local (las otras muestran ARS). Mismo precio que el binding: la guarda de precio no cambia.
+# Estaba huerfana: 2 eventos PURCHASE_CANCELED del 20/11 en hotmart_unknown_offers. Se suma con add_instance_offers.py
+# (kit scripts-2026-11-25/ofertas-forever-young/ del programa etapa-1), al final, como las de arriba.
+[[productos.hotmart.ofertas]]
+codigo = "ydfe5imu"
+site = "elprotocolo"
+landing_id = "black-foreveryoung-usd-directo-sin-pagina"
+url = "https://www.elprotocolo.net/black/foreveryoung/usd-directo-sin-pagina"   # NO es una pagina (404), como gd7nlh8k y v273rff3: el link se pega a mano
+origen = "otro"
+# --- E-659 ofertas de forever-young: fin ---
+
+# Black Forever Young (Dan, 23/11): el aviso al derivar sale sin la frase del horario durante el lanzamiento
+# (el 22/11 un domingo a la noche termino en un reembolso). Volver al horario por defecto (sacar este bloque) el 01/12.
+[atencion]
+dias = ["lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"]
+desde = "00:00"
+hasta = "23:59"
+
+# Los formularios propios de Maribel (2026-12-01, kit scripts-2026-12-01/maribel-v1-47-0, M13 del plan de activacion de
+# Maribel): el formulario de GHL MazKMboXGJHzkoINIcsC («VSL Maribel», [adaptadores.ghl]) como formulario propio, uno por landing,
+# declarados SIN landing que los use todavia. Las landings pasan de a una (M14 org-a primero; M15 ads-a una semana despues y con
+# el OK de Santi): mientras tanto conviven los dos caminos, el adaptador de GHL sigue vivo para MazK... y estas claves no lo tocan.
+#   maribel-org-a  en /epma/evg/vsl/org-a (repo de sitio lancemos/maribel-vanessa-elprotocolo, src/pages/epma/evg/vsl/org-a.astro,
+#                  HOTMART_OFFER = "mmliigg5"): landing epma-vsl-org-a.
+#   maribel-ads-a  en /epma/evg/vsl/ads-a, la URL de toda la pauta (oferta u8ikyx78): landing epma-vsl-ads-a. UNA sola clave para
+#                  las tres paginas que sirve esa URL (ads-a-sin-test, y ads-a-control y ads-bprueba por el rewrite del AAB de
+#                  PostHog): las tres cobran con u8ikyx78 y el formulario ve la URL de ads-a; la variante la mide PostHog, no el
+#                  formulario (D-M470-3).
+# Origen: https://www.elprotocolo.net (la pagina con pauta y la organica). Los enlaces legales son los del pie de las landings
+# (/terminos-de-uso y /politica-de-privacidad, 200 el 01/12). Paises: 21, Mexico primero, la lista que ya usa el producto en otra instancia (D-M470-4).
+# ghl_contacto: la subcuenta «Infinity Inc.» (compartida con Vanessa, Longeva y Black FY), sin etiquetas ni fuente (los defaults
+# del producto: sin tags, source = "formulario propio"). Con OWN_FORMS_GHL_CONTACT_UPSERT_ENABLED y el token montado, /ready dice
+# own_forms_ghl_contact=enabled:2.
+[[formularios_propios]]
+clave = "maribel-org-a"
+landing_id = "epma-vsl-org-a"
+origenes = ["https://www.elprotocolo.net"]
+links = [{ texto = "Términos y Condiciones", url = "https://www.elprotocolo.net/terminos-de-uso" }, { texto = "Política de Privacidad", url = "https://www.elprotocolo.net/politica-de-privacidad" }]
+pais = "MX"
+paises = ["MX", "US", "CO", "AR", "PE", "CL", "EC", "VE", "GT", "ES", "DO", "CR", "PA", "UY", "BO", "PY", "HN", "SV", "NI", "PR", "CA"]
+ghl_contacto = { location_id = "zPvQmT5xGAxSbYoaS7hM" }
+
+[[formularios_propios]]
+clave = "maribel-ads-a"
+landing_id = "epma-vsl-ads-a"
+origenes = ["https://www.elprotocolo.net"]
+links = [{ texto = "Términos y Condiciones", url = "https://www.elprotocolo.net/terminos-de-uso" }, { texto = "Política de Privacidad", url = "https://www.elprotocolo.net/politica-de-privacidad" }]
+pais = "MX"
+paises = ["MX", "US", "CO", "AR", "PE", "CL", "EC", "VE", "GT", "ES", "DO", "CR", "PA", "UY", "BO", "PY", "HN", "SV", "NI", "PR", "CA"]
+ghl_contacto = { location_id = "zPvQmT5xGAxSbYoaS7hM" }

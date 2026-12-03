@@ -90,6 +90,17 @@ PREAMBLE_CAMPAIGN_OFFER = (
     "de esta campaña."
 )
 CAMPAIGN_OFFER_LINE = "- El enlace de pago de esta campaña es el de su oferta: pedilo como siempre."
+# R1 (agent-campaign-phases-v1 1.1): la seccion fija de una fase ``exclusiva`` de una campana
+# del AE. La pone el producto, como el preambulo: un bloque sin la marca es byte a byte el de
+# siempre y el SOUL comun no cambia (D4). El titulo es la marca que buscan las pruebas.
+EXCLUSIVE_HEADING = "## Solo este producto hasta el cierre"
+EXCLUSIVE_TEXT = (
+    "Hasta el cierre de esta fase no ofrezcas ni nombres otro producto ni su precio, aunque la "
+    "persona diga que no tiene el dinero o pregunte por algo más barato: ofrecé las formas de pago "
+    "de este bloque y pedí su enlace. Si insiste en otro producto, decile que hoy la propuesta es "
+    "esta, sin nombrarlo. Esto sí cambia el enlace de pago: en esta fase solo sale el de este "
+    "producto."
+)
 
 _REF = re.compile(r"[a-z0-9][a-z0-9-]{0,127}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -190,6 +201,9 @@ class SegmentKnowledge:
     faq: tuple[SegmentFaq, ...]
     # Lo que contesto el equipo en el alta: es registro, no va al render.
     intake: tuple[SegmentFaq, ...]
+    # R1: una fase ``exclusiva`` de una campana del AE. No sale del archivo (no es del esquema):
+    # lo pone ``agent_campaigns.load_campaign_segment``. False, el render es el de siempre.
+    exclusive: bool = False
 
     @property
     def approved(self) -> bool:
@@ -231,6 +245,8 @@ class SegmentKnowledge:
             lines += ["", "## Preguntas frecuentes de la campaña", ""]
             for entry in self.faq:
                 lines += [f"- P: {entry.question}", f"  R: {entry.answer}"]
+        if self.exclusive:
+            lines += ["", EXCLUSIVE_HEADING, "", EXCLUSIVE_TEXT]
         return "\n".join(lines).rstrip() + "\n"
 
     @property

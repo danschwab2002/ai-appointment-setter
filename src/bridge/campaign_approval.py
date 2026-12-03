@@ -198,8 +198,12 @@ def _pieces_html(pieces: Any, time_zone: str | None) -> str:
         window = (f"del {_esc(_when(piece.get('desde'), time_zone))} al {_esc(_when(piece.get('hasta'), time_zone))}"
                   if piece.get("tipo") != "minimo" else
                   f"fuera de toda fase, hasta el {_esc(_when(piece.get('hasta'), time_zone))}")
+        # R1 (agent-campaign-phases-v1 1.1): una fase exclusiva lo dice arriba de su bloque.
+        exclusive = ('<p class="meta"><strong>Exclusiva:</strong> en esta fase el agente solo ofrece este '
+                     "producto. No nombra ni cotiza otro y el link de otro producto no sale.</p>"
+                     if piece.get("exclusiva") is True else "")
         parts.append(f"<h3>{_esc(kind)}: {_esc(piece.get('nombre'))}</h3><p class=\"meta\">{window}</p>"
-                     f'<pre class="bubble">{_esc(piece.get("render"))}</pre>')
+                     f'{exclusive}<pre class="bubble">{_esc(piece.get("render"))}</pre>')
     return "".join(parts)
 
 
