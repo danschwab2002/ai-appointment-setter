@@ -25,8 +25,8 @@ Fixtures:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
-from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -228,6 +228,17 @@ def test_the_minimal_block_and_a_campaign_without_phases_cannot_be_exclusive() -
 
 # ------------------------------------------------- sin exclusiva, byte a byte igual
 
+# Calculados con el codigo de ec92dc97 (main del 2026-12-03, antes de la fase exclusiva) sobre
+# ``_phased()`` de ``test_agent_campaign_phases``: ``expected_check_sha`` y el sha256 de cada render.
+BEFORE_CHECK_SHA = "17e66f4e3c1265e263c6a6641c80eba95f25a2337f923b87fd5182c0b71540b8"
+BEFORE_RENDER_SHA256 = {
+    "black-november-2026--preventa": "abedf18a1132e823c4677d04c94777be54ca9b4d94897152a37dfd99fdd3a5a0",
+    "black-november-2026--carrito": "34cb31f5f7f3b4b75ceb5e778180d71c62b1286a7b1bbda39892e9b484ffc102",
+    "black-november-2026--ultimo-dia": "937cb01006c864f6e64c90119d8a1f6c402c095cb0011f614f821d5125e8367d",
+    "black-november-2026--minimo": "867a27c36a514fc51f51b0e7baeec573362d0826c811b89c7a6022a3658c10e6",
+}
+
+
 
 def test_a_campaign_without_exclusiva_renders_previews_and_hashes_as_before(tmp_path: Path) -> None:
     """Todas las campanas de hoy: ningun render, ninguna vista previa ni huella cambia."""
@@ -236,12 +247,17 @@ def test_a_campaign_without_exclusiva_renders_previews_and_hashes_as_before(tmp_
     shas = piece_check_shas(body, version=1, context=context)
     # La huella es la del contrato 1.0: sin la clave «exclusivas».
     assert expected_check_sha(body, version=1, context=context) == phased_check_sha(shas)
+    # Los valores que daba el codigo de ec92dc97 (main antes de este cambio) para esta misma
+    # campana, calculados corriendo ese arbol: la huella y el sha256 del render de cada pieza.
+    assert expected_check_sha(body, version=1, context=context) == BEFORE_CHECK_SHA
+    renders = {}
     for piece in campaign_pieces(body):
         assert not piece.exclusive
         segment = load_campaign_segment(piece.draft, version=1, context=context)
         assert not segment.knowledge.exclusive
         assert EXCLUSIVE_HEADING not in segment.rendered
-        assert segment.rendered == replace(segment.knowledge, exclusive=False).render()
+        renders[piece.key] = hashlib.sha256(segment.rendered.encode("utf-8")).hexdigest()
+    assert renders == BEFORE_RENDER_SHA256
     assert all("exclusiva" not in entry for entry in pieces_preview(body, context=context) or [])
 
 
@@ -328,14 +344,35 @@ def test_the_preview_and_the_approval_page_say_exclusiva() -> None:
 # ------------------------------------------------------------------ la guarda (a)
 
 
-def test_an_exclusive_turn_allows_only_the_piece_and_its_product() -> None:
+def test_an_exclusive_turn_of_the_principal_allows_the_piece_its_product_and_the_base() -> None:
     guard = guard_from_manifest(MARIBEL_MANIFEST)
     block = _block(_protocolo(), "carrito")
-    allowed = guard.allowed_for_exclusive_turn(product="maribel", blocks=(block,), context=CONTEXT)
-    assert allowed == frozenset({MXN_1397})
-    # Ni Forever Young (el otro [[productos]]) ni el MXN 1.204,31 del conocimiento base.
+    allowed = guard.allowed_for_exclusive_turn(product="maribel", blocks=(block,), context=CONTEXT,
+                                               principal="maribel", texts=(MARIBEL_BASE.render(),))
+    # El base es del principal: entra su MXN 1.204,31 (knowledge-v10.toml:264). Forever Young no.
+    assert allowed == frozenset({MXN_1397, MXN_1204_31})
     assert guard.blocked(FOREVER_YOUNG_REPLY, allowed) == (USD_199,)
     assert guard.blocked(GOOD_REPLY, allowed) == ()
+
+
+# maribel-040 con el monto sin IVA que el v10 manda decir desde otros paises (la mutacion es
+# del test: F2 no trae ninguna respuesta real con ese monto).
+SIN_IVA_REPLY = GOOD_REPLY.replace("MXN 1.397, con el IVA incluido", "MXN 1.204,31 más impuestos")
+
+
+@pytest.mark.parametrize(("product", "requests", "outcome"), [(None, 1, "passed"), ("forever-young", 2, "handoff")])
+def test_the_base_amount_passes_in_the_principal_phase_and_not_in_another_product_phase(
+    tmp_path: Path, product: str | None, requests: int, outcome: str
+) -> None:
+    assert "MXN 1.204,31" in SIN_IVA_REPLY
+    hermes = _Hermes([_proposal(SIN_IVA_REPLY)] * requests)
+    recorder = _Recorder()
+    _run(_maribel_processor(tmp_path, hermes, recorder), _block(_protocolo(product=product), "carrito"))
+    assert len(hermes.requests) == requests
+    record = recorder.turns[0].context_added["price_guard"]
+    assert record["outcome"] == outcome
+    if product is not None:
+        assert record["attempts"][0]["blocked"] == [{"monto": "1204.31", "moneda": "MXN"}]
 
 
 def test_an_exclusive_phase_of_forever_young_allows_its_price_and_not_the_principal() -> None:
@@ -424,7 +461,7 @@ def test_forever_young_price_in_an_exclusive_turn_is_retried(tmp_path: Path) -> 
     _run(_maribel_processor(tmp_path, hermes, recorder), _block(_protocolo(), "carrito"))
     assert len(hermes.requests) == 2
     correction = hermes.requests[1]["messages"][-1]["content"]
-    assert "USD 199" in correction and "MXN 1.397" in correction and "1.204,31" not in correction
+    assert "USD 199" in correction and "MXN 1.397" in correction and "MXN 1.204,31" in correction
     assert _result(tmp_path)["proposal"]["reply"] == GOOD_REPLY  # type: ignore[index]
     assert recorder.turns[0].context_added["price_guard"]["outcome"] == "retried_ok"
 

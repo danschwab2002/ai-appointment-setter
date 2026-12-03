@@ -450,16 +450,25 @@ class PriceGuard:
         product: str | None,
         blocks: Iterable[object],
         context: Mapping[str, object] | None = None,
+        principal: str | None = None,
+        texts: Iterable[str | None] = (),
     ) -> frozenset[Amount]:
         """Los permitidos de un turno con una fase exclusiva (R1, agent-campaign-phases-v1 1.1).
 
-        Solo la pieza de la campana (su render y los datos de su oferta), el
-        precio del manifiesto de SU producto, los ``montos_extra`` y el contexto
-        del turno. No el conocimiento base ni los otros segmentos ni los precios
-        de los otros ``[[productos]]``: un «Forever Young sale USD 199» en el
+        La pieza de la campana (su render y los datos de su oferta), el precio
+        del manifiesto de SU producto, los ``montos_extra`` y el contexto del
+        turno. ``texts`` (el conocimiento base) cuenta solo si el producto de la
+        fase es el principal (``principal``): sus montos son de ese producto (en
+        Maribel, el MXN 1.204,31 que el v10 manda decir desde otros paises). En
+        una fase exclusiva de otro ``[[productos]]``, el conocimiento base queda
+        afuera. Nunca cuentan los otros segmentos del turno ni los precios de
+        los otros ``[[productos]]``: un «Forever Young sale USD 199» en el
         lanzamiento de El Protocolo se bloquea.
         """
         allowed: set[Amount] = set(self.extra)
+        if product == principal:
+            for text in texts:
+                allowed |= extract_amounts(allowed_text(text))
         allowed |= {amount for key, amount in self.by_product if key == product}
         for block in exclusive_blocks(blocks):
             rendered = getattr(block, "rendered", None)

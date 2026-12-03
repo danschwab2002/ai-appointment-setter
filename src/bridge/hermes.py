@@ -831,14 +831,19 @@ class HermesShadowProcessor:
         if guard is None:
             allowed: frozenset[Amount] = frozenset()
         elif exclusive:
+            principal = self._product_order[0] if self._product_order else None
             allowed = guard.allowed_for_exclusive_turn(
                 # Sin [[productos]] el unico producto es el principal (clave None
                 # en la guarda), diga lo que diga `[oferta].producto`.
-                product=exclusive_product(extra_system, self._product_order[0])
+                product=exclusive_product(extra_system, principal)
                 if self._product_order
                 else None,
                 blocks=extra_system,
                 context=context,
+                # El conocimiento base es del principal: cuenta solo si la fase
+                # exclusiva es del principal.
+                principal=principal,
+                texts=(system_prompt,),
             )
         else:
             allowed = guard.allowed_for_turn(
