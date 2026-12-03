@@ -15,6 +15,11 @@ Lo que ya está en `main` y todavía no tiene versión. El número se elige al p
 ### Agregado
 
 - **El formulario de registro sin un PR por evento (P7, own-forms-v1 «Evento libre»).** Un formulario de registro declarado con `evento = "libre"` toma la clave del evento y la página de gracias de la landing (`data-setter-evento` y `data-setter-gracias`). El bridge valida la clave con el patrón de siempre (a-z, 0-9, guiones, de 3 a 40): sin ella, 422 `evento`, no se guarda nada y la página muestra el error del formulario. Una página de gracias que no es https absoluta de un origen de `origenes` no frena el registro: entra con la `gracias_url` del manifiesto y deja `own_form_free_event_thanks_rejected` en el log. La clave va a la misma entrada de la base que un evento fijo, y `/f/<clave>` de un formulario libre da 404. La base no cambia: una clave que ningún flujo confirma se admite sin mandar nada (`ruta = sin_flujo`). Un registro con evento fijo y los formularios de precheckout no cambian: el `embed.js` que sirve el bridge para ellos es byte a byte el de la v1.48.1. Quien actualiza no hace nada (sin migraciones, flags ni variables); para usarlo, un formulario `tipo = "registro"` con `evento = "libre"` y `origenes` en el manifiesto de la instancia (por PR, una vez) y los flags del registro de siempre.
+- **Las listas para ir a buscar en la exportación (contact-export-v1.1, P2 / R5).** `export_contacts` acepta `filtros.lista` (`carrito_sin_contacto` o `pago_rechazado`) con `desde` y `hasta`, y baja los carritos abandonados y los pagos rechazados que hay que ir a buscar a mano, con la misma regla que el reporte al equipo del recuperador (sin toque aceptado, sin compra después, sin esperar el primer mensaje), con el motivo y el número de conversación. Al AE vuelven solo los conteos y el link; el CSV lo baja un aprobador en la página, como siempre. Va detrás de `CONTACT_EXPORT_ENABLED`; un pedido sin `lista` no cambia. Plugin `automation-expert-change` 0.18.0: además, las fechas de `formulario_desde` y `formulario_hasta` ya no se toman por un teléfono.
+
+### Qué hace quien actualiza
+
+- **Correr la migración `20261203100000_contact_export_recover_lists_v1.sql`** para las listas para ir a buscar. Sin ella, la exportación de siempre sigue andando y solo un pedido con `lista` falla.
 
 ## [1.48.1] - 2026-12-02
 
