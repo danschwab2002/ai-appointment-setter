@@ -53,13 +53,16 @@ LIST_DEFAULT_COLUMNS = ("nombre", "telefono", "email", "producto", "oferta", "cu
 LIST_COLUMNS = LIST_DEFAULT_COLUMNS
 # Un pedido no lee mas eventos que esto: con mas, se acota la ventana (no sale un CSV a medias).
 MAX_EVENTS = 20_000
+# La ventana de una lista no pasa de 31 dias (la base lo vuelve a mirar en _contact_export_check_recover).
+MAX_WINDOW = timedelta(days=31)
 
 _PHONE = re.compile(r"^[1-9][0-9]{7,14}$")
 _DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 _CONVERSATION = re.compile(r"^[0-9]{1,12}$")
 _PERSON = re.compile(r"^[0-9a-f]{32}$")
 
-# Las acciones vivas y los estados del caso que todavia esperan el primer mensaje (reporte_equipo.py).
+# Los estados del caso que todavia esperan el primer mensaje (reporte_equipo.py). Las acciones vivas las mira la base
+# (pending, deferred, retryable_failed, delivery_unknown) y llegan como `pending`.
 CASE_WAITING = ("grace_period", "active")
 # processing_error de un evento que no abrio caso porque el mensaje automatico no esta prendido para ese caso
 # (reporte_equipo.py, MOTIVO_APAGADO).

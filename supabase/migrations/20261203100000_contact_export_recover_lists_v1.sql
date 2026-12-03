@@ -22,7 +22,9 @@
 --      clave de persona del reporte (md5 del mail, o de los ultimos 10 digitos
 --      del telefono, o del id), los datos del comprador, el producto, la oferta,
 --      el estado del procesamiento, el caso y si tuvo un toque aceptado, si hay
---      una accion viva, el numero de conversacion, la primera compra aprobada
+--      una accion viva (los estados vivos de scheduled_actions: pending,
+--      deferred, retryable_failed y delivery_unknown, los del indice
+--      scheduled_actions_one_live_per_sequence_idx), el numero de conversacion, la primera compra aprobada
 --      despues (mismo mail o mismos ultimos 10 digitos), el motivo del rechazo
 --      y su clase (payment_failure_refusal_kind), y la baja. Supone una base
 --      por instancia, como el resto de la exportacion: webhook_events no lleva
@@ -34,6 +36,8 @@
 -- Nadie la usa hasta que el bridge con la exportacion prendida
 -- (CONTACT_EXPORT_ENABLED) reciba un pedido con `lista`. Correrla dos veces
 -- aborta con 55000 sin cambiar nada.
+--
+-- La ventana de una lista es de 31 dias como maximo.
 --
 -- Errores: 22023 entrada invalida, P0002 lo que no existe, 28000 la sesion.
 
@@ -232,7 +236,7 @@ as $function$
                  where a.recovery_case_id = f.case_id and d.outcome = 'accepted_by_chatwoot') as touched_at,
                exists (select 1 from public.scheduled_actions a
                         where a.recovery_case_id = f.case_id
-                          and a.status in ('pending', 'retryable_failed', 'claimed', 'reserved', 'in_progress'))
+                          and a.status in ('pending', 'deferred', 'retryable_failed', 'delivery_unknown'))
                    as pending,
                (select cv.commercial_context ->> 'chatwoot_conversation_id' from public.conversations cv
                  where cv.id = coalesce(rc.conversation_id,
@@ -287,7 +291,7 @@ set search_path = pg_catalog, public, pg_temp
 as $function$
 begin
     if p_list is null or p_list not in ('carrito_sin_contacto', 'pago_rechazado')
-       or p_from is null or p_to is null or p_from >= p_to
+       or p_from is null or p_to is null or p_from >= p_to or p_to - p_from > interval '31 days'
        or p_limit is null or p_limit < 1 or p_limit > 20000 then
         raise exception using errcode = '22023', message = 'contact_export_recover_invalid';
     end if;

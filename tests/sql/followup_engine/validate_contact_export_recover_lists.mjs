@@ -263,7 +263,7 @@ const approved = (email) => {
   return payload;
 };
 const ids = Object.fromEntries(['contact', 'identity', 'conv', 'caseA', 'actionA', 'attemptA', 'messageA', 'caseG',
-  'actionG'].map((k) => [k, randomUUID()]));
+  'actionG', 'caseH', 'actionH'].map((k) => [k, randomUUID()]));
 const DAY = '2026-12-01';
 const t = (hhmm) => `${DAY}T${hhmm}:00Z`;
 
@@ -289,6 +289,8 @@ await sql(`insert into public.contact_opt_out_events (contact_id, channel, purpo
   values (null, 'whatsapp', 'cart_recovery', 'chatwoot', 2, 11, 502, 602, '525544444444', now(), 'baja', 'unmatched')`);
 // Gabi: el caso todavia en gracia, con su accion viva.
 const cartG = await hotmart(cart('gabi@example.com', '5215566666666'), { at: t('17:00') });
+// Hugo: el caso pausado con una accion diferida (deferred, viva): espera el primer mensaje, no se va a buscar.
+const cartH = await hotmart(cart('hugo@example.com', '5215599999999'), { at: t('17:30') });
 // Fuera de la ventana: un segundo antes y el borde de arriba.
 await hotmart(cart('antes@example.com', '5215577777777'), { at: '2026-11-30T23:59:59Z' });
 await hotmart(cart('despues@example.com', '5215588888888'), { at: '2026-12-02T00:00:00Z' });
@@ -305,6 +307,17 @@ await sql(`insert into public.recovery_cases (id, contact_id, conversation_id, a
     $1, $7),
          ($2, $3, null, $6, 'hotmart', '8104005', 'Producto', 'grace_period', $8, '{}', 'att1-recuperacion', 1, $2, $8)`,
 [ids.caseA, ids.caseG, ids.contact, ids.conv, cartA, cartG, t('10:01'), t('17:01')]);
+await sql(`insert into public.recovery_cases (id, contact_id, conversation_id, abandonment_event_id, source,
+    external_product_id, product_name, status, grace_expires_at, context, policy_key, policy_version,
+    commercial_case_id, created_at)
+  values ($1, $2, null, $3, 'hotmart', '8104005', 'Producto', 'paused', $4, '{}', 'att1-recuperacion', 1, $1, $4)`,
+[ids.caseH, ids.contact, cartH, t('17:31')]);
+await sql(`insert into public.scheduled_actions (id, recovery_case_id, followup_sequence_id, conversation_id,
+    action_type, status, due_at, expires_at, expected_case_version, idempotency_key, policy_key, policy_version,
+    step_key, anchor_type, anchor_subject_internal_id, anchor_observed_at, terminal_reason, created_at, updated_at)
+  values ($1, $2, $3, null, 'first_contact_review', 'deferred', $4, '2026-12-05T00:00:00Z', 1, 'recuperar-h',
+          'att1-recuperacion', 1, 'first_contact', 'cart_abandonment', $5, $4, null, $4, $4)`,
+[ids.actionH, ids.caseH, randomUUID(), t('18:30'), cartH]);
 await sql(`insert into public.recovery_case_events (recovery_case_id, webhook_event_id, event_role, observed_at)
   values ($1, $2, 'cart_abandonment', $3)`, [ids.caseA, cartA, t('10:00')]);
 await sql(`insert into public.scheduled_actions (id, recovery_case_id, followup_sequence_id, conversation_id,
@@ -342,7 +355,8 @@ const [caro] = c['caro@example.com'] ?? [];
 const [dani] = c['dani@example.com'] ?? [];
 const [eli] = c['eli@example.com'] ?? [];
 const [gabi] = c['gabi@example.com'] ?? [];
-if (carts.truncated !== false || carts.events.length !== 7 || !carts.events.every((e) => keys(e) === KEYS)
+const [hugo] = c['hugo@example.com'] ?? [];
+if (carts.truncated !== false || carts.events.length !== 8 || !carts.events.every((e) => keys(e) === KEYS)
     // Ana: una persona (el md5 del mail en minusculas), el telefono canonico, el toque y la conversacion del caso.
     || !a1 || !a2 || a1.person !== md5('ana@example.com') || a2.person !== a1.person
     || a1.phone !== '525511111111' || a2.phone !== '525511111111' || !a1.has_phone
@@ -358,7 +372,9 @@ if (carts.truncated !== false || carts.events.length !== 7 || !carts.events.ever
     || !dani || dani.purchased_at !== null || dani.processing_status !== 'ignored'
     // Eli: la baja. Gabi: accion viva y caso en gracia.
     || !eli || !eli.opted_out || a1.opted_out
-    || !gabi || !gabi.pending || gabi.case_status !== 'grace_period' || a1.pending) {
+    || !gabi || !gabi.pending || gabi.case_status !== 'grace_period' || a1.pending
+    // Hugo: la accion deferred es viva (la de Ana, accepted_by_chatwoot, no).
+    || !hugo || !hugo.pending || hugo.case_status !== 'paused') {
   fail('los carritos', carts);
 }
 // Solo el tipo de la lista: la compra aprobada no sale en ninguna. El tope corta y avisa.
@@ -371,6 +387,7 @@ for (const [label, args] of Object.entries({
   cero: ['carrito_sin_contacto', `${DAY}T00:00:00Z`, '2026-12-02T00:00:00Z', 0],
   tope: ['carrito_sin_contacto', `${DAY}T00:00:00Z`, '2026-12-02T00:00:00Z', 20001],
   sin_desde: ['carrito_sin_contacto', null, '2026-12-02T00:00:00Z', 10],
+  mas_de_31_dias: ['carrito_sin_contacto', '2026-10-31T23:59:59Z', '2026-12-02T00:00:00Z', 10],
 })) {
   invalid[label] = await errorOf(() => rpc('read_contact_export_recover_v1', INSTANCE, ...args));
 }

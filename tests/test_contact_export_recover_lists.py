@@ -344,7 +344,10 @@ class RecoverServiceDb(ServiceDb):
 
 def test_the_ae_gets_the_count_the_summary_and_the_link_and_nothing_personal() -> None:
     client, db = _create_app(enabled=True, db=RecoverServiceDb())
-    response = _ae(client, "POST", "", {"filtros": {"lista": "carrito_sin_contacto", "desde": "2026-12-02"},
+    # Sin hasta, la ventana termina ahora: desde es ayer en la zona de la instancia (ATT1, CDMX).
+    since_day = (datetime.now(CDMX) - timedelta(days=1)).date()
+    start = datetime(since_day.year, since_day.month, since_day.day, tzinfo=CDMX).astimezone(UTC)
+    response = _ae(client, "POST", "", {"filtros": {"lista": "carrito_sin_contacto", "desde": since_day.isoformat()},
                                         "requested_by": ASKER})
     assert response.status_code == 201, response.text
     data = response.json()["data"]
@@ -352,15 +355,15 @@ def test_the_ae_gets_the_count_the_summary_and_the_link_and_nothing_personal() -
     assert data["list_summary"] == {"eventos": 3, "personas": 3, "contactadas": 1, "compraron_sin_mensaje": 0,
                                     "en_espera": 0, "pendientes_cancelados": 0, "para_ir_a_buscar": 2,
                                     "por_motivo": {"apagado": 1, "sin_telefono": 1}}
-    assert data["window"]["from"] == "2026-12-02T06:00:00Z" and data["page_url"].startswith(f"{ORIGIN}{PAGE}/")
+    assert data["window"]["from"] == start.isoformat().replace("+00:00", "Z") and data["page_url"].startswith(f"{ORIGIN}{PAGE}/")
     for text in PERSONAL:
         assert text not in response.text
     # Sin hasta, se guarda el instante en que se pidio: la pagina lee la misma ventana.
     stored = db.created[-1]
-    assert stored["filters"]["lista"] == "carrito_sin_contacto" and stored["filters"]["desde"] == "2026-12-02"
+    assert stored["filters"]["lista"] == "carrito_sin_contacto" and stored["filters"]["desde"] == since_day.isoformat()
     assert stored["filters"]["hasta"] == data["window"]["to"] and stored["matched_count"] == 2
     assert db.recover_asked[-1]["p_list"] == "carrito_sin_contacto"
-    assert db.recover_asked[-1]["p_from"] == "2026-12-02T06:00:00+00:00"
+    assert db.recover_asked[-1]["p_from"] == start.isoformat()
     # Ninguna lectura de personas ni de etiquetas: la lista no es la exportacion de siempre.
     assert "read_contact_export_people_v1" not in db.calls
 
@@ -376,8 +379,8 @@ def test_a_classic_request_never_reads_the_events() -> None:
 
 def test_too_many_events_is_refused_whole() -> None:
     client, db = _create_app(enabled=True, db=RecoverServiceDb(truncated=True))
-    response = _ae(client, "POST", "", {"filtros": {"lista": "pago_rechazado", "desde": "2026-11-01"},
-                                        "requested_by": ASKER})
+    response = _ae(client, "POST", "", {"filtros": {"lista": "pago_rechazado", "desde": "2026-11-01",
+                                                    "hasta": "2026-11-30"}, "requested_by": ASKER})
     assert response.status_code == 422 and response.json()["detail"] == "contact_export_too_large"
     assert db.created == []
 
@@ -498,3 +501,47 @@ def test_collect_recover_refuses_a_cut_list() -> None:
 
     with pytest.raises(ce.ExportTooLarge):
         asyncio.run(ce.collect_recover(read, kind="carrito_sin_contacto"))
+
+
+def test_a_window_over_31_days_is_refused() -> None:
+    ok = ce.ExportFilters.parse({"lista": "carrito_sin_contacto", "desde": "2026-11-01", "hasta": "2026-12-01"},
+                                products=frozenset())
+    assert ok.recover_window(zone=CDMX, now=T0)[1] - ok.recover_window(zone=CDMX, now=T0)[0] == timedelta(days=31)
+    for filters, now in (({"desde": "2026-11-01", "hasta": "2026-12-02"}, T0), ({"desde": "2026-10-31"}, T0)):
+        parsed = ce.ExportFilters.parse({"lista": "carrito_sin_contacto", **filters}, products=frozenset())
+        with pytest.raises(EntryRefused) as refused:
+            parsed.recover_window(zone=CDMX, now=now)
+        assert refused.value.code == "contact_export_filter_invalid"
+        assert refused.value.reason == {"field": "hasta", "problem": "window_over_31_days"}
+
+
+def test_a_window_over_31_days_never_reaches_the_base() -> None:
+    client, db = _create_app(enabled=True, db=RecoverServiceDb())
+    response = _ae(client, "POST", "", {"filtros": {"lista": "pago_rechazado", "desde": "2026-10-01",
+                                                    "hasta": "2026-11-30"}, "requested_by": ASKER})
+    assert response.status_code == 422 and response.json()["detail"] == "contact_export_filter_invalid"
+    assert db.calls == []
+
+
+class TooManyEventsDb(RecoverExportDb):
+    def handler(self, request: Any) -> Any:
+        import httpx
+        if request.url.path.endswith("/approver_read_contact_export_recover_v1"):
+            self.export_calls.append(("approver_read_contact_export_recover_v1", json.loads(request.content)))
+            return httpx.Response(200, json={"ok": True, "events": CARTS, "truncated": True})
+        return super().handler(request)
+
+
+def test_too_many_events_on_download_speaks_of_events(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tce, "ExportDb", TooManyEventsDb)
+    harness = tce.Harness().sign_in()
+    response = harness.download()
+    assert response.status_code == 422
+    assert "eventos de Hotmart" in response.text and "personas" not in response.text
+    assert "approver_mark_contact_export_downloaded_v1" not in [n for n, _ in harness.db.export_calls]
+
+
+def test_a_live_deferred_action_waits_and_is_not_to_be_searched() -> None:
+    # La base marca pending con cualquier accion viva (pending, deferred, retryable_failed, delivery_unknown).
+    rows, summary = classify([row("hugo", case="paused", pending=True)], "carrito_sin_contacto")
+    assert rows == [] and summary.en_espera == 1 and summary.para_ir_a_buscar == 0

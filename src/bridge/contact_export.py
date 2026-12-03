@@ -260,6 +260,8 @@ class ExportFilters:
         bounds = recover.window(self.recover_since, self.recover_until, zone=zone, now=now)
         if bounds is None:
             raise _refused("contact_export_filter_invalid", "hasta", "not_after_desde")
+        if bounds[1] - bounds[0] > recover.MAX_WINDOW:
+            raise _refused("contact_export_filter_invalid", "hasta", "window_over_31_days")
         return bounds
 
     def to_json(self) -> dict[str, Any]:
@@ -944,6 +946,9 @@ def page_routes(*, labels: LabelIndex | None, clock: Callable[[], datetime] | No
                             http_status, refused.code)
                 return _page(title, text, http_status)
             except ExportTooLarge:
+                if filters.recover_list is not None:
+                    return _page(title, f"La ventana tiene más de {recover.MAX_EVENTS} eventos de Hotmart: no se arma "
+                                 "un archivo a medias. Pedile al agente la lista en partes más cortas.", 422)
                 return _page(title, f"La base tiene más de {MAX_PEOPLE} personas: no se arma un archivo a medias.",
                              422)
             except AudienceLabelsUnavailable:

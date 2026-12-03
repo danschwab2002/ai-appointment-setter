@@ -114,7 +114,7 @@ del reporte y las filas del CSV coincidan:
 | Una persona | el mail del comprador (en minusculas); sin mail, los ultimos 10 digitos del telefono; sin ninguno, el evento. Los eventos repetidos cuentan una vez |
 | Contactada | algun evento de la persona tiene un caso con un toque aceptado por Chatwoot (`followup_delivery_attempts.outcome = accepted_by_chatwoot`): no sale |
 | Compro | un `PURCHASE_APPROVED` del mismo mail o los mismos ultimos 10 digitos, de cualquier oferta, recibido despues del evento: no sale |
-| En espera | una accion viva del caso o el caso en `grace_period` o `active`: no sale (todavia le va a llegar el primer mensaje) |
+| En espera | una accion viva del caso (`scheduled_actions.status` en `pending`, `deferred`, `retryable_failed` o `delivery_unknown`, los del indice `scheduled_actions_one_live_per_sequence_idx`) o el caso en `grace_period` o `active`: no sale (todavia le va a llegar el primer mensaje) |
 | Pago pendiente cancelado | en `pago_rechazado`, la persona cuyos cancelados son todos `payment_failure_refusal_kind = not_a_refusal` (transferencia, efectivo) no es un rechazo: no sale |
 | El motivo | por que no se la contacto, en este orden: sin telefono en Hotmart, no se encontro su WhatsApp (caso `unreachable`), el mensaje automatico no esta prendido para ese caso (`processing_error` de piloto sin armar, producto sin flujos, piloto fuera de alcance, medio no habilitado, flujo apagado), otro |
 
@@ -136,7 +136,10 @@ tiene una). Los de cada persona salen de su evento mas nuevo que los traiga. Las
 personas, contactadas, compraron sin mensaje, en espera, pendientes cancelados, para ir a buscar y `por_motivo`) y la
 ventana resuelta (`window`, en UTC). Ningun dato personal.
 
-**Topes.** Hasta 20.000 eventos en la ventana; con mas, `contact_export_too_large` (se pide en partes mas cortas).
+**Topes.** La ventana es de 31 dias como maximo (`contact_export_filter_invalid`, `field: hasta`, `problem:
+window_over_31_days`; la base lo vuelve a mirar). Hasta 20.000 eventos en la ventana; con mas,
+`contact_export_too_large` (se pide en partes mas cortas). El limite de 20 pedidos por hora se mira al guardar el
+pedido, despues de leer los eventos, como en la exportacion de siempre.
 
 **La base (`20261203100000_contact_export_recover_lists_v1.sql`).** La restriccion de columnas de `contact_exports`
 acepta el segundo juego, y `create_contact_export_v1` (reescrita, mismos permisos) exige ese juego con `lista` y el de
