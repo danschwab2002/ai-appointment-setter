@@ -249,6 +249,8 @@ def test_migration_comes_right_after_the_sck_one_and_creates_no_function() -> No
         "20261128400000",
         # A quien va un masivo (20261201000100, bulk-send-audience-v1).
         "20261201000100",
+        # Las listas para ir a buscar de la exportacion (20261203100000, contact-export-v1.1).
+        "20261203100000",
     ]
 
     sql = _sql()

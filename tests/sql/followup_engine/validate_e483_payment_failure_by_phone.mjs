@@ -133,7 +133,9 @@ if (JSON.stringify(names.slice(position + 1)) !== JSON.stringify(['2026111221050
     // El recordatorio antes del evento de un registro (20261128400000, T6).
     '20261128400000_own_forms_registration_reminder_v1.sql',
     // A quien va un masivo (20261201000100, bulk-send-audience-v1).
-    '20261201000100_bulk_send_audience_v1.sql'])) {
+    '20261201000100_bulk_send_audience_v1.sql',
+    // Las listas para ir a buscar de la exportacion (20261203100000, contact-export-v1.1).
+    '20261203100000_contact_export_recover_lists_v1.sql'])) {
   fail(`despues de ${MIGRATION} va solo la de C2`, names.slice(position + 1));
 }
 

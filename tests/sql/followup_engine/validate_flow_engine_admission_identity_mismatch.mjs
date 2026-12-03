@@ -81,7 +81,9 @@ if (JSON.stringify(names.slice(position + 1)) !== JSON.stringify(['2026112500020
     // El recordatorio antes del evento de un registro (20261128400000, T6).
     '20261128400000_own_forms_registration_reminder_v1.sql',
     // A quien va un masivo (20261201000100, bulk-send-audience-v1).
-    '20261201000100_bulk_send_audience_v1.sql'])) {
+    '20261201000100_bulk_send_audience_v1.sql',
+    // Las listas para ir a buscar de la exportacion (20261203100000, contact-export-v1.1).
+    '20261203100000_contact_export_recover_lists_v1.sql'])) {
   fail(`despues de ${MIGRATION} van solo las del masivo`, names.slice(position + 1));
 }
 if (shape.rechazos.reason !== 'error_interno:23514' || shape.identidad_del_destino.es_de_otro_contacto !== true

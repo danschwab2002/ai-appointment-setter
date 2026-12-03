@@ -502,7 +502,11 @@ def test_supabase_acl_inventory_is_exhaustive_and_allowlisted() -> None:
     # 20261128200000 (la reanudacion por la decision vista de una persona, E-577) suma la suya.
     # 20261128300000 (el cierre de la conversacion que Chatwoot resolvio, parte 3 de E-539) suma el suyo.
     # 20261128400000 (el recordatorio antes del evento de un registro, T6) suma su freno por salud.
-    assert len(allowlisted) == 277
+    # 20261203100000 (las listas para ir a buscar, contact-export-v1.1) suma la lectura de los eventos (la de la
+    # pagina es de flow_change_approver).
+    assert len(allowlisted) == 278
+    assert ("read_contact_export_recover_v1(jsonb, text, timestamp with time zone, timestamp with time zone, integer)"
+            in allowlisted)
     assert "defer_registration_reminder_for_meta_health_v1(uuid, text, bigint, timestamp with time zone, text)" in allowlisted
     assert "close_resolved_conversation_v1(bigint, text, timestamp with time zone)" in allowlisted
     assert "resume_paused_conversation_by_operator_v1(bigint, text, integer, timestamp with time zone)" in allowlisted
@@ -2744,17 +2748,34 @@ def test_registration_reminder_fingerprint() -> None:
     assert "nothas_function_privilege('authenticated',oid,'EXECUTE')" in compact
 
 
-def test_bulk_send_audience_fingerprint_is_last() -> None:
+def test_bulk_send_audience_fingerprint() -> None:
     sql = INVENTORY.read_text(encoding="utf-8")
     # La fila de 20261201000100 (bulk-send-audience-v1): la columna con su check de dos valores, el borrador
     # que la acepta solo de service_role y la vista interna que la muestra, de nadie.
-    row = sql.split("'20261201000100'", 1)[1].split("select\n    version,", 1)[0]
+    row = sql.split("'20261201000100'", 1)[1].split("'20261203100000'", 1)[0].rsplit("union all", 1)[0]
     compact = re.sub(r"\s+", "", re.sub(r"--[^\n]*", "", row))
 
-    assert compact.endswith(",1,'bulk_send_audience')")
+    assert compact.endswith(",1,'bulk_send_audience'")
     assert "conname='bulk_sends_audience_check'" in compact
     assert "to_regprocedure('public.create_bulk_send_v1(jsonb,jsonb)')" in compact
     assert "to_regprocedure('public._bulk_send_view(uuid)')" in compact
     assert "has_function_privilege('service_role',oid,'EXECUTE')" in compact
     assert "nothas_function_privilege('anon',oid,'EXECUTE')" in compact
     assert "nothas_function_privilege('authenticated',oid,'EXECUTE')" in compact
+
+
+def test_contact_export_recover_lists_fingerprint_is_last() -> None:
+    sql = INVENTORY.read_text(encoding="utf-8")
+    # La fila de 20261203100000 (contact-export-v1.1): la restriccion con las columnas nuevas, el pedido que
+    # acepta `lista` solo de service_role, los eventos de la ventana solo de service_role y la lectura de la
+    # pagina sin execute para la API ni para service_role.
+    row = sql.split("'20261203100000'", 1)[1].split("select\n    version,", 1)[0]
+    compact = re.sub(r"\s+", "", re.sub(r"--[^\n]*", "", row))
+
+    assert compact.endswith(",1,'contact_export_recover_lists')")
+    assert "conname='contact_exports_columns_check'" in compact
+    assert "to_regprocedure('public.create_contact_export_v1(jsonb,jsonb)')" in compact
+    assert "read_contact_export_recover_v1(jsonb,text,timestamptz,timestamptz,integer)" in compact
+    assert "approver_read_contact_export_recover_v1(jsonb,text,uuid,timestamptz,timestamptz,integer)" in compact
+    assert "nothas_function_privilege('service_role',oid,'EXECUTE')" in compact
+    assert "nothas_function_privilege('anon',oid,'EXECUTE')" in compact

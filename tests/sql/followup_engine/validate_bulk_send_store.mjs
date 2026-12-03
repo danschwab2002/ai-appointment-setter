@@ -77,7 +77,9 @@ const KNOWN_LATER = ['20261125000300_bulk_send_prepared_and_base_vetoes_v1.sql',
   '20261125000400_bulk_send_recipients_read_v1.sql', '20261126500000_agent_campaign_judge_runs_v1.sql',
   // A quien va el masivo (bulk-send-audience-v1): una columna con default y el borrador y la vista que la
   // muestran; lo que se prueba aca sigue igual (validate_bulk_send_audience.mjs).
-  '20261201000100_bulk_send_audience_v1.sql'];
+  '20261201000100_bulk_send_audience_v1.sql',
+  // Las listas para ir a buscar de la exportacion (20261203100000, contact-export-v1.1).
+  '20261203100000_contact_export_recover_lists_v1.sql'];
 for (const name of names.slice(position + 1)) {
   if (!KNOWN_LATER.includes(name) && readFileSync(join(root, 'supabase/migrations', name), 'utf8').includes('bulk_')) {
     fail(`${name} toca el masivo: revisar esta prueba`);

@@ -51,7 +51,11 @@ const sha = (text) => createHash('sha256').update(text).digest('hex');
 const names = readdirSync(join(root, 'supabase/migrations')).filter((n) => n.endsWith('.sql')).sort();
 const position = names.indexOf(MIGRATION);
 if (position < 0) fail(`falta la migracion ${MIGRATION}`);
+// Las listas para ir a buscar (20261203100000, contact-export-v1.1) cambian create_contact_export_v1 y tienen su
+// propia prueba (validate_contact_export_recover_lists.mjs); esta corre hasta su migracion.
+const KNOWN_LATER = ['20261203100000_contact_export_recover_lists_v1.sql'];
 for (const name of names.slice(position + 1)) {
+  if (KNOWN_LATER.includes(name)) continue;
   if (readFileSync(join(root, 'supabase/migrations', name), 'utf8').includes('contact_export')) {
     fail(`${name} toca la exportacion: revisar esta prueba`);
   }

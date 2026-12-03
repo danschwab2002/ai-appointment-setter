@@ -14,6 +14,11 @@ Todo detras de ``CONTACT_EXPORT_ENABLED`` (apagado por defecto: sin el flag las 
   CSV y recien despues lo marca bajado (``approver_mark_contact_export_downloaded_v1``). Se baja una vez, y solo
   dentro de los 30 minutos del pedido.
 
+Desde la v1.1 (P2 / R5 del 2026-12-02), un pedido con ``filtros.lista`` (``carrito_sin_contacto`` o
+``pago_rechazado``) y una ventana (``desde``, ``hasta``) no saca personas de la base: saca las que hay que ir a
+buscar a mano de los eventos de Hotmart de la ventana, con la regla del reporte al equipo del OS
+(``contact_export_recover``). Un pedido sin ``lista`` sigue igual que antes.
+
 Exportar no manda nada a nadie. Los logs llevan el id del pedido y conteos; nunca un telefono, un mail ni un nombre.
 """
 
@@ -37,6 +42,7 @@ import phonenumbers
 from fastapi import FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, Response
 
+from . import contact_export_recover as recover
 from .bulk_send_page import _SAFE_CSV_START
 from .flow_approval import PREFIX as APPROVAL_PREFIX
 from .flow_approval import PageTools, SessionInvalid, _canonical_uuid, _chip, _esc, _hidden, _login, _page, _sha
@@ -101,6 +107,8 @@ _MX = re.compile(r"^52[0-9]{10}$")
 _AR = re.compile(r"^54[0-9]{10}$")
 _FILTER_KEYS = {"etiquetas", "sin_etiquetas", "compro", "producto", "formulario_desde", "formulario_hasta", "paises",
                 "incluir_bajas", "etiquetas_dias"}
+# v1.1: las listas para ir a buscar. Con `lista` solo van `desde` y `hasta`; sin `lista`, ninguna de las dos.
+_LIST_KEYS = {"lista", "desde", "hasta"}
 # Lo que el AE puede leer de la vista de la base: ni quien lo pidio ni quien lo bajo.
 _VIEW_KEYS = ("export_id", "state", "filters", "columns", "matched_count", "created_at", "expires_at",
               "downloaded_at", "downloaded_count")
@@ -173,6 +181,10 @@ class ExportFilters:
     countries: frozenset[str] = frozenset()
     include_opted_out: bool = False
     label_days: int = LABEL_DAYS_DEFAULT
+    # v1.1: la lista para ir a buscar y su ventana, tal como se guardan (AAAA-MM-DD o ISO 8601 con zona).
+    recover_list: str | None = None
+    recover_since: str | None = None
+    recover_until: str | None = None
 
     @classmethod
     def parse(cls, raw: Any, *, products: frozenset[str]) -> ExportFilters:
@@ -180,6 +192,8 @@ class ExportFilters:
             return cls()
         if not isinstance(raw, Mapping):
             raise _refused("contact_export_filter_invalid", "filtros", "not_object")
+        if set(raw) & _LIST_KEYS:
+            return cls._parse_list(raw)
         extra = set(raw) - _FILTER_KEYS
         if extra:
             # Los nombres de las claves pasan por el mismo filtro que el resto de las rutas del AE.
@@ -213,8 +227,48 @@ class ExportFilters:
         return cls(labels=labels, without_labels=without, purchased=purchased, product=product, form_from=form_from,
                    form_to=form_to, countries=countries, include_opted_out=include, label_days=days)
 
+    @classmethod
+    def _parse_list(cls, raw: Mapping[str, Any]) -> ExportFilters:
+        """v1.1: ``lista`` con ``desde`` (obligatorio) y ``hasta`` (opcional: ahora). Nada mas."""
+        extra = set(raw) - _LIST_KEYS
+        if extra:
+            raise EntryRefused("contact_export_filter_invalid",
+                               {"field": "filtros", "problem": "not_with_lista", "extra": _keys(extra)})
+        kind = raw.get("lista")
+        if kind is None:
+            raise _refused("contact_export_filter_invalid", "lista", "needed_with_desde_hasta")
+        if not isinstance(kind, str) or kind not in recover.LISTS:
+            raise _refused("contact_export_filter_invalid", "lista", "carrito_sin_contacto_or_pago_rechazado")
+        bounds: dict[str, str | None] = {}
+        for key in ("desde", "hasta"):
+            value = raw.get(key)
+            if value is None:
+                if key == "desde":
+                    raise _refused("contact_export_filter_invalid", "desde", "required_with_lista")
+                bounds[key] = None
+                continue
+            if not isinstance(value, str) or len(value) > 40 \
+                    or recover.parse_moment(value, zone=ZoneInfo("UTC"), end=key == "hasta") is None:
+                raise _refused("contact_export_filter_invalid", key, "yyyy_mm_dd_or_iso8601_with_offset")
+            bounds[key] = value.strip()
+        return cls(recover_list=kind, recover_since=bounds["desde"], recover_until=bounds["hasta"])
+
+    def recover_window(self, *, zone: ZoneInfo, now: datetime) -> tuple[datetime, datetime]:
+        """La ventana ``[desde, hasta)`` en UTC, con la zona de la instancia."""
+        if self.recover_list is None or self.recover_since is None:
+            raise ValueError("not_a_list")
+        bounds = recover.window(self.recover_since, self.recover_until, zone=zone, now=now)
+        if bounds is None:
+            raise _refused("contact_export_filter_invalid", "hasta", "not_after_desde")
+        return bounds
+
     def to_json(self) -> dict[str, Any]:
         """Lo que se guarda en el pedido: las mismas claves que pidio el AE, sin las que no vinieron."""
+        if self.recover_list is not None:
+            listed: dict[str, Any] = {"lista": self.recover_list, "desde": self.recover_since}
+            if self.recover_until is not None:
+                listed["hasta"] = self.recover_until
+            return listed
         out: dict[str, Any] = {}
         if self.labels:
             out["etiquetas"] = sorted(self.labels)
@@ -237,17 +291,21 @@ class ExportFilters:
         return out
 
     def needs_labels(self, columns: Sequence[str]) -> bool:
+        if self.recover_list is not None:
+            return False
         return bool(self.labels or self.without_labels) or "etiquetas" in columns
 
 
-def parse_columns(raw: Any) -> tuple[str, ...]:
+def parse_columns(raw: Any, *, recover_list: bool = False) -> tuple[str, ...]:
+    """Las columnas. Con ``lista`` (v1.1), las de las listas para ir a buscar; sin ella, las de siempre."""
+    allowed = recover.LIST_COLUMNS if recover_list else ALL_COLUMNS
     if raw is None:
-        return DEFAULT_COLUMNS
-    if not isinstance(raw, list) or not 1 <= len(raw) <= len(ALL_COLUMNS):
+        return recover.LIST_DEFAULT_COLUMNS if recover_list else DEFAULT_COLUMNS
+    if not isinstance(raw, list) or not 1 <= len(raw) <= len(allowed):
         raise _refused("contact_export_columns_invalid", "columnas", "list_of_1_to_9")
     out: list[str] = []
     for item in raw:
-        if not isinstance(item, str) or item not in ALL_COLUMNS or item in out:
+        if not isinstance(item, str) or item not in allowed or item in out:
             raise _refused("contact_export_columns_invalid", "columnas", "unknown_or_repeated")
         out.append(item)
     return tuple(out)
@@ -468,6 +526,29 @@ def export_csv(people: Iterable[Person], columns: Sequence[str], *, zone: ZoneIn
     return buffer.getvalue()
 
 
+def export_recover_csv(rows: Iterable[recover.RecoverRow], columns: Sequence[str], *, zone: ZoneInfo) -> str:
+    """v1.1: el CSV de una lista para ir a buscar, con la misma regla de celdas que el de siempre."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\r\n")
+    writer.writerow(columns)
+    for row in rows:
+        writer.writerow([_cell(recover.row_value(row, column, zone=zone, e164=export_e164)) for column in columns])
+    return buffer.getvalue()
+
+
+async def collect_recover(read: Callable[[], Awaitable[Any]], *, kind: str
+                          ) -> tuple[list[recover.RecoverRow], recover.RecoverSummary]:
+    """v1.1: las personas para ir a buscar. Mas de ``recover.MAX_EVENTS`` eventos en la ventana es
+    ``ExportTooLarge`` (se acota la ventana; no sale un CSV a medias)."""
+    try:
+        events, truncated = recover.parse_events(await read())
+    except recover.RecoverEventsUnavailable as error:
+        raise ExportStoreUnavailable(str(error)) from error
+    if truncated:
+        raise ExportTooLarge()
+    return recover.classify(events, kind=kind)
+
+
 def _zone(time_zone: str | None) -> ZoneInfo:
     try:
         return ZoneInfo(time_zone or "UTC")
@@ -491,6 +572,13 @@ class ContactExportStore(FlowChangeStore):
     async def read_people(self, instance: Mapping[str, str], *, after: str | None, limit: int) -> dict[str, Any]:
         return await self._rpc("read_contact_export_people_v1",
                                {"p_instance": instance, "p_after": after, "p_limit": limit})
+
+    async def read_recover(self, instance: Mapping[str, str], *, kind: str, since: datetime, until: datetime,
+                           limit: int) -> dict[str, Any]:
+        """v1.1 (20261203100000): los eventos de Hotmart de la ventana para una lista para ir a buscar."""
+        return await self._rpc("read_contact_export_recover_v1", {
+            "p_instance": instance, "p_list": kind, "p_from": since.isoformat(), "p_to": until.isoformat(),
+            "p_limit": limit})
 
 
 def check_settings(settings: Any) -> None:
@@ -575,7 +663,9 @@ def register_contact_export_routes(app: FastAPI, *, token: str, store: ContactEx
                            allowed={"filtros", "columnas", "requested_by"})
         requested_by = _requested_by(body)
         filters = ExportFilters.parse(body.get("filtros"), products=product_refs)
-        columns = parse_columns(body.get("columnas"))
+        columns = parse_columns(body.get("columnas"), recover_list=filters.recover_list is not None)
+        if filters.recover_list is not None:
+            return await propose_recover(filters, columns, requested_by)
         if slots.locked():
             raise HTTPException(status_code=503, detail="automation_expert_change_busy")
         async with slots:
@@ -602,6 +692,44 @@ def register_contact_export_routes(app: FastAPI, *, token: str, store: ContactEx
                     export_id, len(found.people), found.total, len(columns))
         return envelope({"export_id": export_id, "matched_count": len(found.people), "people_in_base": found.total,
                          "opted_out_excluded": found.opted_out_excluded,
+                         "filters": filters.to_json(), "columns": list(columns),
+                         "expires_at": created.get("expires_at"), "expires_in_minutes": EXPIRES_MINUTES,
+                         "page_url": page_url(approval_origin, export_id), "note": EXPORT_NOTE})
+
+    async def propose_recover(filters: ExportFilters, columns: tuple[str, ...], requested_by: str) -> Any:
+        """v1.1: el pedido de una lista para ir a buscar. Solo conteos y el link."""
+        kind = str(filters.recover_list)
+        since, until = filters.recover_window(zone=zone, now=datetime.now(UTC))
+        if filters.recover_until is None:
+            # Sin hasta, la ventana termina ahora: se guarda el instante, para que la pagina lea la misma ventana.
+            filters = replace(filters, recover_until=until.isoformat().replace("+00:00", "Z"))
+        if slots.locked():
+            raise HTTPException(status_code=503, detail="automation_expert_change_busy")
+        async with slots:
+            try:
+                rows, summary = await collect_recover(
+                    lambda: store.read_recover(instance, kind=kind, since=since, until=until,
+                                               limit=recover.MAX_EVENTS), kind=kind)
+                created = await store.create_export(instance, {
+                    "filters": filters.to_json(), "columns": list(columns), "matched_count": len(rows),
+                    "requested_by": requested_by})
+            except (StoreUnavailable, StoreRejected, ExportTooLarge) as error:
+                raise failure(error, "propose") from None
+            except ExportStoreUnavailable as error:
+                raise failure(StoreUnavailable(), "propose") from error
+        if created.get("ok") is not True:
+            code = created.get("reason_code")
+            code = code if code == "contact_export_rate_limited" else "automation_expert_change_unavailable"
+            logger.info("contact_export_ae route=propose status=429 code=%s", code)
+            raise HTTPException(status_code=429 if code == "contact_export_rate_limited" else 503, detail=code)
+        export_id = _uuid_or_none(created.get("export_id"))
+        if export_id is None:
+            raise failure(StoreUnavailable(), "propose")
+        logger.info("contact_export_ae route=propose export_id=%s status=201 list=%s matched=%s events=%s columns=%s",
+                    export_id, kind, len(rows), summary.eventos, len(columns))
+        return envelope({"export_id": export_id, "matched_count": len(rows), "list_summary": summary.to_json(),
+                         "window": {"from": since.isoformat().replace("+00:00", "Z"),
+                                    "to": until.isoformat().replace("+00:00", "Z")},
                          "filters": filters.to_json(), "columns": list(columns),
                          "expires_at": created.get("expires_at"), "expires_in_minutes": EXPIRES_MINUTES,
                          "page_url": page_url(approval_origin, export_id), "note": EXPORT_NOTE})
@@ -633,12 +761,25 @@ _STATE = {
 _COLUMN_TEXT = {
     "nombre": "nombre", "telefono": "teléfono", "email": "mail", "etiquetas": "etiquetas", "compro": "compró",
     "ultimo_formulario": "último formulario", "pais": "país", "baja": "baja", "productos": "productos comprados",
+    "producto": "producto", "oferta": "oferta", "cuando": "cuándo", "motivo": "motivo",
+    "conversacion": "conversación",
+}
+_LIST_TEXT = {
+    "carrito_sin_contacto": "Carritos abandonados para ir a buscar",
+    "pago_rechazado": "Pagos rechazados para ir a buscar",
 }
 
 
 def describe_filters(filters: Mapping[str, Any]) -> list[str]:
     """Los filtros en palabras, para la pagina. Solo nombres de etiquetas, productos, fechas y paises."""
     out = []
+    if filters.get("lista") in _LIST_TEXT:
+        since, until = filters.get("desde"), filters.get("hasta")
+        span = f"desde {since}" + (f" hasta {until}" if until else "")
+        return [f"{_LIST_TEXT[str(filters['lista'])]}, {span}.",
+                "Solo quienes no recibieron un mensaje del sistema, no compraron después y no están esperando "
+                "el primero (la misma cuenta que el reporte del recuperador).",
+                "Incluye a quienes pidieron no recibir más mensajes: la columna «baja» lo dice."]
     if filters.get("etiquetas"):
         out.append("Con alguna de las etiquetas: " + ", ".join(str(x) for x in filters["etiquetas"]) + ".")
     if filters.get("sin_etiquetas"):
@@ -756,7 +897,8 @@ def page_routes(*, labels: LabelIndex | None, clock: Callable[[], datetime] | No
                 filters = ExportFilters.parse(view.get("filters"), products=frozenset(
                     [view["filters"]["producto"]] if isinstance(view.get("filters"), Mapping)
                     and isinstance(view["filters"].get("producto"), str) else []))
-                columns = parse_columns(list(view.get("columns") or ()))
+                columns = parse_columns(list(view.get("columns") or ()),
+                                        recover_list=filters.recover_list is not None)
 
                 async def read_page(after: str | None, limit: int) -> Any:
                     body = await store._rpc("approver_read_contact_export_people_v1", {  # noqa: SLF001
@@ -766,12 +908,28 @@ def page_routes(*, labels: LabelIndex | None, clock: Callable[[], datetime] | No
                         raise _Refused(str(body.get("reason_code")))
                     return body
 
-                found = await collect(read_page, labels=labels, filters=filters, columns=columns, zone=zone)
-                matched, total = found.people, found.total
-                text = export_csv(matched, columns, zone=zone)
+                if filters.recover_list is not None:
+                    # v1.1: la lista para ir a buscar, con la ventana guardada en el pedido.
+                    since, until = filters.recover_window(zone=zone, now=now())
+
+                    async def read_recover() -> Any:
+                        body = await store._rpc("approver_read_contact_export_recover_v1", {  # noqa: SLF001
+                            "p_instance": instance, "p_session_hash": session, "p_export_id": export_id,
+                            "p_from": since.isoformat(), "p_to": until.isoformat(), "p_limit": recover.MAX_EVENTS})
+                        if body.get("ok") is not True:
+                            raise _Refused(str(body.get("reason_code")))
+                        return body
+
+                    rows, summary = await collect_recover(read_recover, kind=filters.recover_list)
+                    matched, total = len(rows), summary.eventos
+                    text = export_recover_csv(rows, columns, zone=zone)
+                else:
+                    found = await collect(read_page, labels=labels, filters=filters, columns=columns, zone=zone)
+                    matched, total = len(found.people), found.total
+                    text = export_csv(found.people, columns, zone=zone)
                 marked = await store._rpc("approver_mark_contact_export_downloaded_v1", {  # noqa: SLF001
                     "p_instance": instance, "p_session_hash": session, "p_export_id": export_id,
-                    "p_count": len(matched)})
+                    "p_count": matched})
                 if marked.get("ok") is not True:
                     raise _Refused(str(marked.get("reason_code")))
             except SessionInvalid:
@@ -795,7 +953,7 @@ def page_routes(*, labels: LabelIndex | None, clock: Callable[[], datetime] | No
                 logger.info("flow_approval route=contact_export_csv export_id=%s status=503", export_id)
                 return _page(title, "El almacén no contestó. Probá en un rato.", 503)
             logger.info("flow_approval route=contact_export_csv export_id=%s status=200 rows=%s total=%s",
-                        export_id, len(matched), total)
+                        export_id, matched, total)
             stamp = now().astimezone(zone).strftime("%Y%m%d-%H%M")
             return Response(content=("﻿" + text).encode("utf-8"), media_type="text/csv; charset=utf-8",
                             headers={"Content-Disposition": f'attachment; filename="contactos-{stamp}.csv"'})

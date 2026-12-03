@@ -137,6 +137,8 @@ const DERIVED_FROM_MIGRATION = [
   '20261128400000_own_forms_registration_reminder_v1.sql',
   // A quien va el masivo (20261201000100, bulk-send-audience-v1): exige el almacen y lo preparado del masivo.
   '20261201000100_bulk_send_audience_v1.sql',
+  // Las listas para ir a buscar de la exportacion (20261203100000, contact-export-v1.1).
+  '20261203100000_contact_export_recover_lists_v1.sql',
 ];
 for (const name of DERIVED_FROM_MIGRATION) {
   if (!MIGRATIONS.includes(name) || name <= MIGRATION) {
