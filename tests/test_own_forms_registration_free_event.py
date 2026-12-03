@@ -9,7 +9,7 @@ Lo que se prueba:
 
 * el manifiesto: ``evento = "libre"`` carga sin clave fija y exige ``origenes``, ``gracias_url`` y
   ``usar_core = false``; un registro con evento fijo carga igual que antes;
-* la validacion de la clave y de la pagina de gracias (``free_registration_target``);
+* la validacion de la clave y la regla de la pagina de gracias, la misma en Python y en ``embed.js``;
 * el patron de la clave es el de la base y el del esquema de flujos, y la base admite sin mandar nada
   cuando ningun flujo confirma esa clave (``ruta = sin_flujo``, leido del SQL de 20261127500000; lo
   ejecuta ``validate_own_forms_registration_confirmation.mjs`` con «otro evento»);
@@ -32,6 +32,7 @@ import hashlib
 import json
 import re
 import shutil
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 
@@ -54,11 +55,13 @@ from bridge.own_forms import (
     OwnFormRejection,
     OwnFormSubmission,
     free_registration_target,
+    landing_thanks_page,
     render_embed_js,
 )
 from bridge.supabase import PrecheckoutAdmissionResult
 
 ROOT = Path(__file__).resolve().parents[1]
+needs_node_rule = pytest.mark.skipif(NODE is None, reason="node no esta instalado")
 SITE = "https://site.metodoraizana.com.mx"
 BASE = "https://setter-att1.example"
 THANKS = f"{SITE}/gracias"
@@ -125,10 +128,11 @@ def _submission(**fields: str) -> OwnFormSubmission:
 
 def test_the_event_and_the_thanks_page_come_from_the_landing() -> None:
     form = _free_form()
-    assert free_registration_target(form, _submission(evento="clase-15-01", gracias=f"{SITE}/gracias-15-01?x=1")) == (
-        "clase-15-01", f"{SITE}/gracias-15-01?x=1")
-    # Sin pagina, la del manifiesto.
-    assert free_registration_target(form, _submission(evento="vivo-20-01")) == ("vivo-20-01", THANKS)
+    target = free_registration_target(form, _submission(evento="clase-15-01", gracias=f"{SITE}/gracias-15-01?x=1"))
+    assert (target.event, target.thanks_url, target.thanks_rejected) == ("clase-15-01", f"{SITE}/gracias-15-01?x=1", None)
+    # Sin pagina, la del manifiesto, sin motivo: no es un error.
+    target = free_registration_target(form, _submission(evento="vivo-20-01"))
+    assert (target.event, target.thanks_url, target.thanks_rejected) == ("vivo-20-01", THANKS, None)
 
 
 @pytest.mark.parametrize("event", [
@@ -140,31 +144,70 @@ def test_an_event_key_outside_the_pattern_is_refused(event: str) -> None:
     assert refused.value.code == "evento"
 
 
-@pytest.mark.parametrize("thanks", [
-    "http://site.metodoraizana.com.mx/gracias",
-    "https://otro.example/gracias",
-    "https://site.metodoraizana.com.mx.evil.example/gracias",
-    "https://site.metodoraizana.com.mx@evil.example/gracias",
-    "https://user:pass@site.metodoraizana.com.mx/gracias",
-    "https://site.metodoraizana.com.mx:8443/gracias",
-    "https://site.metodoraizana.com.mx:99999/gracias",
-    "javascript:alert(1)",
-    "//site.metodoraizana.com.mx/gracias",
-    "https://site.metodoraizana.com.mx/gra cias",
-    f"{SITE}/" + "x" * 2048,
-])
-def test_a_thanks_page_outside_the_origins_is_refused(thanks: str) -> None:
-    with pytest.raises(OwnFormRejection) as refused:
-        free_registration_target(_free_form(), _submission(evento="clase-15-01", gracias=thanks))
-    assert refused.value.code == "gracias"
+PORT_ORIGIN = "https://site.metodoraizana.com.mx:8443"
+ORIGINS = (SITE, PORT_ORIGIN)
+# La regla comun de la pagina de gracias (landing_thanks_page y el codigo de embed.js): (URL, motivo o None).
+THANKS_CASES = [
+    (f"{SITE}/gracias-x", None),
+    ("HTTPS://site.metodoraizana.com.mx/g", None),            # el esquema sin importar mayusculas
+    ("https://SITE.metodoraizana.com.mx/g", None),            # el host tampoco
+    ("https://site.metodoraizana.com.mx:443/g", None),        # :443 es el puerto por defecto
+    (f"{PORT_ORIGIN}/g", None),                               # un origen declarado con puerto
+    ("https://site.metodoraizana.com.mx:8444/g", "origen"),   # otro puerto
+    ("https://otro.example/gracias", "origen"),
+    ("https://site.metodoraizana.com.mx.evil.example/g", "origen"),
+    ("https://site.metodoraizana.com.mx@evil.example/g", "credenciales"),
+    ("https://user:pass@site.metodoraizana.com.mx/g", "credenciales"),
+    ("http://site.metodoraizana.com.mx/g", "forma"),
+    ("/gracias-x", "forma"),                                  # relativa: no se resuelve contra la pagina
+    ("gracias-x", "forma"),
+    ("//site.metodoraizana.com.mx/g", "forma"),
+    ("javascript:alert(1)", "forma"),
+    ("https://site.metodoraizana.com.mx:99999/g", "forma"),
+    ("https://site.metodoraizana.com.mx/gra cias", "forma"),
+    (f"{SITE}/" + "x" * 2048, "forma"),
+]
 
 
-def test_the_thanks_host_compares_without_case_and_the_rejection_has_no_message_of_its_own() -> None:
-    form = _free_form()
-    assert free_registration_target(form, _submission(evento="clase-15-01", gracias="https://SITE.metodoraizana.com.mx/g"))[1] \
-        == "https://SITE.metodoraizana.com.mx/g"
-    # Lo que ve la persona no es un error suyo: el bridge no manda mensaje (y embed.js sigue a gracias).
-    assert OwnFormRejection("evento").user_message == OwnFormRejection("gracias").user_message
+@pytest.mark.parametrize(("thanks", "reason"), THANKS_CASES)
+def test_the_thanks_page_rule(thanks: str, reason: str | None) -> None:
+    url, why, _host = landing_thanks_page(thanks, ORIGINS)
+    assert (url, why) == ((thanks, None) if reason is None else (None, reason))
+
+
+def test_a_bad_thanks_page_does_not_stop_the_registration() -> None:
+    # Va la del manifiesto, con el motivo y el host para el log; nunca la URL.
+    target = free_registration_target(_free_form(), _submission(evento="clase-15-01", gracias="/gracias-x?mail=a@b.c"))
+    assert (target.event, target.thanks_url, target.thanks_rejected) == ("clase-15-01", THANKS, "forma")
+    target = free_registration_target(_free_form(), _submission(evento="clase-15-01", gracias="https://otro.example/g"))
+    assert (target.thanks_url, target.thanks_rejected, target.thanks_host) == (THANKS, "origen", "otro.example")
+
+
+JS_RULE = r"""
+'use strict';
+const fs = require('fs');
+const datos = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const salida = datos.casos.map((crudo) => {
+  const contenedor = { getAttribute: () => crudo };
+  const CONFIG = { gracias_origenes: datos.origenes };
+  return eval(datos.codigo + 'null');
+});
+process.stdout.write(JSON.stringify(salida));
+"""
+
+
+@needs_node_rule
+def test_embed_applies_the_same_thanks_page_rule(tmp_path: Path) -> None:
+    from bridge.own_forms import _FREE_EVENT_THANKS_CODE
+
+    cases = [thanks for thanks, _reason in THANKS_CASES] + ["", "  https://site.metodoraizana.com.mx/g"]
+    (tmp_path / "datos.json").write_text(json.dumps(
+        {"casos": cases, "origenes": list(ORIGINS), "codigo": _FREE_EVENT_THANKS_CODE}), encoding="utf-8")
+    (tmp_path / "regla.js").write_text(JS_RULE, encoding="utf-8")
+    done = subprocess.run([NODE, str(tmp_path / "regla.js"), str(tmp_path / "datos.json")],
+                          capture_output=True, text=True, timeout=30, check=False)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == [landing_thanks_page(raw, ORIGINS)[0] for raw in cases]
 
 
 # -- La base: el patron y la admision sin flujo ------------------------------------------------------------
@@ -180,7 +223,7 @@ def test_the_event_pattern_is_the_one_of_the_base_and_of_the_flows() -> None:
     assert base == FREE_EVENT_KEY.pattern == _REGISTRATION_EVENT.pattern
 
 
-def test_the_base_admits_an_event_no_flow_confirms_without_sending_anything() -> None:
+def test_the_sql_admits_an_event_without_flow_as_sin_flujo_with_no_case_or_plan() -> None:
     # Leido del SQL: sin un flujo nativo cuya version activa dispare con {evento: intencion, registro: <clave>},
     # la entrada admite el envio y devuelve sin_flujo, sin caso ni plan. Lo ejecuta en PGlite
     # validate_own_forms_registration_confirmation.mjs (seccion 3, «otro evento»).
@@ -314,13 +357,12 @@ def test_an_invented_event_is_admitted_without_a_flow(
     assert "route=sin_flujo" in line and "flows=-" in line
 
 
-@pytest.mark.parametrize(("extra", "code"), [
-    ({}, "evento"),
-    ({"evento": "Clase 15"}, "evento"),
-    ({"evento": "clase-15-01", "gracias": "https://otro.example/gracias"}, "gracias"),
+@pytest.mark.parametrize(("extra", "reason"), [
+    ({}, "evento_faltante"),
+    ({"evento": "Clase 15", "gracias": f"{SITE}/gracias"}, "evento_invalido"),
 ])
-def test_a_bad_event_or_thanks_page_is_refused_without_storing_anything(
-    att1_instance: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture, extra: dict, code: str
+def test_without_a_valid_event_nothing_is_stored_and_the_line_can_be_alerted(
+    att1_instance: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture, extra: dict, reason: str
 ) -> None:
     settings = _settings(att1_instance, tmp_path)
     base = _Base(flows_for=frozenset({"clase-15-01"}))
@@ -329,11 +371,63 @@ def test_a_bad_event_or_thanks_page_is_refused_without_storing_anything(
         response = _send(_first_contact_app(settings, base), "att1-registro", SITE, **extra)
 
     assert response.status_code == 422
-    # Sin mensaje (no es un error de la persona) y sin checkout: un registro nunca va a Hotmart.
-    assert response.json() == {"detail": {"codigo": code}}
+    # Sin mensaje ni checkout: embed.js muestra el error del formulario, un registro nunca va a Hotmart.
+    assert response.json() == {"detail": {"codigo": "evento"}}
     assert (len(base.registration_calls), len(base.route_calls), len(base.admission_calls)) == (0, 0, 0)
+    assert _lines(caplog, "own_form_free_event_rejected") == [
+        f"own_form_free_event_rejected form=att1-registro reason={reason}"]
     [line] = _lines(caplog, "own_form outcome=")
-    assert line.startswith(f"own_form outcome=rejected status=422 reason={code} form=att1-registro")
+    assert line.startswith("own_form outcome=rejected status=422 reason=evento form=att1-registro")
+
+
+@pytest.mark.parametrize(("gracias", "reason", "host"), [
+    ("/gracias-x?mail=ana@example.com", "forma", "-"),
+    ("https://otro.example/gracias?mail=ana@example.com", "origen", "otro.example"),
+])
+def test_a_bad_thanks_page_still_registers_with_the_manifest_one(
+    att1_instance: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture, gracias: str, reason: str, host: str
+) -> None:
+    settings = _settings(att1_instance, tmp_path)
+    base = _Base(flows_for=frozenset({"clase-15-01"}))
+
+    with caplog.at_level("INFO", logger="bridge.app"):
+        response = _send(_first_contact_app(settings, base), "att1-registro", SITE, evento="clase-15-01",
+                         gracias=gracias)
+
+    assert response.status_code == 200 and response.json()["gracias_url"] == THANKS
+    assert [call["registration_event"] for call in base.registration_calls] == ["clase-15-01"]
+    [line] = _lines(caplog, "own_form_free_event_thanks_rejected")
+    assert line == f"own_form_free_event_thanks_rejected form=att1-registro evento=clase-15-01 reason={reason} host={host}"
+    assert not any("mail=" in r.getMessage() for r in caplog.records)
+
+
+def test_the_own_page_of_a_free_event_form_is_404(att1_instance: Path, tmp_path: Path) -> None:
+    # La pagina propia no tiene landing que diga el evento: todo envio desde ahi seria un 422.
+    app = _first_contact_app(_settings(att1_instance, tmp_path), _Base())
+
+    async def get(path: str) -> int:
+        transport = httpx.ASGITransport(app=app)  # type: ignore[arg-type]
+        async with httpx.AsyncClient(transport=transport, base_url=BASE) as client:
+            return (await client.get(path)).status_code
+
+    assert asyncio.run(get("/f/att1-registro")) == 404
+    assert asyncio.run(get("/f/att1-registro/embed.js")) == 200
+    assert asyncio.run(get("/f/att1-clase-28-11")) == 200
+
+
+def test_with_a_registration_flag_off_the_free_form_goes_as_today_with_its_event_checked(
+    att1_instance: Path, tmp_path: Path
+) -> None:
+    # D-P7.4 / D-43.4: con un flag del registro apagado, va como un registro sin el registro activo (como uno
+    # de precheckout), pero la clave y la pagina se validan igual.
+    settings = replace(_settings(att1_instance, tmp_path), own_forms_registration_flow_enabled=False)  # type: ignore[type-var]
+    base = _Base(flows_for=frozenset({"clase-15-01"}))
+    ok = _send(_first_contact_app(settings, base), "att1-registro", SITE, evento="clase-15-01",
+               gracias=f"{SITE}/gracias-15-01")
+    assert ok.status_code == 200 and ok.json()["gracias_url"] == f"{SITE}/gracias-15-01"
+    assert (len(base.registration_calls), len(base.route_calls)) == (0, 1)
+    bad = _send(_first_contact_app(settings, _Base()), "att1-registro", SITE)
+    assert bad.status_code == 422
 
 
 def test_a_fixed_event_registration_ignores_what_the_browser_sends(att1_instance: Path, tmp_path: Path) -> None:
@@ -428,6 +522,8 @@ def test_the_free_event_form_sends_the_event_and_the_thanks_page_of_the_landing(
 @pytest.mark.parametrize(("gracias", "destination"), [
     (f"{SITE}/gracias-clase-15-01", f"{SITE}/gracias-clase-15-01"),
     ("https://otro.example/gracias", THANKS),
+    ("/gracias-relativa", THANKS),
+    ("HTTPS://site.metodoraizana.com.mx:443/g", "HTTPS://site.metodoraizana.com.mx:443/g"),
     (None, THANKS),
 ])
 def test_without_the_bridge_it_goes_to_the_landing_thanks_page_never_to_hotmart(
@@ -440,6 +536,16 @@ def test_without_the_bridge_it_goes_to_the_landing_thanks_page_never_to_hotmart(
               fetch={"tipo": "responde", "status": 500})
     assert out["href"] == destination
     assert out["eventos"] == ["setter-form:sin-registro"]
+
+
+@needs_node
+def test_a_missing_event_shows_the_form_error_and_stays(tmp_path: Path) -> None:
+    out = run(tmp_path, form=_free_form(), pagina=f"{SITE}/clase", atributos={},
+              fetch={"tipo": "responde", "status": 422, "body": {"detail": {"codigo": "evento"}}})
+    assert out["href"] == f"{SITE}/clase"
+    assert "sf-error" in out["clase"]
+    assert out["mensaje"] == "No pudimos enviar tus datos. Intenta de nuevo en un momento."
+    assert out["fetches"][0]["cuerpo"]["evento"] == ""
 
 
 @needs_node

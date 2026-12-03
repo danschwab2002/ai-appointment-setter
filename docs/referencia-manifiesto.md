@@ -385,7 +385,7 @@ usar_core = false
 | `gracias_url` | A dónde va la persona después de anotarse. Obligatoria en un registro. Con `evento = "libre"` es la de respaldo: la que se usa si la landing no manda la suya o si el bridge no contesta y la de la landing no es de un origen declarado | Sin ella en un registro, no carga |
 | `usar_core` | En un registro, `false` obligatorio: el core armaría el checkout | `true` en un registro no carga |
 
-Con `evento = "libre"`, la landing lleva `<div data-setter-form="<clave>" data-setter-evento="clase-15-01" data-setter-gracias="https://…">`. Un envío con una clave mal formada o una página de gracias fuera de `origenes` se rechaza (422 `evento` o `gracias`) y no se guarda; una clave bien formada que ningún flujo confirma se admite sin mandar nada. La sección sola no prende nada: los formularios corren con `OWN_FORMS_ENABLED` y el registro con los flags de *Registro a un evento* del contrato.
+Con `evento = "libre"`, la landing lleva `<div data-setter-form="<clave>" data-setter-evento="clase-15-01" data-setter-gracias="https://…">`. Sin clave, o con una clave mal formada, el envío se rechaza (422 `evento`), no se guarda y la página muestra el error del formulario. Una página de gracias que no es `https://` absoluta o no es de un origen de `origenes` no frena el registro: va la `gracias_url` y queda una línea en el log. Una clave bien formada que ningún flujo confirma se admite sin mandar nada. `/f/<clave>` de un formulario libre da 404: se usa solo embebido en la landing. La sección sola no prende nada: los formularios corren con `OWN_FORMS_ENABLED` y el registro con los flags de *Registro a un evento* del contrato.
 
 ## `[[productos]]`, opcional
 

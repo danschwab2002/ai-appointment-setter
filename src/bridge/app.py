@@ -14786,6 +14786,9 @@ def create_app(
     @app.get("/f/{form_key}")
     async def own_form_page(form_key: str) -> Response:
         form, _route, _landing = _own_form_or_404(form_key)
+        if form.free_event:
+            # P7: la pagina propia no tiene landing que diga el evento; todo envio daria 422.
+            raise HTTPException(status_code=404, detail="not_found")
         base = settings.own_forms_public_base_url
         html = render_page_html(form, embed_url=f"{base}/f/{form.key}/embed.js")
         return Response(
@@ -14914,11 +14917,28 @@ def create_app(
         free_event_log: dict[str, object] = {}
         if form.free_event:
             try:
-                registration_event, thanks_url = free_registration_target(form, submission)
+                target = free_registration_target(form, submission)
             except OwnFormRejection as exc:
-                # Un error de la landing, no de la persona: sin mensaje, y embed.js la lleva a la
-                # pagina de gracias igual. No se guarda nada.
+                # Sin clave valida no hay a que evento anotar a la persona: no se guarda nada y embed.js
+                # muestra el error del formulario (no «listo»). Una linea propia para alertarlo: es un
+                # error de la landing, no de la persona.
+                logger.warning(
+                    "own_form_free_event_rejected form=%s reason=%s",
+                    form.key,
+                    "evento_faltante" if not submission.event else "evento_invalido",
+                )
                 return refused(422, exc.code, outcome="rejected", reason=exc.code)
+            registration_event, thanks_url = target.event, target.thanks_url
+            if target.thanks_rejected is not None:
+                # La pagina de gracias de la landing no sirve: el registro entra igual con la del
+                # manifiesto. Solo el motivo y el host, nunca la URL (puede traer datos en la query).
+                logger.warning(
+                    "own_form_free_event_thanks_rejected form=%s evento=%s reason=%s host=%s",
+                    form.key,
+                    target.event,
+                    target.thanks_rejected,
+                    target.thanks_host or "-",
+                )
             free_event_log = {"evento": registration_event}
         try:
             translation = translate_own_form_submission(

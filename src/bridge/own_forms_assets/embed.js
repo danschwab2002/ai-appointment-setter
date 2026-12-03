@@ -383,7 +383,7 @@
           detail: { clave: clave, estado: estado }
         }));
       } catch (e) { /* un listener roto no frena el envío */ }
-      var detalle = json && json.detail;
+      var detalle = json && json.detail;/*__SF_EVENTO_LIBRE_SIN_EVENTO__*/
       var aviso = (estado === 422 && detalle && typeof detalle === 'object'
         && typeof detalle.mensaje === 'string' && detalle.mensaje) ? detalle.mensaje : '';
       function continuar() {

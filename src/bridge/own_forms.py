@@ -51,7 +51,7 @@ _URL_MAX_LENGTH = 2048
 # ``^[a-z0-9][a-z0-9-]{2,39}$``) y la pagina de gracias, una URL https.
 FREE_EVENT_KEY = re.compile(r"[a-z0-9][a-z0-9-]{2,39}")
 _EVENT_MAX_READ = 64
-_THANKS_URL = re.compile(r"https://[^\s\"'<>]+")
+_THANKS_URL = re.compile(r"(?i)https://[^\s\"'<>]+")
 _ASCII_TRIM_CHARS = " \t\n\r\f\v"
 _UTM_FIELDS = ("utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term")
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -69,12 +69,23 @@ _FREE_EVENT_BODY_CODE = (
 # (la misma regla que aplica el bridge); si no, la del manifiesto, como un registro con evento fijo.
 _FREE_EVENT_THANKS_CODE = (
     "(function () {"
-    " var g = urlSegura(contenedor.getAttribute('data-setter-gracias'));"
-    " if (!g) return null;"
-    " try { var u = new URL(g); } catch (e) { return null; }"
+    " var crudo = contenedor.getAttribute('data-setter-gracias') || '';"
+    " if (crudo.length > 2048 || !/^https:\\/\\/[^\\s\"'<>]+$/i.test(crudo)) return null;"
+    " try { var u = new URL(crudo); } catch (e) { return null; }"
+    " if (u.protocol !== 'https:' || !u.hostname || u.username || u.password) return null;"
     " var origenes = Array.isArray(CONFIG.gracias_origenes) ? CONFIG.gracias_origenes : [];"
-    " return (u.protocol === 'https:' && !u.username && !u.password && origenes.indexOf(u.origin) !== -1) ? g : null;"
+    " return origenes.indexOf(u.origin) !== -1 ? crudo : null;"
     " })() || "
+)
+# Un 422 ``evento``: la landing no mando a que evento anotar a la persona y el bridge no guardo nada.
+# No se muestra «listo» ni se redirige: el error del formulario, como cuando el bridge no anda.
+_FREE_EVENT_NO_EVENT_MARKER = "/*__SF_EVENTO_LIBRE_SIN_EVENTO__*/"
+_FREE_EVENT_NO_EVENT_CODE = (
+    "\n      if (estado === 422 && detalle && typeof detalle === 'object' && detalle.codigo === 'evento') {"
+    "\n        mostrar(MENSAJES.red, 'error');"
+    "\n        habilitar();"
+    "\n        return;"
+    "\n      }"
 )
 # El checkout de Hotmart del core (lancemos/core src/superpowers/checkouts.js).
 _HOTMART_CHECKOUT_MODE = "10"
@@ -536,37 +547,69 @@ def own_form_admission(form: object, *, registration_active: bool) -> str:
     return OWN_FORM_ADMISSION_TODAY
 
 
-def free_registration_target(form: object, submission: OwnFormSubmission) -> tuple[str, str | None]:
+@dataclass(frozen=True)
+class FreeRegistrationTarget:
+    """P7: a que evento se anota un envio y a donde va la persona despues.
+
+    ``thanks_rejected`` es el motivo por el que no se uso la pagina de la landing (``forma``,
+    ``credenciales`` u ``origen``), o None. Una pagina mala no frena el registro: va la del manifiesto.
+    """
+
+    event: str
+    thanks_url: str | None
+    thanks_rejected: str | None = None
+    thanks_host: str | None = None
+
+
+def landing_thanks_page(raw: str, origins: tuple[str, ...]) -> tuple[str | None, str | None, str | None]:
+    """La regla comun de la pagina de gracias de la landing (P7), la misma que aplica ``embed.js``.
+
+    Devuelve ``(url, motivo, host)``: la URL tal cual vino si sirve, o None con el motivo. Sirve una URL
+    absoluta ``https://`` (el esquema sin importar mayusculas; una ruta relativa no se resuelve contra la
+    pagina), de hasta 2.048 caracteres, sin espacios ni ``"'<>``, sin usuario ni clave, cuyo origen
+    normalizado (esquema y host en minusculas, sin el ``:443`` por defecto) es uno de ``origenes``.
+    """
+
+    if len(raw) > _URL_MAX_LENGTH or _THANKS_URL.fullmatch(raw) is None:
+        return None, "forma", None
+    try:
+        parts = urlsplit(raw)
+        port = parts.port
+    except ValueError:
+        return None, "forma", None
+    host = parts.hostname
+    if parts.scheme.lower() != "https" or not host:
+        return None, "forma", None
+    if parts.username is not None or parts.password is not None:
+        return None, "credenciales", host
+    origin = f"https://{host}" + (f":{port}" if port is not None and port != 443 else "")
+    if origin not in origins:
+        return None, "origen", host
+    return raw, None, host
+
+
+def free_registration_target(form: object, submission: OwnFormSubmission) -> FreeRegistrationTarget:
     """P7: la clave del evento y la pagina de gracias de un envio a un registro con ``evento = "libre"``.
 
     La clave es la que manda la landing (``data-setter-evento``), con el patron de siempre: a-z, 0-9 y
     guiones, de 3 a 40, empezando por letra o numero (el de ``dispara.registro`` y el que exige la base
-    en ``p_registration_event``). Sin clave o con otra forma: ``OwnFormRejection("evento")``.
+    en ``p_registration_event``). Sin clave: ``OwnFormRejection("evento")``; no hay a que anotarla.
 
-    La pagina de gracias es la de la landing (``data-setter-gracias``) si vino: una URL https, sin
-    usuario ni clave, cuyo origen (``https://host[:puerto]``) es uno de ``origenes`` del formulario;
-    si no, ``OwnFormRejection("gracias")``. Si no vino, la ``gracias_url`` del manifiesto.
+    La pagina de gracias es la de la landing (``data-setter-gracias``) si cumple ``landing_thanks_page``;
+    si no vino o no cumple, la ``gracias_url`` del manifiesto, con el motivo en ``thanks_rejected``.
     """
 
     event = submission.event
     if FREE_EVENT_KEY.fullmatch(event) is None:
         raise OwnFormRejection("evento")
     raw = submission.thanks
+    manifest = form.thanks_url  # type: ignore[attr-defined]
     if not raw:
-        return event, form.thanks_url  # type: ignore[attr-defined]
-    if len(raw) > _URL_MAX_LENGTH or _THANKS_URL.fullmatch(raw) is None:
-        raise OwnFormRejection("gracias")
-    try:
-        parts = urlsplit(raw)
-        port = parts.port
-    except ValueError:
-        raise OwnFormRejection("gracias") from None
-    if parts.scheme != "https" or parts.username is not None or parts.password is not None or not parts.hostname:
-        raise OwnFormRejection("gracias")
-    origin = f"https://{parts.hostname}" + (f":{port}" if port is not None else "")
-    if origin not in form.origins:  # type: ignore[attr-defined]
-        raise OwnFormRejection("gracias")
-    return event, raw
+        return FreeRegistrationTarget(event, manifest)
+    url, reason, host = landing_thanks_page(raw, tuple(form.origins))  # type: ignore[attr-defined]
+    if url is None:
+        return FreeRegistrationTarget(event, manifest, thanks_rejected=reason, thanks_host=host)
+    return FreeRegistrationTarget(event, url)
 
 
 # ------------------------------------------------------------------ limits
@@ -691,6 +734,7 @@ def render_embed_js(
     for marker, code in (
         (_FREE_EVENT_BODY_MARKER, _FREE_EVENT_BODY_CODE),
         (_FREE_EVENT_THANKS_MARKER, _FREE_EVENT_THANKS_CODE),
+        (_FREE_EVENT_NO_EVENT_MARKER, _FREE_EVENT_NO_EVENT_CODE),
     ):
         if source.count(marker) != 1:
             raise RuntimeError(f"embed.js must contain {marker} exactly once")
