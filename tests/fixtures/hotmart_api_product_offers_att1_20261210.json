@@ -1,0 +1,179 @@
+{
+  "_origen": {
+    "clase": "captura real",
+    "fuente": "API de Hotmart de la cuenta de ATT1, leida desde adentro del bridge de ATT1 (setter-bridge:v1.48.1) con las credenciales de lectura de la instancia, solo GET",
+    "leido_en": "2026-12-10T02:55Z",
+    "endpoints": [
+      "GET /products/api/v1/products?id=5071808",
+      "GET /products/api/v1/products/:ucode/offers"
+    ],
+    "encargo": "E-680 (F6 del plan de multiproducto)",
+    "enmascarado": "nada: productos y ofertas no traen datos de personas ni secretos; los codigos de oferta ya son publicos en los links de checkout",
+    "nota": "items tal como los devolvio la API; page_info es el de una pagina unica (la lectura no tuvo next_page_token)"
+  },
+  "respuestas": {
+    "200": {
+      "items": [
+        {
+          "price": {
+            "value": 47,
+            "currency_code": "USD"
+          },
+          "payment_mode": "PAY_IN_FULL",
+          "code": "bmaztyhg",
+          "description": "",
+          "is_smart_recovery_enabled": false,
+          "is_main_offer": true,
+          "name": "VSL | ORG | A | 47USD 🟢",
+          "is_currency_conversion_enabled": true,
+          "direct_offer_link_for_creator": "https://pay.hotmart.com?off=bmaztyhg"
+        },
+        {
+          "price": {
+            "value": 47,
+            "currency_code": "USD"
+          },
+          "payment_mode": "PAY_IN_FULL",
+          "code": "si2c5i2i",
+          "description": "",
+          "is_smart_recovery_enabled": false,
+          "is_main_offer": false,
+          "name": "PRUEBA EQUIPO | LANZAMIENTO AE | 47USD 🧪",
+          "is_currency_conversion_enabled": true,
+          "direct_offer_link_for_creator": "https://pay.hotmart.com?off=si2c5i2i"
+        },
+        {
+          "price": {
+            "value": 47,
+            "currency_code": "USD"
+          },
+          "payment_mode": "PAY_IN_FULL",
+          "code": "wmkq4ba9",
+          "description": "Alimenta tu Tiroides",
+          "is_smart_recovery_enabled": false,
+          "is_main_offer": false,
+          "name": "VSL | ADS | BLACK NOV | 47USD 🟢",
+          "is_currency_conversion_enabled": true,
+          "direct_offer_link_for_creator": "https://pay.hotmart.com?off=wmkq4ba9"
+        },
+        {
+          "price": {
+            "value": 47,
+            "currency_code": "USD"
+          },
+          "payment_mode": "PAY_IN_FULL",
+          "code": "aqfwecjt",
+          "description": "Alimenta tu Tiroides",
+          "is_smart_recovery_enabled": false,
+          "is_main_offer": false,
+          "name": "BUMP OFFER MEMBRESIA | 47USD 🟢",
+          "is_currency_conversion_enabled": true,
+          "direct_offer_link_for_creator": "https://pay.hotmart.com?off=aqfwecjt"
+        },
+        {
+          "price": {
+            "value": 47,
+            "currency_code": "USD"
+          },
+          "payment_mode": "PAY_IN_FULL",
+          "code": "gopi6lh7",
+          "description": "Alimenta tu Tiroides",
+          "is_smart_recovery_enabled": false,
+          "is_main_offer": false,
+          "name": "VSL | PAUTA | A | 47USD | HISTORICO🔴",
+          "is_currency_conversion_enabled": true,
+          "direct_offer_link_for_creator": "https://pay.hotmart.com?off=gopi6lh7"
+        },
+        {
+          "price": {
+            "value": 67,
+            "currency_code": "USD"
+          },
+          "payment_mode": "PAY_IN_FULL",
+          "code": "42urk6fc",
+          "description": "Alimenta tu Tiroides",
+          "is_smart_recovery_enabled": false,
+          "is_main_offer": false,
+          "name": "VSL | PAUTA-ATT2 | A | 67USD | HISTORICO🔴",
+          "is_currency_conversion_enabled": true,
+          "direct_offer_link_for_creator": "https://pay.hotmart.com?off=42urk6fc"
+        },
+        {
+          "price": {
+            "value": 47,
+            "currency_code": "USD"
+          },
+          "payment_mode": "PAY_IN_FULL",
+          "code": "70wzadh0",
+          "description": "Alimenta tu Tiroides",
+          "is_smart_recovery_enabled": false,
+          "is_main_offer": false,
+          "name": "VSL | ORG-ATT2 | A | 47USD | HISTORICO🔴",
+          "is_currency_conversion_enabled": true,
+          "direct_offer_link_for_creator": "https://pay.hotmart.com?off=70wzadh0"
+        },
+        {
+          "price": {
+            "value": 47,
+            "currency_code": "USD"
+          },
+          "payment_mode": "PAY_IN_FULL",
+          "code": "7szu9m58",
+          "description": "Alimenta tu Tiroides",
+          "is_smart_recovery_enabled": false,
+          "is_main_offer": false,
+          "name": "VSL | PAUTA-ATT2 | A | 47USD | HISTORICO🔴",
+          "is_currency_conversion_enabled": true,
+          "direct_offer_link_for_creator": "https://pay.hotmart.com?off=7szu9m58"
+        },
+        {
+          "price": {
+            "value": 842.24,
+            "currency_code": "MXN"
+          },
+          "payment_mode": "PAY_IN_FULL",
+          "code": "q9ll2c9p",
+          "description": "Alimenta Tu Tiroides",
+          "is_smart_recovery_enabled": false,
+          "is_main_offer": false,
+          "name": "RETARG HOT SALE | PAUTA | 977MXN | HISTORICO🔴",
+          "is_currency_conversion_enabled": true,
+          "direct_offer_link_for_creator": "https://pay.hotmart.com?off=q9ll2c9p"
+        },
+        {
+          "price": {
+            "value": 47,
+            "currency_code": "USD"
+          },
+          "payment_mode": "PAY_IN_FULL",
+          "code": "2uafw5bg",
+          "description": "Alimenta tu Tiroides",
+          "is_smart_recovery_enabled": false,
+          "is_main_offer": false,
+          "name": "VSL | PAUTA | D | 47USD 🟢",
+          "is_currency_conversion_enabled": true,
+          "direct_offer_link_for_creator": "https://pay.hotmart.com?off=2uafw5bg"
+        },
+        {
+          "price": {
+            "value": 47,
+            "currency_code": "USD"
+          },
+          "payment_mode": "PAY_IN_FULL",
+          "code": "83utgyow",
+          "description": "Alimenta tu Tiroides",
+          "is_smart_recovery_enabled": false,
+          "is_main_offer": false,
+          "name": "RECUPERACIONES | 47USD 🟢",
+          "is_currency_conversion_enabled": true,
+          "direct_offer_link_for_creator": "https://pay.hotmart.com?off=83utgyow"
+        }
+      ],
+      "page_info": {
+        "next_page_token": null,
+        "prev_page_token": null,
+        "results_per_page": 11
+      }
+    }
+  }
+}

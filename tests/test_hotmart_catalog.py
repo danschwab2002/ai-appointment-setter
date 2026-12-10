@@ -37,6 +37,7 @@ from bridge.hotmart_catalog import (
     build_catalog_reader,
     catalog_read_enabled,
     hotlink_from_offer_link,
+    is_offer_link_without_hotlink,
     minimo_from_reading,
     parse_offer_item,
     parse_product_item,
@@ -593,3 +594,71 @@ def test_minimo_warns_long_name_and_non_single_payment() -> None:
         HotmartProductReading(product=long_name, offers=(subscription,), warnings=())
     )
     assert draft.warnings == ("name_too_long", "payment_mode:aaaa1111:SUBSCRIPTION")
+
+
+# --- la captura real (F6, E-680): ATT1, 2026-12-10 -----------------------------
+
+
+def _real(name: str) -> dict[str, Any]:
+    data = json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+    assert data["_origen"]["clase"] == "captura real"
+    return data["respuestas"]
+
+
+REAL_PRODUCTS = _real("hotmart_api_products_list_att1_20261210.json")
+REAL_OFFERS = _real("hotmart_api_product_offers_att1_20261210.json")
+
+
+def test_real_capture_reads_the_product_and_its_eleven_offers() -> None:
+    ucode = REAL_PRODUCTS["200"]["items"][0]["ucode"]
+    fake = FakeHotmart(
+        {
+            ("/products/api/v1/products", None): [httpx.Response(200, json=REAL_PRODUCTS["200"])],
+            (f"/products/api/v1/products/{ucode}/offers", None): [
+                httpx.Response(200, json=REAL_OFFERS["200"])
+            ],
+        }
+    )
+    reading = asyncio.run(fake.reader().read_product(5071808))
+    assert isinstance(reading, HotmartProductReading)
+    assert reading.product.product_id == 5071808
+    assert reading.product.status == "ACTIVE"
+    assert reading.warnings == ()
+    codes = {offer.code: offer for offer in reading.offers}
+    assert len(codes) == 11
+    # el precio llega como entero en la cuenta real y se vuelca como texto
+    assert (codes["si2c5i2i"].price, codes["si2c5i2i"].currency) == ("47", "USD")
+    assert (codes["q9ll2c9p"].price, codes["q9ll2c9p"].currency) == ("842.24", "MXN")
+    assert [o.code for o in reading.offers if o.is_main_offer] == ["bmaztyhg"]
+    # la API real no da el hotlink: https://pay.hotmart.com?off=<codigo>
+    assert all(o.hotlink is None and o.link_without_hotlink for o in reading.offers)
+    draft = minimo_from_reading(reading)
+    assert draft.fields["hotmart"] == {"producto_id": 5071808, "hotlink": None}
+    assert "hotlink_not_in_api" in draft.warnings
+    assert "hotlink_missing" not in draft.warnings
+    assert [o["codigo"] for o in draft.fields["ofertas"] if o["por_defecto"]] == ["bmaztyhg"]
+
+
+@pytest.mark.parametrize(
+    ("link", "code", "expected"),
+    [
+        ("https://pay.hotmart.com?off=bmaztyhg", "bmaztyhg", True),
+        ("https://pay.hotmart.com/?off=bmaztyhg", "bmaztyhg", True),
+        ("https://pay.hotmart.com?off=bmaztyhg", "otra1234", False),
+        ("https://pay.hotmart.com/A00000000A?off=bmaztyhg", "bmaztyhg", False),
+        ("http://pay.hotmart.com?off=bmaztyhg", "bmaztyhg", False),
+        ("https://evil.example?off=bmaztyhg", "bmaztyhg", False),
+        (None, "bmaztyhg", False),
+    ],
+)
+def test_is_offer_link_without_hotlink(link: Any, code: str, expected: bool) -> None:
+    assert is_offer_link_without_hotlink(link, code) is expected
+
+
+def test_mixed_links_without_hotlink_still_warn_missing() -> None:
+    real, _ = parse_offer_item(REAL_OFFERS["200"]["items"][0])
+    assert real is not None and real.link_without_hotlink
+    broken = HotmartOffer(**{**real.__dict__, "code": "zzzz9999", "link_without_hotlink": False})
+    draft = minimo_from_reading(_reading(real, broken))
+    assert "hotlink_missing" in draft.warnings
+    assert "hotlink_not_in_api" not in draft.warnings

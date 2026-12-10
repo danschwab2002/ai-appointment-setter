@@ -42,6 +42,17 @@ La lista de productos **no trae el hotlink**: sale del `direct_offer_link_for_cr
 
 `HOTMART_CATALOG_READ_ENABLED`, apagado por defecto. En este contrato lo lee el módulo de un mapping que le pasa quien lo use; el que lo cablee en la configuración del bridge (MP-17) lo suma a `Settings` y a `.env.example`. Apagado no cambia nada: ningún módulo del bridge importa `hotmart_catalog` en `0.1.0` (lo prueba `tests/test_hotmart_catalog.py`).
 
-## 6. Lo que falta medir
+## 6. Lo que se midió (F6, E-680, 2026-12-10) y lo que falta
+
+**Medido** contra la cuenta real de ATT1, desde adentro de su bridge (`setter-bridge:v1.48.1`), con sus credenciales de lectura y solo `GET`. La respuesta quedó en `tests/fixtures/hotmart_api_products_list_att1_20261210.json` y `…_product_offers_att1_20261210.json`, y `tests/test_hotmart_catalog.py` la lee entera:
+
+- El filtro `id` **filtra**: la búsqueda de 5071808 devolvió un solo producto, en una cuenta con 28.
+- `price.value` llega como **número** (entero en las ofertas de 47 USD; `842.24` en una de MXN).
+- `direct_offer_link_for_creator` llega en las 11 ofertas, pero con la forma `https://pay.hotmart.com?off=<codigo>`, **sin el hotlink en la ruta**. La lectura marca esas ofertas con `link_without_hotlink` y, si ninguna da el hotlink, el mínimo advierte `hotlink_not_in_api` en lugar de `hotlink_missing`: el hotlink lo pone el usuario o sale del manifiesto de la instancia (`[[hotmart.ofertas]]` ya lo tiene). `hotlink_missing` queda para un link con otra forma.
+- La oferta principal (`is_main_offer`) es una sola.
+
+**Sigue sin medir:** qué responde la búsqueda de un ID que no existe (200 vacío o 404), el máximo real de `max_results`, y una cuenta con más de una página. El texto de abajo es el de la versión `0.1.0`, antes de la medición.
+
+### 6.1 Lo que faltaba medir (texto de la 0.1.0)
 
 Los fixtures (`tests/fixtures/hotmart_api_products_list_doc_20261114.json`, `…_product_offers_doc_20261114.json`) son **los ejemplos de la documentación, no capturas**. Antes de que MP-17 prenda el flag hay que capturar F6: las dos respuestas reales, en solo lectura, con las credenciales de la instancia adentro de su contenedor, enmascaradas, y correr el parser contra ellas. Sin verificar: si `id` filtra de verdad, qué responde la búsqueda de un ID que no existe (200 vacío o 404), el máximo real de `max_results`, si `price.value` viene como número o como texto y si `direct_offer_link_for_creator` llega en producción. **Riesgo a cerrar con F6:** un 404 de una ruta o un permiso mal armado también se leería como «no está», y MP-17 no lo puede distinguir de un producto borrado hasta ver el `error` real del cuerpo; y si `id` no filtra, una cuenta con más de 1.000 productos termina en `too_many_pages`. **Plan B** (el `__NUXT_DATA__` del checkout público, sin credenciales) y **plan C** (a mano) no están en `0.1.0`: el plan B necesita una página capturada cruda, que hoy no está en `tests/fixtures/` (los `hotmart_checkout_*` guardan solo un resumen).
