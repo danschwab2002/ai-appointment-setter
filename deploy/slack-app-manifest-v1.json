@@ -4,13 +4,13 @@
     "minor_version": 1
   },
   "display_information": {
-    "name": "SupportMagician Ops",
+    "name": "lancemos-recuperador-ops",
     "description": "Avisos operativos y revisiones humanas de SupportMagician.",
     "background_color": "#4A154B"
   },
   "features": {
     "bot_user": {
-      "display_name": "SupportMagician Ops",
+      "display_name": "lancemos-recuperador-ops",
       "always_online": false
     }
   },
