@@ -256,3 +256,42 @@ def test_verify_needs_the_bridge_container() -> None:
         script.Config.from_env(env, needs_bridge=True)
     assert script.Config.from_env(env, needs_bridge=False).bridge_filter == ""
     assert out.getvalue() == ""
+
+
+# ------------------------------------------------------------------ las ofertas sumadas desde la pagina (G1-06 E5)
+
+ATT1_SIN = Path(__file__).parent / "fixtures/instances/att1-85a2d1f-20261203/instancia.toml"
+ATT1_CON = Path(__file__).parent / "fixtures/instances/att1-523da17-20261210/instancia.toml"
+
+
+def test_published_offer_additions_the_new_version_would_lose_are_refused() -> None:
+    state = {**current(), "sumadas": [{"funnel_ref": "att1", "codigo": "si2c5i2i"}]}
+    docker = FakeDocker(state=state)
+    code, out = run(docker, *ARGS)
+    assert code == script.EXIT_REFUSED and "ofertas sumadas desde la pagina" in out and "att1: si2c5i2i" in out
+    assert docker.publishes() == []
+    # Un manifiesto nuevo que no la declara (el real de ATT1 de antes del kit 4): tampoco.
+    code, out = run(FakeDocker(state=state), *ARGS, "--manifiesto", str(ATT1_SIN))
+    assert code == script.EXIT_REFUSED and "no declara ofertas sumadas" in out and "att1: si2c5i2i" in out
+    # El que la declara (el real del kit 4): sigue al plan.
+    docker = FakeDocker(state=state)
+    code, out = run(docker, *ARGS, "--manifiesto", str(ATT1_CON))
+    assert code == script.EXIT_OK and "EN SECO" in out, out
+
+
+def test_without_offer_additions_nothing_changes() -> None:
+    docker = FakeDocker(state={**current(), "sumadas": []})
+    code, out = run(docker, *ARGS)
+    assert code == script.EXIT_OK and "EN SECO" in out
+
+
+def test_the_read_of_the_added_offers_survives_a_base_without_the_table() -> None:
+    sql = script.SQL_CURRENT_ADDITIONS
+    lines = sql.splitlines()
+    assert lines[0] == ("select to_regclass('public.instance_offer_additions') is not null as offer_additions "
+                        "\\gset") and lines[1] == "\\if :offer_additions"
+    with_table, without = sql.split("\n\\else\n")
+    assert "from public.instance_offer_additions a" in with_table and "a.status = 'publicada'" in with_table
+    assert "instance_offer_additions a" not in without and "'sumadas', '[]'::jsonb" in without
+    for verb in ("insert ", "update ", "delete "):
+        assert verb not in sql.lower()

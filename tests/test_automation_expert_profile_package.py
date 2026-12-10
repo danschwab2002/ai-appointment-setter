@@ -147,6 +147,7 @@ SKILLS = ("flujos/armar-una-campana", "flujos/instruccion-temporal", "flujos/cre
           "flujos/exportar-contactos",
           "flujos/link-con-palabra-clave",
           "flujos/editar-el-conocimiento",
+          "ofertas/sumar-una-oferta",
           "plataformas/hotmart", "plataformas/ghl-formularios", "plataformas/chatwoot-whatsapp")
 
 
@@ -161,10 +162,11 @@ def test_the_skills_are_listable_and_only_ours() -> None:
         assert front["name"] == path.split("/")[1], path
         assert 0 < len(front["description"]) <= 60, path
         assert f"`{front['name']}`" in soul, path
-    for category in ("flujos", "plataformas"):
+    for category in ("flujos", "ofertas", "plataformas"):
         description = yaml.safe_load((PROFILE / "skills" / category / "DESCRIPTION.md").read_text(encoding="utf-8").split("---\n", 2)[1])
         assert len(description["description"]) > 100
     examples = {"flujos": ("les llegue algo a los que compran", "cambiá la espera"),
+                "ofertas": ("sumá la oferta", "sacá la oferta de prueba"),
                 "plataformas": ("reembolso", "ventana de 24 horas")}
     for category, needed in examples.items():
         text = (PROFILE / "skills" / category / "DESCRIPTION.md").read_text(encoding="utf-8")
@@ -908,3 +910,19 @@ def test_the_soul_lets_an_approver_hand_over_the_test_group_phone() -> None:
     for skill in ("crear-un-flujo", "pasar-flujo-al-sistema-nuevo"):
         text = (PROFILE / "skills" / "flujos" / skill / "SKILL.md").read_text(encoding="utf-8")
         assert "`add_to_test_group`" in text and "¿Querés que sume a alguien al grupo de prueba?" in text, skill
+
+
+def test_the_offer_skill_proposes_and_never_adds_or_retires() -> None:
+    # G1-06 E6 (instance-offer-additions-v1 1.3.0): el AE lee, propone y valida; suma y retira un aprobador.
+    text = _skill("ofertas/sumar-una-oferta")
+    first = text.index("`read_hotmart_offers`")
+    assert first < text.index("`propose_offer`") < text.index("`validate_offer`")
+    for needed in ("`declarada`", "`no_sumable`", "`sumable`", "entra a la recuperación", "Vos no la sumás",
+                   "Vos no la sacás", "«Retirar»", "`offers_not_enabled`", "`precio_distinto_del_producto`",
+                   "Precio y moneda no se preguntan"):
+        assert needed in text, needed
+    campaign = _skill("flujos/armar-una-campana")
+    assert "lo hace el equipo, no se puede desde acá" not in campaign
+    assert "sumala con `propose_offer`" in campaign and "`sumar-una-oferta`" in campaign
+    soul = (PROFILE / "SOUL.md").read_text(encoding="utf-8")
+    assert "cargá `sumar-una-oferta` antes de tu primera respuesta" in soul

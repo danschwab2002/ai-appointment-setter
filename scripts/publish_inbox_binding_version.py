@@ -27,7 +27,14 @@ Las filas viejas no se tocan (son inmutables una vez publicadas) salvo el
 binding ``n``, que pasa a ``retired``. Volver atras es correr el mismo comando
 con el inbox viejo: publica ``n + 2`` apuntando al de antes.
 
-Frena sin escribir nada si el inbox nuevo no existe en la cuenta de Chatwoot del
+Frena sin escribir nada si hay **ofertas sumadas desde la pagina** publicadas sobre
+los bindings activos del tenant que el manifiesto nuevo no declara
+(instance-offer-additions-v1 1.3.0, G1-06 E5): la version nueva copia la fila, con
+las sumadas adentro, pero las sumadas quedan atadas a la version vieja, asi que el
+bridge con el manifiesto nuevo no las contaria y su ``/ready`` daria 503; sin aviso,
+los carritos de esas ofertas dejarian de entrar. Se declaran al final del manifiesto
+nuevo, en el mismo orden y con la misma landing, y se pasa ``--manifiesto``; o se
+retiran antes desde la pagina. Frena tambien si el inbox nuevo no existe en la cuenta de Chatwoot del
 binding o no es de WhatsApp, si es el mismo que el actual, si los bindings
 activos del tenant no comparten un solo inbox, si algun control del piloto con
 el inbox viejo esta ``armed`` (casos en vuelo: se pausa antes), o si hay
@@ -37,6 +44,7 @@ Uso, en el VPS como root, desde el arbol del producto de la version que corre::
 
     python3 scripts/publish_inbox_binding_version.py --tenant <t> --inbox-nuevo <N> --quien <q> --motivo "..."
     python3 scripts/publish_inbox_binding_version.py ... --aplicar [--acepto-eventos-de-la-version-vieja]
+    python3 scripts/publish_inbox_binding_version.py ... --manifiesto <instancia.toml nuevo>   # con ofertas sumadas
     python3 scripts/publish_inbox_binding_version.py --tenant <t> --inbox-nuevo <N> --verificar
 
 * Sin ``--aplicar`` (en seco): corre la transaccion entera, verifica y hace
@@ -87,6 +95,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, TextIO
 
 EXIT_OK = 0
@@ -231,7 +240,26 @@ SQL_CURRENT = f"""select jsonb_build_object(
         order by c.scope_key)
       from public.pilot_runtime_controls c
       join public.pilot_scope_versions s on s.scope_key = c.scope_key and s.version = c.scope_version
-     where s.tenant_key = {_arg('tenant')}), '[]'::jsonb))::text;"""
+     where s.tenant_key = {_arg('tenant')}), '[]'::jsonb),
+    'sumadas', @SUMADAS@)::text;"""
+
+# Las ofertas sumadas desde la pagina, publicadas sobre un binding activo del tenant. Una base sin
+# la migracion 20261210100000 no tiene la tabla: psql elige la lectura sin sumadas con \if, porque
+# nombrar una tabla que no existe falla al analizar la consulta.
+SQL_CURRENT_ADDITIONS = (
+    "select to_regclass('public.instance_offer_additions') is not null as offer_additions \\gset\n"
+    "\\if :offer_additions\n"
+    + SQL_CURRENT.replace("@SUMADAS@", f"""coalesce((select jsonb_agg(jsonb_build_object(
+        'funnel_ref', a.funnel_ref, 'codigo', a.offer_code) order by a.funnel_ref, a.approved_at, a.id)
+      from public.instance_offer_additions a
+      join public.commercial_ally_runtime_bindings b
+        on b.tenant_ref = a.tenant_ref and b.ally_ref = a.ally_ref and b.funnel_ref = a.funnel_ref
+       and b.binding_version = a.binding_version and b.status = 'active'
+     where a.tenant_ref = {_arg('tenant')} and a.status = 'publicada'), '[]'::jsonb)""")
+    + "\n\\else\n"
+    + SQL_CURRENT.replace("@SUMADAS@", "'[]'::jsonb")
+    + "\n\\endif\n"
+)
 
 SQL_PUBLISH = f"""begin;
 lock table public.commercial_ally_runtime_bindings in share row exclusive mode;
@@ -548,7 +576,7 @@ class Ops:
         return found if isinstance(found, dict) else None
 
     def read_current(self, tenant: str) -> dict[str, Any]:
-        script = _args_block({"tenant": tenant}) + "begin transaction read only;\n" + SQL_CURRENT + "\ncommit;\n"
+        script = _args_block({"tenant": tenant}) + "begin transaction read only;\n" + SQL_CURRENT_ADDITIONS + "commit;\n"
         return self._one_json(self._psql(self.container(self.config.db_filter), self.config.db_user,
                                          self.config.db_name, script))
 
@@ -701,8 +729,37 @@ def show_plan(ops: Ops, plan: Mapping[str, Any], inbox_info: Mapping[str, Any], 
     say("APLICADO: commit." if applied else "EN SECO: todo corrio y verifico, y se hizo rollback. No quedo nada.")
 
 
+def check_additions(current: Mapping[str, Any], manifest_path: Path | None) -> None:
+    """Frena si hay ofertas sumadas publicadas que el manifiesto nuevo no declara."""
+    added = [item for item in current.get("sumadas") or [] if isinstance(item, Mapping)]
+    if not added:
+        return
+    listed = ", ".join(f"{item.get('funnel_ref')}: {item.get('codigo')}" for item in added)
+    if manifest_path is None:
+        raise Refused(f"hay ofertas sumadas desde la pagina publicadas ({listed}) y la version nueva del binding "
+                      "las perderia: declaralas al final del manifiesto nuevo (mismo orden, misma landing) y pasalo "
+                      "con --manifiesto, o retiralas antes desde la pagina")
+    src = Path(__file__).resolve().parents[1] / "src"
+    if str(src) not in sys.path:
+        sys.path.insert(0, str(src))
+    from bridge.instance_manifest import InstanceManifest, ManifestError
+
+    try:
+        configs = InstanceManifest.from_toml_file(manifest_path).to_commercial_ally_configs()
+    except (ManifestError, OSError) as error:
+        raise Refused(f"el manifiesto no valida: {error}") from error
+    accepted = {config.funnel_ref: set(config.accepted_offer_codes) for config in configs}
+    lost = [item for item in added if item.get("codigo") not in accepted.get(str(item.get("funnel_ref")), set())]
+    if lost:
+        raise Refused("el manifiesto nuevo no declara ofertas sumadas desde la pagina que estan publicadas ("
+                      + ", ".join(f"{item.get('funnel_ref')}: {item.get('codigo')}" for item in lost)
+                      + "): la version nueva del binding las perderia. Declaralas al final del manifiesto o "
+                      "retiralas antes desde la pagina")
+
+
 def cmd_publish(ops: Ops, args: argparse.Namespace) -> int:
     current = ops.read_current(args.tenant)
+    check_additions(current, args.manifiesto)
     inbox_info = ops.read_inbox(args.inbox_nuevo)
     warnings = check_inbox(inbox_info, args.inbox_nuevo, current)
     assert inbox_info is not None
@@ -761,6 +818,8 @@ def parser() -> argparse.ArgumentParser:
     mode.add_argument("--aplicar", action="store_true")
     mode.add_argument("--verificar", action="store_true")
     root.add_argument("--acepto-eventos-de-la-version-vieja", action="store_true")
+    root.add_argument("--manifiesto", type=Path, help="el instancia.toml nuevo: hace falta si hay ofertas sumadas "
+                                                      "desde la pagina, y tiene que declararlas")
     return root
 
 

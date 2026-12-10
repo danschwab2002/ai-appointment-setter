@@ -55,7 +55,9 @@ Los `*_ref` son slugs: minúsculas, números y guiones.
 | `origen` | `pauta`, `organico` u `otro`. Es lo que después separa ventas de anuncios y orgánicas |
 | `por_defecto` | Exactamente una oferta lleva `true`: es la del link cuando no se sabe qué landing vio la persona |
 
-Reglas: al menos una oferta, códigos sin repetir y una sola oferta por landing. El link de pago se arma con la oferta de la landing que vio la persona. Una oferta que no está en esta lista nunca sale en un link.
+Reglas: al menos una oferta, códigos sin repetir y una sola oferta por landing. El link de pago se arma con la oferta de la landing que vio la persona. Una oferta que no está en esta lista nunca sale en un link, salvo una **sumada** desde la página de aprobación (instance-offer-additions-v1, con `AGENT_OFFER_ADDITIONS_ENABLED`): el bridge la suma encima de esta lista, al final, sin tocar el archivo.
+
+**Declarar una oferta sumada.** Si un PR pasa al manifiesto una oferta que se sumó desde la página, va **al final de la lista, en el orden en que se sumaron y con la misma landing** (`site`, `landing_id` y `url`): así queda absorbida y el binding de la base no cambia. Puesta en otro lugar o con otra landing, choca con la base y el `/ready` del bridge da 503. `scripts/add_instance_offers.py --verificar` dice de cada sumada si es de la página, absorbida o choca ([`instalar.md`](instalar.md), paso 9).
 
 ## `[chatwoot]`
 

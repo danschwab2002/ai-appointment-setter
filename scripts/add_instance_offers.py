@@ -68,6 +68,16 @@ manifiesto nuevo antes del ``--aplicar`` no resuelve su binding, y con
 del manifiesto y este comando, nadie sincroniza el repo de la instancia ni
 reinicia el bridge; y despues del ``--aplicar``, el redeploy va enseguida.
 
+**Las ofertas sumadas desde la pagina** (instance-offer-additions-v1 1.3.0, G1-06 E5). Si la
+base tiene la tabla de las sumadas (migracion ``20261210100000``), el comando lee con la misma
+lectura del bridge (``resolve_commercial_ally_runtime_binding_v2``) las sumadas publicadas de cada
+binding y las cuenta como parte de la base: lo esperado antes es el manifiesto nuevo sin las
+ofertas pedidas **mas las sumadas que el manifiesto no declara, al final y en el orden en que se
+publicaron**; las listas nuevas las conservan al final. Una sumada que el manifiesto nuevo declara
+queda **absorbida** si la declara con la misma landing y en el mismo lugar de la lista; si no,
+**choca** y el comando frena (el bridge daria 503). ``--verificar`` dice de cada sumada si es
+de la pagina, absorbida o choca. Sin la tabla, todo es como antes.
+
 Variables (como ``publish_inbox_binding_version.py``):
 
 * ``CONTENEDOR_DB``: filtro de ``docker ps --filter name=`` de la base de la
@@ -103,8 +113,9 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from bridge.commercial_ally import CommercialAllyConfig  # noqa: E402
+from bridge.commercial_ally import CommercialAllyConfig, OfferLanding  # noqa: E402
 from bridge.instance_manifest import InstanceManifest, ManifestError  # noqa: E402
+from bridge.offer_overlay import expected_with_additions, parse_additions  # noqa: E402
 
 EXIT_OK = 0
 EXIT_REFUSED = 1
@@ -221,6 +232,7 @@ SQL_READ = f"""select jsonb_build_object(
         'status', (select b.status from public.commercial_ally_runtime_bindings b
                     where b.tenant_ref = p ->> 'tenant_ref' and b.funnel_ref = p ->> 'funnel_ref'
                       and b.binding_version = (p ->> 'binding_version')::integer),
+        'sumadas', @SUMADAS@,
         'offers', coalesce((select jsonb_agg(jsonb_build_object(
             'offer_code', o ->> 'offer_code',
             'intent_scopes', coalesce((select jsonb_agg(jsonb_build_object(
@@ -256,6 +268,21 @@ SQL_READ = f"""select jsonb_build_object(
              and s.tenant_key = b.tenant_ref and s.external_product_id = b.hotmart_product_id::text),
           '[]'::jsonb)))
       from jsonb_array_elements({_arg('plan')}::jsonb) p), '[]'::jsonb))::text;"""
+
+# Las sumadas publicadas de cada binding, con la lectura del bridge (la v2). Una base sin la
+# migracion 20261210100000 no tiene la funcion: psql elige la lectura sin sumadas con \if, porque
+# nombrar una funcion que no existe falla al analizar la consulta aunque no se llame.
+_V2 = "public.resolve_commercial_ally_runtime_binding_v2(text,text,integer)"
+SQL_READ_ADDITIONS = (
+    f"select to_regprocedure('{_V2}') is not null as offer_additions \\gset\n"
+    "\\if :offer_additions\n"
+    + SQL_READ.replace("@SUMADAS@", "coalesce(public.resolve_commercial_ally_runtime_binding_v2(\n"
+                       "            p ->> 'tenant_ref', p ->> 'funnel_ref', (p ->> 'binding_version')::integer)\n"
+                       "            -> 'sumadas', '[]'::jsonb)")
+    + "\n\\else\n"
+    + SQL_READ.replace("@SUMADAS@", "'[]'::jsonb")
+    + "\n\\endif\n"
+)
 
 # El cuerpo que escribe vive en la base, una sola copia: public._append_instance_offers
 # (migracion 20261210200000, instance-offer-additions-v1 1.2.0), la misma funcion que corre la
@@ -314,7 +341,8 @@ class Ops:
         return json.loads(lines[0])
 
     def read(self, plan: list[dict[str, Any]]) -> dict[str, Any]:
-        script = _args_block({"plan": json.dumps(plan)}) + "begin transaction read only;\n" + SQL_READ + "\ncommit;\n"
+        script = (_args_block({"plan": json.dumps(plan)}) + "begin transaction read only;\n" + SQL_READ_ADDITIONS
+                  + "commit;\n")
         return self._psql(script)
 
     def apply(self, plan: list[dict[str, Any]], actor: str, *, commit: bool) -> tuple[dict[str, Any], float]:
@@ -405,13 +433,60 @@ def build_plan(targets: Sequence[tuple[CommercialAllyConfig, list[str]]]) -> lis
     return plan
 
 
+def additions_of(current: Mapping[str, Any]) -> dict[str, tuple[OfferLanding, ...]]:
+    """Las sumadas publicadas de cada binding leido, por ``funnel_ref`` (vacio sin la tabla)."""
+    out: dict[str, tuple[OfferLanding, ...]] = {}
+    for b in current.get("bindings") or []:
+        try:
+            out[str(b.get("funnel_ref"))] = parse_additions(b.get("sumadas") or [])
+        except ValueError as error:
+            raise Refused(f"las ofertas sumadas del binding {b.get('funnel_ref')} no se leen como las lee "
+                          "el bridge") from error
+    return out
+
+
+def _expected(config: CommercialAllyConfig, additions: Sequence[OfferLanding]) -> CommercialAllyConfig:
+    try:
+        return expected_with_additions(config, additions)[0]
+    except ValueError as error:
+        raise Refused(f"el binding {config.funnel_ref} no puede llevar ofertas sumadas: {error}") from error
+
+
+def additions_report(config: CommercialAllyConfig, row: CommercialAllyConfig | None,
+                     additions: Sequence[OfferLanding]) -> list[tuple[str, str]]:
+    """De cada sumada publicada: ``(codigo, "de la pagina" | "absorbida" | "choca: <por que>")``.
+
+    Absorbida: el manifiesto la declara con la misma landing y en el mismo lugar de la lista que
+    tiene en la base. Choca: el manifiesto la declara de otra forma (el bridge daria 503).
+    """
+    declared = {landing.offer_code: landing for landing in config.additional_offer_landings}
+    out = []
+    for landing in additions:
+        code = landing.offer_code
+        if code == config.offer_code:
+            out.append((code, "choca: el manifiesto la tiene como oferta por defecto"))
+        elif code not in config.additional_offer_codes:
+            out.append((code, "de la pagina"))
+        elif code in declared and declared[code] != landing:
+            out.append((code, "choca: el manifiesto la declara con otra landing"))
+        elif row is not None and (code not in row.additional_offer_codes or config.additional_offer_codes.index(code)
+                                  != row.additional_offer_codes.index(code)):
+            out.append((code, "choca: el manifiesto la declara en otro lugar de la lista"))
+        else:
+            out.append((code, "absorbida"))
+    return out
+
+
 def check_current(targets: Sequence[tuple[CommercialAllyConfig, list[str]]], current: Mapping[str, Any],
-                  plan: list[dict[str, Any]]) -> None:
+                  plan: list[dict[str, Any]]) -> dict[str, tuple[OfferLanding, ...]]:
     """Frena si la base no es el manifiesto nuevo sin (algunas de) las ofertas pedidas.
 
-    Completa en ``plan`` las listas de antes, que el SQL exige en su ``where``.
+    La base cuenta las ofertas sumadas desde la pagina (publicadas) que el manifiesto no declara,
+    al final. Completa en ``plan`` las listas de antes, que el SQL exige en su ``where``, y las
+    nuevas con esas sumadas al final. Devuelve las sumadas de cada binding.
     """
     by_funnel = {b["funnel_ref"]: b for b in current.get("bindings") or []}
+    additions = additions_of(current)
     for (config, mine), item in zip(targets, plan, strict=True):
         found = by_funnel.get(config.funnel_ref) or {}
         if found.get("row") is None:
@@ -422,21 +497,43 @@ def check_current(targets: Sequence[tuple[CommercialAllyConfig, list[str]]], cur
         except ValueError as error:
             raise Refused(f"la fila del binding {config.funnel_ref} no se lee como la lee el bridge") from error
         missing = [code for code in mine if code not in row.additional_offer_codes]
-        before = _without(config, missing)
+        added = additions.get(config.funnel_ref, ())
+        clashes = [f"{code} ({state})" for code, state in additions_report(config, row, added)
+                   if state.startswith("choca")]
+        if clashes:
+            raise Refused(f"el manifiesto nuevo choca con ofertas sumadas desde la pagina: {', '.join(clashes)}. "
+                          "Una sumada se declara en el manifiesto al final, en el mismo orden y con la misma landing")
+        before = _expected(_without(config, missing), added)
         if row != before:
             raise Refused(f"el binding {config.funnel_ref} de la base no es el manifiesto nuevo sin "
-                          f"{', '.join(missing) or 'las ofertas'}: difiere en {', '.join(_differences(row, before))}. "
+                          f"{', '.join(missing) or 'las ofertas'}"
+                          + (" (mas las ofertas sumadas desde la pagina)" if added else "")
+                          + f": difiere en {', '.join(_differences(row, before))}. "
                           "Este comando solo suma ofertas al final; lo otro es otra cosa")
+        after = _expected(config, added)
+        item["new_codes"] = list(after.additional_offer_codes)
+        item["new_landings"] = _landings_json(after)
         item["old_codes"] = list(row.additional_offer_codes)
         item["old_landings"] = _landings_json(row)
+    return additions
 
 
 def predicted_ready(targets: Sequence[tuple[CommercialAllyConfig, list[str]]],
-                    resolved: Sequence[Mapping[str, Any]]) -> list[str]:
-    """Lo que el bridge con el manifiesto nuevo veria en su ``/ready``: la lista de fallas."""
+                    resolved: Sequence[Mapping[str, Any]],
+                    additions: Mapping[str, Sequence[OfferLanding]] | None = None) -> list[str]:
+    """Lo que el bridge con el manifiesto nuevo veria en su ``/ready``: la lista de fallas.
+
+    Con ofertas sumadas, lo esperado es el del bridge con la capa: el manifiesto mas las sumadas
+    que no declara, al final.
+    """
     rows = {item.get("funnel_ref"): item.get("row") for item in resolved}
     failures = []
-    for config, _ in targets:
+    for manifest_config, _ in targets:
+        try:
+            config = expected_with_additions(manifest_config, (additions or {}).get(manifest_config.funnel_ref, ()))[0]
+        except ValueError as error:
+            failures.append(f"el binding {manifest_config.funnel_ref} no puede llevar ofertas sumadas: {error}")
+            continue
         row = rows.get(config.funnel_ref)
         if row is None:
             failures.append(f"el binding {config.funnel_ref} v{config.binding_version} no resuelve")
@@ -487,9 +584,9 @@ def show_plan(ops: Ops, result: Mapping[str, Any], *, applied: bool, seconds: fl
 
 def cmd_publish(ops: Ops, args: argparse.Namespace, targets: list[tuple[CommercialAllyConfig, list[str]]]) -> int:
     plan = build_plan(targets)
-    check_current(targets, ops.read(plan), plan)
+    additions = check_current(targets, ops.read(plan), plan)
     dry, seconds = ops.apply(plan, args.quien, commit=False)
-    failures = predicted_ready(targets, dry.get("resolved") or [])
+    failures = predicted_ready(targets, dry.get("resolved") or [], additions)
     if failures:
         show_plan(ops, dry, applied=False, seconds=seconds)
         raise Refused("con el manifiesto nuevo el bridge no daria commercial_ally_binding=active: " + "; ".join(failures))
@@ -509,9 +606,19 @@ def cmd_publish(ops: Ops, args: argparse.Namespace, targets: list[tuple[Commerci
 def cmd_verify(ops: Ops, args: argparse.Namespace, targets: list[tuple[CommercialAllyConfig, list[str]]]) -> int:
     plan = build_plan(targets)
     current = ops.read(plan)
-    failures = predicted_ready(targets, current.get("bindings") or [])
+    additions = additions_of(current)
+    failures = predicted_ready(targets, current.get("bindings") or [], additions)
+    configs = {config.funnel_ref: config for config, _ in targets}
     for b in current.get("bindings") or []:
         ops.say(f"binding {b['funnel_ref']} v{b['binding_version']}: {b.get('status')}")
+        try:
+            row = CommercialAllyConfig.from_binding_row(b["row"]) if b.get("row") is not None else None
+        except ValueError:
+            row = None
+        for code, state in additions_report(configs[b["funnel_ref"]], row, additions.get(b["funnel_ref"], ())):
+            ops.say(f"  oferta sumada desde la pagina {code}: {state}")
+            if state.startswith("choca"):
+                failures.append(f"la oferta sumada {code} {state}")
         for offer in b.get("offers") or []:
             intents = [s for s in offer.get("intent_scopes") or []
                        if s.get("tenant_ref") == b["tenant_ref"] and s.get("funnel_ref") == b["funnel_ref"]]
