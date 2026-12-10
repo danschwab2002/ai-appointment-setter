@@ -402,4 +402,10 @@ def register(
     register_summary(app, supabase=supabase, instance_ref=instance_ref, time_zone=time_zone,
                      require_token=require_token, busy=busy, slots=slots, failure=failure,
                      results_config=config, pricing=pricing, env=env, now=now)
+    # G1-06 E1: las ofertas del producto en Hotmart, detras de HOTMART_CATALOG_READ_ENABLED.
+    # Va aca y no en app.py por lo mismo que el resumen: es la lectura del AE, con su token
+    # y su tope de pedidos. Apagado no registra nada.
+    from bridge.hotmart_offers_read import register_offers
+
+    register_offers(app, require_token=require_token, busy=busy, slots=slots, env=env)
     return config

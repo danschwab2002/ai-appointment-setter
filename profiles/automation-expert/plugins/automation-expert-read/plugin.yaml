@@ -1,6 +1,6 @@
 name: automation-expert-read
-version: "0.4.0"
-description: Lectura de los flujos, su dibujo, la historia de un lead, el resumen de resultados y las guías del agente (automation-expert-read-v1). Solo lee.
+version: "0.5.0"
+description: Lectura de los flujos, su dibujo, la historia de un lead, el resumen de resultados, las ofertas del producto en Hotmart y las guías del agente (automation-expert-read-v1). Solo lee.
 author: ai-appointment-setter
 provides_tools:
   - list_flows
@@ -9,6 +9,7 @@ provides_tools:
   - skill_view
   - read_library
   - results_summary
+  - read_hotmart_offers
 provides_hooks:
   - pre_gateway_dispatch
   - pre_tool_call
