@@ -12,6 +12,10 @@ Cada tag `vX.Y.Z` publica tres imágenes en GHCR con ese tag: `ghcr.io/danschwab
 
 Lo que ya está en `main` y todavía no tiene versión. El número se elige al publicar.
 
+### Agregado (apagado por defecto)
+
+- **La vuelta al agente de una derivación que nadie atiende (E-681, G1-21; contrato `docs/contracts/handoff-return-to-agent-v1.md`).** Con `HANDOFF_RETURN_TO_AGENT_ENABLED` (apagado por defecto, portable; exige `HANDOFF_WAIT_ALERTS_ENABLED`, `CONVERSATION_RESUME_ENABLED` y `CHATWOOT_RESUME_MACRO_ID`), una derivación que lleva `HANDOFF_RETURN_TO_AGENT_AFTER_HOURS` (12) sin respuesta del equipo, con un mensaje de la persona sin contestar dentro de la ventana de 24 h, vuelve al agente: se marca atendida, se reanuda con la clave `handoff-return:<id>` (la fila de `conversation_resume_events` es el registro), sale la etiqueta de pausa, el turno pendiente entra como lo haría el monitor de trabadas y el agente lo retoma con una instrucción de contexto. Aviso nuevo `HND-013` en el catálogo del conector. `/ready` suma `handoff_return_to_agent` con los avisos prendidos. Sin migración. **Quien actualiza: nada.** Para prenderlo en una instancia, además del flag, el conector de Slack sube junto con el bridge (`HND-013` vive en su catálogo).
+
 ### Cambiado
 
 - **La lectura del catálogo de Hotmart, contra la cuenta real (E-680, F6 del plan de multiproducto).** Se capturó la respuesta de la API de productos y ofertas de ATT1 (producto 5071808, 11 ofertas) y quedó como fixture. Lo que se midió: el filtro por `id` filtra, el precio llega como entero, y el link de cada oferta es `https://pay.hotmart.com?off=<codigo>`, sin el hotlink. La lectura ya no lo da por roto: marca la oferta con `link_without_hotlink` y el mínimo advierte `hotlink_not_in_api` (el hotlink lo pone el usuario o sale del manifiesto). Sigue apagado (`HOTMART_CATALOG_READ_ENABLED`) y ningún camino vivo lo llama. **Quien actualiza: nada.**
