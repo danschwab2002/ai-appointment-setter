@@ -53,8 +53,14 @@ Esta fase no produce mensajes ni conecta todavía el bridge.
 11. En Slack, abrir el canal exclusivo de Johanna e invitar la app:
 
 ```text
-/invite @SupportMagician Ops
+/invite @supportmagician_ops
 ```
+
+La app se llama `lancemos-recuperador-ops` (nombre de la app y display name del
+bot desde el 2026-12-10; antes, «SupportMagician Ops»). El usuario del bot sigue
+siendo `supportmagician_ops`: el renombre no lo cambió y no hizo falta reinstalar.
+Hasta que la app se reinstale, el workspace puede seguir mostrando el nombre viejo
+en el perfil del bot.
 
 No activar todavía **Interactivity & Shortcuts**, **Event Subscriptions**,
 **Incoming Webhooks** ni **Socket Mode**.
@@ -114,7 +120,7 @@ Texto propuesto para la prueba:
 
 ```text
 🧪 Prueba de conexión
-SupportMagician Ops puede publicar en este canal.
+lancemos-recuperador-ops puede publicar en este canal.
 No contiene datos de clientes y no activa ninguna automatización.
 ```
 
