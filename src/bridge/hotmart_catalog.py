@@ -107,6 +107,10 @@ class HotmartOffer:
     payment_mode: str | None
     is_main_offer: bool
     hotlink: str | None
+    # El link de la oferta es el de la cuenta real: ``https://pay.hotmart.com?off=<codigo>``,
+    # sin el hotlink en la ruta (medido el 2026-12-10 en ATT1, F6). No es un error del
+    # link: la API no da el hotlink y lo pone el usuario o el manifiesto.
+    link_without_hotlink: bool = False
 
 
 @dataclass(frozen=True)
@@ -204,6 +208,25 @@ def hotlink_from_offer_link(link: Any, offer_code: str) -> str | None:
     return segments[0]
 
 
+def is_offer_link_without_hotlink(link: Any, offer_code: str) -> bool:
+    """``https://pay.hotmart.com?off=<codigo>``: el link del checkout sin hotlink.
+
+    Es la forma que devolvio la API real para las 11 ofertas de ATT1 el
+    2026-12-10 (F6). El codigo tiene que ser el de la misma oferta.
+    """
+    if not isinstance(link, str) or not link:
+        return False
+    try:
+        parts = urlsplit(link.strip())
+    except ValueError:
+        return False
+    if parts.scheme != "https" or (parts.hostname or "").lower() not in _CHECKOUT_HOSTS:
+        return False
+    if parts.path not in ("", "/"):
+        return False
+    return parse_qs(parts.query).get("off", []) == [offer_code]
+
+
 def _page(body: Any, operation: str) -> tuple[list[Any], str | None]:
     if not isinstance(body, dict):
         raise HotmartTransientError(f"{operation}_invalid_shape")
@@ -288,6 +311,9 @@ def parse_offer_item(item: Any) -> tuple[HotmartOffer | None, str | None]:
             hotlink=hotlink_from_offer_link(
                 item.get("direct_offer_link_for_creator"), code
             ),
+            link_without_hotlink=is_offer_link_without_hotlink(
+                item.get("direct_offer_link_for_creator"), code
+            ),
         ),
         warning,
     )
@@ -315,6 +341,10 @@ def minimo_from_reading(reading: HotmartProductReading) -> MinimoDraft:
         hotlink = next(iter(hotlinks))
     elif len(hotlinks) > 1:
         warnings.append("hotlink_ambiguous")
+    elif offers and all(offer.link_without_hotlink for offer in offers):
+        # La cuenta real no da el hotlink en ninguna oferta (F6): lo completa el
+        # usuario o sale del manifiesto. No es un link roto.
+        warnings.append("hotlink_not_in_api")
     elif offers:
         warnings.append("hotlink_missing")
     if hotlink is not None and any(offer.hotlink is None for offer in offers):

@@ -1,0 +1,35 @@
+{
+  "_origen": {
+    "clase": "captura real",
+    "fuente": "API de Hotmart de la cuenta de ATT1, leida desde adentro del bridge de ATT1 (setter-bridge:v1.48.1) con las credenciales de lectura de la instancia, solo GET",
+    "leido_en": "2026-12-10T02:55Z",
+    "endpoints": [
+      "GET /products/api/v1/products?id=5071808",
+      "GET /products/api/v1/products/:ucode/offers"
+    ],
+    "encargo": "E-680 (F6 del plan de multiproducto)",
+    "enmascarado": "nada: productos y ofertas no traen datos de personas ni secretos; los codigos de oferta ya son publicos en los links de checkout",
+    "nota": "items tal como los devolvio la API; page_info es el de una pagina unica (la lectura no tuvo next_page_token)"
+  },
+  "respuestas": {
+    "200": {
+      "items": [
+        {
+          "id": 5071808,
+          "warranty_period": 7,
+          "is_subscription": false,
+          "created_at": 1738967177000,
+          "format": "ONLINE_COURSE",
+          "ucode": "384858a0-bdc4-4b9a-a479-9eeff9ed8893",
+          "status": "ACTIVE",
+          "name": "Alimenta tu Tiroides"
+        }
+      ],
+      "page_info": {
+        "next_page_token": null,
+        "prev_page_token": null,
+        "results_per_page": 1
+      }
+    }
+  }
+}
