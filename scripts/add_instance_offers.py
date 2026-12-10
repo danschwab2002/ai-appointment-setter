@@ -125,6 +125,8 @@ REASONS = {
         "el scope entrante del binding no tiene una fila por defecto activa en el catalogo",
     "add_offer_pilot_scope_changed": "un scope del piloto cambio entre la lectura y la escritura: correr otra vez",
     "add_offer_verification_failed": "la verificacion del final no cerro: no quedo nada",
+    "add_offer_function_missing":
+        "la base no tiene public._append_instance_offers: falta la migracion 20261210200000",
     "published_pilot_scope_is_immutable":
         "la base no deja sumar la oferta al scope del piloto: falta la migracion 20261028000300",
 }
@@ -255,202 +257,21 @@ SQL_READ = f"""select jsonb_build_object(
           '[]'::jsonb)))
       from jsonb_array_elements({_arg('plan')}::jsonb) p), '[]'::jsonb))::text;"""
 
+# El cuerpo que escribe vive en la base, una sola copia: public._append_instance_offers
+# (migracion 20261210200000, instance-offer-additions-v1 1.2.0), la misma funcion que corre la
+# pagina de aprobacion de una oferta sumada por el Automation Expert. Sin esa migracion, frena
+# sin escribir.
 SQL_APPLY = f"""begin;
 set local lock_timeout = '5s';
 set local statement_timeout = '30s';
-create temp table _salida (plan jsonb) on commit drop;
-do $sumar$
-declare
-    c_plan     jsonb := {_arg('plan')}::jsonb;
-    c_actor    text  := {_arg('actor')};
-    c_approved text  := 'add-offers:' || {_arg('actor')};
-    v_p        jsonb;
-    v_o        jsonb;
-    v_b        public.commercial_ally_runtime_bindings%rowtype;
-    v_s        record;
-    v_n        integer;
-    v_lookback interval;
-    v_default  public.checkout_offer_catalog%rowtype;
-    v_add      text[];
-    v_bindings jsonb := '[]'::jsonb;
-    v_intents  jsonb := '[]'::jsonb;
-    v_catalog  jsonb := '[]'::jsonb;
-    v_pilot    jsonb := '[]'::jsonb;
-    v_untouched jsonb := '[]'::jsonb;
-    v_offers   text[];
+do $falta$
 begin
-    for v_p in select * from jsonb_array_elements(c_plan) loop
-        select b.* into v_b from public.commercial_ally_runtime_bindings b
-         where b.tenant_ref = v_p ->> 'tenant_ref' and b.funnel_ref = v_p ->> 'funnel_ref'
-           and b.binding_version = (v_p ->> 'binding_version')::integer and b.status = 'active'
-         for update;
-        if not found then
-            raise exception using errcode = 'P0001', message = 'add_offer_binding_changed';
-        end if;
-
-        -- 1. El binding: la misma fila, con las listas del manifiesto nuevo. El where exige las de antes.
-        if v_b.additional_offer_codes is distinct from
-               array(select jsonb_array_elements_text(v_p -> 'new_codes')) then
-            if v_b.additional_offer_codes is distinct from
-                   array(select jsonb_array_elements_text(v_p -> 'old_codes'))
-               or v_b.additional_offer_landings is distinct from (v_p -> 'old_landings') then
-                raise exception using errcode = 'P0001', message = 'add_offer_binding_changed';
-            end if;
-            update public.commercial_ally_runtime_bindings
-               set additional_offer_codes = array(select jsonb_array_elements_text(v_p -> 'new_codes')),
-                   additional_offer_landings = v_p -> 'new_landings',
-                   updated_at = now()
-             where tenant_ref = v_b.tenant_ref and funnel_ref = v_b.funnel_ref
-               and binding_version = v_b.binding_version and status = 'active';
-            get diagnostics v_n = row_count;
-            if v_n <> 1 then
-                raise exception using errcode = 'P0001', message = 'add_offer_binding_changed';
-            end if;
-            v_bindings := v_bindings || jsonb_build_object('funnel_ref', v_b.funnel_ref,
-                'binding_version', v_b.binding_version,
-                'from_codes', to_jsonb(v_b.additional_offer_codes), 'to_codes', v_p -> 'new_codes');
-        end if;
-
-        -- 2. El scope de intencion de cada oferta, con el max_lookback de la oferta por defecto.
-        select s.max_lookback into v_lookback from public.hotmart_purchase_intent_scopes s
-         where s.active and s.hotmart_product_id = v_b.hotmart_product_id::text and s.offer_ref = v_b.offer_code
-           and s.tenant_ref = v_b.tenant_ref and s.funnel_ref = v_b.funnel_ref
-           and s.purchase_intent_product_ref = v_b.product_hotlink;
-        if not found then
-            raise exception using errcode = 'P0001', message = 'add_offer_default_intent_scope_missing';
-        end if;
-        for v_o in select * from jsonb_array_elements(v_p -> 'offers') loop
-            select count(*) into v_n from public.hotmart_purchase_intent_scopes s
-             where s.active and s.hotmart_product_id = v_b.hotmart_product_id::text
-               and s.offer_ref = v_o ->> 'offer_code'
-               and (s.tenant_ref <> v_b.tenant_ref or s.funnel_ref <> v_b.funnel_ref
-                    or s.purchase_intent_product_ref <> v_b.product_hotlink);
-            if v_n > 0 then
-                raise exception using errcode = 'P0001', message = 'add_offer_intent_scope_taken';
-            end if;
-            if not exists (select 1 from public.hotmart_purchase_intent_scopes s
-                            where s.active and s.hotmart_product_id = v_b.hotmart_product_id::text
-                              and s.offer_ref = v_o ->> 'offer_code') then
-                insert into public.hotmart_purchase_intent_scopes (
-                    tenant_ref, funnel_ref, hotmart_product_id, purchase_intent_product_ref,
-                    offer_ref, max_lookback, active
-                ) values (
-                    v_b.tenant_ref, v_b.funnel_ref, v_b.hotmart_product_id::text, v_b.product_hotlink,
-                    v_o ->> 'offer_code', v_lookback, true
-                );
-                v_intents := v_intents || jsonb_build_object('offer_code', v_o ->> 'offer_code',
-                    'max_lookback', v_lookback::text);
-            end if;
-        end loop;
-
-        -- 3. El catalogo del scope entrante del binding: solo filas nuevas, copiadas de la por defecto.
-        select k.* into v_default from public.checkout_offer_catalog k
-         where k.tenant_ref = v_b.tenant_ref and k.scope_key = v_b.inbound_scope_key
-           and k.scope_version = v_b.inbound_scope_version and lower(k.product_ref) = lower(v_b.product_hotlink)
-           and k.status = 'active' and k.default_for_inbound;
-        if not found then
-            raise exception using errcode = 'P0001', message = 'add_offer_catalog_default_missing';
-        end if;
-        for v_o in select * from jsonb_array_elements(v_p -> 'offers') loop
-            if not exists (select 1 from public.checkout_offer_catalog k
-                            where k.tenant_ref = v_b.tenant_ref and k.scope_key = v_b.inbound_scope_key
-                              and k.scope_version = v_b.inbound_scope_version
-                              and k.product_ref = v_default.product_ref
-                              and k.offer_code = v_o ->> 'offer_code' and k.status = 'active') then
-                insert into public.checkout_offer_catalog (
-                    tenant_ref, funnel_ref, scope_key, scope_version, product_ref, landing_ref, offer_code,
-                    checkout_base_url, checkout_mode, default_for_inbound, status, version,
-                    approved_by, approved_at
-                ) values (
-                    v_default.tenant_ref, v_default.funnel_ref, v_default.scope_key, v_default.scope_version,
-                    v_default.product_ref, v_o ->> 'landing_id', v_o ->> 'offer_code',
-                    v_default.checkout_base_url, v_default.checkout_mode, false, 'active',
-                    coalesce((select max(k.version) from public.checkout_offer_catalog k
-                               where k.tenant_ref = v_default.tenant_ref and k.scope_key = v_default.scope_key
-                                 and k.scope_version = v_default.scope_version
-                                 and k.product_ref = v_default.product_ref
-                                 and k.offer_code = v_o ->> 'offer_code'), 0) + 1,
-                    c_approved, now()
-                );
-                v_catalog := v_catalog || jsonb_build_object('offer_code', v_o ->> 'offer_code',
-                    'landing_ref', v_o ->> 'landing_id', 'scope_key', v_default.scope_key,
-                    'scope_version', v_default.scope_version);
-            end if;
-        end loop;
-
-        -- 4. Cada scope del piloto del producto al que apunta un control no cerrado: la oferta al final,
-        -- en la misma version. El control no se toca (ni su estado ni su generacion).
-        v_offers := array(select o ->> 'offer_code' from jsonb_array_elements(v_p -> 'offers') o);
-        for v_s in
-            select s.scope_key, s.version, s.offer_code, s.additional_offer_codes, c.runtime_state, c.generation
-              from public.pilot_runtime_controls c
-              join public.pilot_scope_versions s on s.scope_key = c.scope_key and s.version = c.scope_version
-             where s.status = 'published' and c.runtime_state <> 'closed'
-               and s.tenant_key = v_b.tenant_ref and s.external_product_id = v_b.hotmart_product_id::text
-             order by s.scope_key
-             for update of s
-        loop
-            v_add := array(select x from unnest(v_offers) with ordinality as t(x, n)
-                            where x <> v_s.offer_code and x <> all(v_s.additional_offer_codes) order by n);
-            if cardinality(v_add) = 0 then
-                v_untouched := v_untouched || jsonb_build_object('scope_key', v_s.scope_key,
-                    'version', v_s.version, 'runtime_state', v_s.runtime_state);
-                continue;
-            end if;
-            perform set_config('pilot_scope.offer_append', v_s.scope_key || '/' || v_s.version, true);
-            update public.pilot_scope_versions
-               set additional_offer_codes = v_s.additional_offer_codes || v_add
-             where scope_key = v_s.scope_key and version = v_s.version
-               and additional_offer_codes = v_s.additional_offer_codes;
-            get diagnostics v_n = row_count;
-            perform set_config('pilot_scope.offer_append', '', true);
-            if v_n <> 1 then
-                raise exception using errcode = 'P0001', message = 'add_offer_pilot_scope_changed';
-            end if;
-            v_pilot := v_pilot || jsonb_build_object('scope_key', v_s.scope_key, 'version', v_s.version,
-                'runtime_state', v_s.runtime_state, 'generation', v_s.generation,
-                'from_codes', to_jsonb(v_s.additional_offer_codes), 'added', to_jsonb(v_add));
-        end loop;
-
-        -- 5. La verificacion, por presencia: la fila que lee el bridge con las listas nuevas, y cada oferta en
-        -- su scope de intencion, en el catalogo y en cada scope del piloto del producto.
-        if (select count(*) from public.resolve_commercial_ally_runtime_binding(
-                v_b.tenant_ref, v_b.funnel_ref, v_b.binding_version) r
-             where r.additional_offer_codes = array(select jsonb_array_elements_text(v_p -> 'new_codes'))
-               and r.additional_offer_landings = v_p -> 'new_landings') <> 1
-           or exists (
-            select 1 from unnest(v_offers) x
-             where not exists (select 1 from public.hotmart_purchase_intent_scopes s
-                                where s.active and s.hotmart_product_id = v_b.hotmart_product_id::text
-                                  and s.offer_ref = x and s.tenant_ref = v_b.tenant_ref
-                                  and s.funnel_ref = v_b.funnel_ref)
-                or not exists (select 1 from public.checkout_offer_catalog k
-                                where k.tenant_ref = v_b.tenant_ref and k.scope_key = v_b.inbound_scope_key
-                                  and k.scope_version = v_b.inbound_scope_version and k.offer_code = x
-                                  and k.status = 'active')
-                or exists (select 1 from public.pilot_runtime_controls c
-                             join public.pilot_scope_versions s
-                               on s.scope_key = c.scope_key and s.version = c.scope_version
-                            where s.status = 'published' and c.runtime_state <> 'closed'
-                              and s.tenant_key = v_b.tenant_ref
-                              and s.external_product_id = v_b.hotmart_product_id::text
-                              and x <> s.offer_code and x <> all(s.additional_offer_codes))) then
-            raise exception using errcode = 'P0001', message = 'add_offer_verification_failed';
-        end if;
-    end loop;
-
-    insert into pg_temp._salida values (jsonb_build_object(
-        'bindings', v_bindings, 'intent_scopes', v_intents, 'catalog_rows', v_catalog,
-        'pilot_scopes', v_pilot, 'pilot_scopes_already', v_untouched,
-        'resolved', (select coalesce(jsonb_agg(jsonb_build_object(
-                'funnel_ref', p ->> 'funnel_ref',
-                'row', (select to_jsonb(r) from public.resolve_commercial_ally_runtime_binding(
-                            p ->> 'tenant_ref', p ->> 'funnel_ref', (p ->> 'binding_version')::integer) r
-                         limit 1))), '[]'::jsonb)
-            from jsonb_array_elements(c_plan) p)));
+    if to_regprocedure('public._append_instance_offers(jsonb,text)') is null then
+        raise exception using errcode = '55000', message = 'add_offer_function_missing';
+    end if;
 end
-$sumar$;
-select plan::text from pg_temp._salida;
+$falta$;
+select public._append_instance_offers({_arg('plan')}::jsonb, {_arg('actor')})::text as plan;
 """
 
 

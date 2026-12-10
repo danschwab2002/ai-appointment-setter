@@ -216,7 +216,7 @@ from bridge import meta_enforcement
 from bridge import temporary_instruction, temporary_instruction_api, temporary_instruction_page
 from bridge import knowledge_approval, live_knowledge, live_knowledge_api
 from bridge import knowledge_harness
-from bridge import agent_offer_api
+from bridge import agent_offer_api, offer_approval
 from bridge import agent_product_api
 from bridge import contact_export
 from bridge.flow_audience_store import ChatwootLabelIndex
@@ -12729,6 +12729,17 @@ def create_app(
                 # live-knowledge-v1: la pagina de una version del conocimiento.
                 knowledge_approval.routes(source=live_knowledge_source, harness=live_knowledge_harness)
                 if live_knowledge_source is not None else None,
+                # G1-06 E4 (instance-offer-additions-v1 1.2.0): la pagina de una oferta
+                # sumada por el AE: aprobar y sumar (relee Hotmart y el binding con la
+                # v2) o descartar. Sin la capa del bridge (E3) no existe: 404.
+                offer_approval.routes(
+                    reader=agent_offer_reader or agent_offer_api.build_reader(os.environ),
+                    configs=lambda: tuple(route.config for route in commercial_ally_routes),
+                    resolve=shared_supabase.resolve_commercial_ally_runtime_binding_v2,
+                    refresh=offer_overlay_refresher.refresh,
+                )
+                if (settings.agent_offer_additions_enabled and offer_overlay_refresher is not None
+                    and shared_supabase is not None) else None,
                 # E-484: ver cuantos van a salir y confirmar un envio manual.
                 flow_audience_page.routes(sweeper=flow_audience.sweeper)
                 if flow_audience is not None else None,

@@ -132,7 +132,11 @@ def test_flag_on_builds_reader_and_needs_credentials(tmp_path: Path) -> None:
 
 # G1-06 E1: el unico modulo que la usa es la lectura de ofertas del AE, detras del flag.
 # La lectura de ofertas del AE (E1) y la oferta que propone el AE (E2, E-684): ninguna factura.
-CATALOG_USERS = {"hotmart_offers_read.py", "agent_offer_api.py", "instance_offer_additions.py"}
+CATALOG_USERS = {
+    "hotmart_offers_read.py", "agent_offer_api.py", "instance_offer_additions.py",
+    # La pagina de aprobacion relee la oferta antes de sumarla (G1-06 E4); no factura.
+    "offer_approval.py",
+}
 
 
 def test_only_the_ae_offers_read_imports_the_catalog_reader() -> None:

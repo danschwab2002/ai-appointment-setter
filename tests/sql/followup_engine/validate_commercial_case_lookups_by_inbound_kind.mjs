@@ -141,6 +141,8 @@ const DERIVED_FROM_MIGRATION = [
   '20261203100000_contact_export_recover_lists_v1.sql',
   // La oferta que suma el AE (20261210100000, instance-offer-additions-v1).
   '20261210100000_instance_offer_additions_v1.sql',
+  // Aprobar la oferta desde la pagina (20261210200000, 1.2.0): exige el almacen de la oferta.
+  '20261210200000_instance_offer_publish_v1.sql',
 ];
 for (const name of DERIVED_FROM_MIGRATION) {
   if (!MIGRATIONS.includes(name) || name <= MIGRATION) {

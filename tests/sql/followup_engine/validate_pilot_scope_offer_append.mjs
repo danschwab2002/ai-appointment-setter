@@ -87,6 +87,15 @@ print(json.dumps({'apply': module.SQL_APPLY, 'read': module.SQL_READ}))
 `, join(root, 'scripts/add_instance_offers.py')], { encoding: 'utf8' });
 if (printed.status !== 0) fail('python3 did not print the SQL of the script', printed.stderr);
 const SCRIPT = JSON.parse(printed.stdout);
+// Desde 20261210200000 (E-686) el script llama a public._append_instance_offers, el cuerpo que antes llevaba
+// en su texto. Se crea tal cual sale de esa migracion, sobre la base de esta.
+const APPEND_FUNCTION = (() => {
+  const text = readFileSync(join(root, 'supabase/migrations/20261210200000_instance_offer_publish_v1.sql'), 'utf8');
+  const start = text.indexOf('create function public._append_instance_offers(');
+  const end = text.indexOf('$function$;', start);
+  if (start < 0 || end < 0) fail('the migration does not carry _append_instance_offers', null);
+  return text.slice(start, end + '$function$;'.length);
+})();
 
 // ---------------------------------------------------------------------------
 // La instancia, de la forma de Maribel (instancia.toml de setter-instancia-maribel,
@@ -347,6 +356,8 @@ const PLAN = [{
   old_codes: [], old_landings: [],
 }];
 const runScript = async (commit) => {
+  await db.exec('drop function if exists public._append_instance_offers(jsonb, text)');
+  await db.exec(APPEND_FUNCTION);
   await db.exec('drop table if exists pg_temp._args');
   await db.exec('create temp table _args (k text primary key, v text)');
   await db.query("insert into pg_temp._args values ('plan', $1), ('actor', 'dan')", [JSON.stringify(PLAN)]);

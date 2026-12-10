@@ -2120,6 +2120,9 @@ class PageTools:
     logged_out: Callable[[Response], Response]
     write_form: Callable[..., Awaitable[tuple[str, str, dict[str, str]] | Response]]
     back: Callable[..., RedirectResponse]
+    # El aviso al canal de alertas (OPS-005 u OPS-003), despues de que la base confirmo:
+    # (event_code, what, key_ref, user, key) -> "enviado" | "no_salio" | "sin_conector". None: no avisa.
+    notify: Callable[[str, str, str, str, str], Awaitable[str]] | None = None
 
 
 def register_flow_approval_routes(app: FastAPI, *, config: FlowApprovalConfig, store: ApprovalStore,
@@ -2701,8 +2704,12 @@ def register_flow_approval_routes(app: FastAPI, *, config: FlowApprovalConfig, s
         return _back(secret, page, hecho="publicada", aviso=notice)
 
     if extra_routes is not None:
+        async def _notify_one(event_code: str, what: str, key_ref: str, user: str, key: str) -> str:
+            return await _notify(_notice(event_code, what, key_ref, user, key))
+
         extra_routes(app, PageTools(config=config, store=store, instance=instance, time_zone=time_zone, now=now,
-                                    who=_who, logged_out=_logged_out, write_form=_write_form, back=_back))
+                                    who=_who, logged_out=_logged_out, write_form=_write_form, back=_back,
+                                    notify=_notify_one))
 
     @app.post(PREFIX + "/p/{proposal_id}/discard")
     async def discard(proposal_id: str, request: Request) -> Response:
