@@ -215,6 +215,7 @@ from bridge import meta_enforcement
 from bridge import temporary_instruction, temporary_instruction_api, temporary_instruction_page
 from bridge import knowledge_approval, live_knowledge, live_knowledge_api
 from bridge import knowledge_harness
+from bridge import agent_offer_api
 from bridge import agent_product_api
 from bridge import contact_export
 from bridge.flow_audience_store import ChatwootLabelIndex
@@ -535,6 +536,10 @@ PORTABLE_RUNTIME_BOOLEAN_CAPABILITIES = frozenset({
     # Expert, como dato (proponer, validar, listar). Portable: por instancia,
     # solo prenderlo; apagado no existen las rutas ni se llama a la base.
     "agent_products_enabled",
+    # E-684 (instance-offer-additions-v1, G1-06 E2): el AE propone y valida una
+    # oferta nueva de un producto que la instancia ya tiene. Portable: por
+    # instancia, solo prenderlo; apagado no existen las rutas ni se llama a la base.
+    "agent_offer_additions_enabled",
     # 4.9 (agent-campaign-judge-v1): el AE pide el juez de una campana y el
     # bridge lo corre. Portable: por instancia, prenderlo con el SOUL comun.
     "automation_expert_judge_enabled",
@@ -1271,6 +1276,13 @@ class Settings:
     # proponer, validar, obtener y listar productos. Apagado (el default) no
     # existen y el bridge no llama a ninguna RPC de productos.
     agent_products_enabled: bool = False
+    # E-684 (bridge/agent_offer_api.py, contrato instance-offer-additions-v1,
+    # G1-06 E2): AGENT_OFFER_ADDITIONS_ENABLED. Con el flag existen las rutas del
+    # AE para proponer, validar, obtener y listar ofertas sumadas. Apagado (el
+    # default) no existen, no se arma el lector de Hotmart y el bridge no llama a
+    # ninguna RPC de ofertas. Exige HOTMART_CATALOG_READ_ENABLED, la pagina y el
+    # manifiesto.
+    agent_offer_additions_enabled: bool = False
     # 4.9 (F-163, contrato agent-campaign-judge-v1): AUTOMATION_EXPERT_JUDGE_ENABLED.
     # Con el flag el AE pide el juez de una campana validada y el bridge lo
     # corre en segundo plano (3 por campana por dia, de 09:00 a 21:00 de la
@@ -2953,6 +2965,10 @@ class Settings:
             ),
             agent_products_enabled=(
                 os.getenv(agent_product_api.AGENT_PRODUCTS_ENV, "false").strip().lower()
+                == "true"
+            ),
+            agent_offer_additions_enabled=(
+                os.getenv(agent_offer_api.AGENT_OFFER_ADDITIONS_ENV, "false").strip().lower()
                 == "true"
             ),
             automation_expert_judge_enabled=(
@@ -5759,6 +5775,8 @@ def create_app(
     campaign_judge_runner: Callable[[str], tuple[str, dict[str, object] | None, str | None]] | None = None,
     campaign_conversation_runner: Callable[..., tuple[str, dict[str, object] | None, str | None]] | None = None,
     agent_product_store: agent_product_api.ProductStore | None = None,
+    agent_offer_store: agent_offer_api.OfferAdditionStore | None = None,
+    agent_offer_reader: agent_offer_api.HotmartCatalogReader | None = None,
     live_knowledge_store: live_knowledge_api.KnowledgeStore | None = None,
     knowledge_harness_runner: knowledge_harness.HarnessRunner | None = None,
     bulk_send_store: flow_change_api.BulkSendStore | None = None,
@@ -6360,6 +6378,8 @@ def create_app(
     agent_campaign_api.check_phases_settings(settings)
     # E-569: los productos del AE exigen sus rutas y el manifiesto.
     agent_product_api.check_settings(settings)
+    # E-684: las ofertas sumadas por el AE exigen la lectura de Hotmart, sus rutas, la pagina y el manifiesto.
+    agent_offer_api.check_settings(settings)
     # 4.9: el juez por el AE exige las campanas, la base, el SOUL y la clave del modelo.
     campaign_judge_api.check_settings(settings)
     # 4.9 parte 2: probarla conversando exige el juez y el modelo del agente.
@@ -12419,6 +12439,25 @@ def create_app(
                     db_key=settings.automation_expert_change_db_key or "",
                 ),
                 manifest=change_manifest,
+            )
+        if settings.agent_offer_additions_enabled:
+            # E-684 (instance-offer-additions-v1, G1-06 E2): el agente propone y
+            # valida una oferta nueva; nunca la publica (la pagina /flow-approval/o/
+            # es de E4). Precio y moneda salen de Hotmart, nunca del modelo.
+            offer_reader = agent_offer_reader
+            if offer_reader is None:
+                offer_reader = agent_offer_api.build_reader(os.environ)
+                assert offer_reader is not None  # check_settings exige HOTMART_CATALOG_READ_ENABLED
+            agent_offer_api.register_agent_offer_routes(
+                app,
+                token=settings.automation_expert_change_token,
+                store=agent_offer_store or agent_offer_api.OfferAdditionStore(
+                    base_url=settings.supabase_base_url or "",
+                    db_key=settings.automation_expert_change_db_key or "",
+                ),
+                manifest=change_manifest,
+                reader=offer_reader,
+                approval_origin=settings.flow_approval_base_url or "",
             )
         if settings.bulk_send_enabled:
             # Encargo 6 del masivo manejado por el AE: el agente arma el

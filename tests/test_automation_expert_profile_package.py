@@ -115,7 +115,8 @@ def test_the_distribution_copies_the_plugin_and_names_its_variables() -> None:
                                         "get_campaign_judge", "try_campaign_conversation",
                                         "get_campaign_conversation",
                                         "get_knowledge", "preview_knowledge_change", "propose_knowledge_change",
-                                        "get_knowledge_change", "list_knowledge_changes"]
+                                        "get_knowledge_change", "list_knowledge_changes",
+         "propose_offer", "validate_offer", "get_offer", "list_offers"]
 
 
 def test_the_soul_sends_the_approval_page_without_a_proposal() -> None:

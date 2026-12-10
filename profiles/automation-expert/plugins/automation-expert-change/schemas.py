@@ -977,3 +977,89 @@ LIST_KNOWLEDGE_CHANGES = {
         "additionalProperties": False,
     },
 }
+
+
+# instance-offer-additions-v1 (E-684, G1-06 E2): sumar a la instancia una oferta nueva de un producto que ya
+# tiene. Precio y moneda los lee el bridge de Hotmart; publicarla es de la pagina.
+_OFFER = {
+    "type": "object",
+    "description": (
+        "La oferta: codigo_oferta (el código de Hotmart, de read_hotmart_offers con estado sumable), url (la "
+        "página https donde va el link de pago, en un dominio que la instancia ya usa), origen (pauta, organico u "
+        "otro) y producto (la clave del producto, solo si no es el principal). No lleva precio ni moneda: los lee "
+        "el bridge de Hotmart."
+    ),
+    "properties": {
+        "producto": {"type": "string"},
+        "codigo_oferta": {"type": "string"},
+        "url": {"type": "string"},
+        "origen": {"type": "string", "enum": ["pauta", "organico", "otro"]},
+    },
+    "required": ["codigo_oferta", "url", "origen"],
+    "additionalProperties": False,
+}
+
+PROPOSE_OFFER = {
+    "name": "propose_offer",
+    "description": (
+        "Guarda o rehace el borrador de una oferta nueva para la instancia. El bridge relee Hotmart y la revisa: "
+        "con blocks no guarda nada (la oferta ya la acepta la instancia, la dejó afuera a propósito, es de otra "
+        "moneda o en cuotas, la página no es de un dominio de la instancia o ya la usa otra oferta). warnings no "
+        "frenan (otro precio que el del producto: fuera de una campaña con su precio, el agente no lo puede decir). "
+        "No la suma: después va validate_offer. Para rehacer, mandá addition_id y revision."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "offer": _OFFER,
+            "purpose": {"type": "string", "minLength": 1, "maxLength": 500,
+                        "description": "Para qué es, en una línea, como lo pidió la persona. Sin teléfonos ni mails."},
+            "addition_id": {"type": "string", "format": "uuid"},
+            "revision": {"type": "integer", "minimum": 1},
+        },
+        "required": ["offer", "purpose"],
+        "additionalProperties": False,
+    },
+}
+
+VALIDATE_OFFER = {
+    "name": "validate_offer",
+    "description": (
+        "Valida el borrador de una oferta: relee Hotmart y la instancia y, sin bloqueos, la deja congelada 24 horas "
+        "con el botón «Revisar y aprobar». La suma un aprobador desde la página. Solo valida."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {"addition_id": {"type": "string", "format": "uuid"},
+                       "revision": {"type": "integer", "minimum": 1}},
+        "required": ["addition_id", "revision"],
+        "additionalProperties": False,
+    },
+}
+
+GET_OFFER = {
+    "name": "get_offer",
+    "description": (
+        "Relee una oferta propuesta: estado (borrador, validada, publicada, retirada, vencida, descartada), lo "
+        "leído de Hotmart, lo que dio la validación y el link de la página. Solo lee."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {"addition_id": {"type": "string", "format": "uuid"}},
+        "required": ["addition_id"],
+        "additionalProperties": False,
+    },
+}
+
+LIST_OFFERS = {
+    "name": "list_offers",
+    "description": (
+        "Las ofertas propuestas o sumadas de la instancia y su estado. estado: abiertas (por defecto) o todas. Solo "
+        "lee. Con offers_not_enabled, sumar ofertas no está prendido en esta instancia."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {"estado": {"type": "string", "enum": ["abiertas", "todas"]}},
+        "additionalProperties": False,
+    },
+}

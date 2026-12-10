@@ -69,6 +69,7 @@
     "node validate_close_resolved_conversation.mjs": 12.0,
     "node validate_own_forms_registration_reminder.mjs": 13.0,
     "node validate_bulk_send_audience.mjs": 12.0,
-    "node validate_contact_export_recover_lists.mjs": 10.0
+    "node validate_contact_export_recover_lists.mjs": 10.0,
+    "node validate_instance_offer_additions.mjs": 4.0
   }
 }

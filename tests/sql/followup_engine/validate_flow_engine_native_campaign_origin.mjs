@@ -80,7 +80,9 @@ const REVIEWED = new Set(['20261112210400_e483_payment_failure_by_phone_v1.sql',
     // A quien va un masivo (20261201000100, bulk-send-audience-v1).
     '20261201000100_bulk_send_audience_v1.sql',
     // Las listas para ir a buscar de la exportacion (20261203100000, contact-export-v1.1).
-    '20261203100000_contact_export_recover_lists_v1.sql']);
+    '20261203100000_contact_export_recover_lists_v1.sql',
+    // La oferta que suma el AE (20261210100000, instance-offer-additions-v1).
+    '20261210100000_instance_offer_additions_v1.sql']);
 for (const name of names.slice(position + 1).filter((candidate) => !REVIEWED.has(candidate))) {
   const text = readFileSync(join(root, 'supabase/migrations', name), 'utf8');
   if (text.includes('flow_engine_native_campaign_origin') || text.includes('audience_purchase_intent_id')) {

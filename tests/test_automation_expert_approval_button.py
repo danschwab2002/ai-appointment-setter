@@ -268,7 +268,8 @@ def test_the_plugin_acks_the_url_button_click_and_adds_no_tool(world: SimpleName
                      "preview_keyword_rule", "propose_keyword_rule", "get_keyword_rule", "list_keyword_rules",
                      "judge_campaign", "get_campaign_judge", "try_campaign_conversation", "get_campaign_conversation",
                      "get_knowledge", "preview_knowledge_change", "propose_knowledge_change",
-                     "get_knowledge_change", "list_knowledge_changes"]
+                     "get_knowledge_change", "list_knowledge_changes",
+         "propose_offer", "validate_offer", "get_offer", "list_offers"]
     [(action_id, callback)] = actions
     assert action_id == "flow_approval_open"
     acked: list[bool] = []
