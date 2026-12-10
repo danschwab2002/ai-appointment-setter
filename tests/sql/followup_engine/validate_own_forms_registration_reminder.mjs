@@ -75,7 +75,7 @@ const names = readdirSync(join(root, 'supabase/migrations')).filter((n) => n.end
 if (JSON.stringify(names.slice(names.indexOf(MIGRATION) + 1))
     !== JSON.stringify(['20261201000100_bulk_send_audience_v1.sql', '20261203100000_contact_export_recover_lists_v1.sql',
       // La oferta que suma el AE (20261210100000, instance-offer-additions-v1).
-      '20261210100000_instance_offer_additions_v1.sql'])) {
+      '20261210100000_instance_offer_additions_v1.sql', '20261210200000_instance_offer_publish_v1.sql'])) {
   fail(`despues de ${MIGRATION} va solo la de la audiencia del masivo`, names.slice(-3));
 }
 

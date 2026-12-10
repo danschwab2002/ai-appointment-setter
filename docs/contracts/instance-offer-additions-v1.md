@@ -1,12 +1,12 @@
 # instance-offer-additions-v1
 
-Versión 1.1.0. Encargos E-684 (G1-06 E2, el almacén y la propuesta) y E-685 (G1-06 E3, la capa en el bridge, §8) del plan de ofertas sumadas por el AE.
+Versión 1.2.0. Encargos E-684 (G1-06 E2, el almacén y la propuesta), E-685 (G1-06 E3, la capa en el bridge, §8) y E-686 (G1-06 E4, aprobar desde la página, §9) del plan de ofertas sumadas por el AE.
 
 ## 1. Qué es
 
 Es el almacén y la propuesta de una **oferta nueva de Hotmart** para un producto que la instancia ya tiene. El Automation Expert (AE) la propone y la valida. Sumarla, descartarla y retirarla lo hace un aprobador en la página `/flow-approval/o/<addition_id>`.
 
-**Esa página es del encargo E4 y todavía no existe: hasta entonces el link del botón da 404.**
+Desde la 1.2.0 la página existe (§9) y suma o descarta. El botón «Retirar» es de E5: hasta entonces se retira solo por la RPC.
 
 Desde la 1.1.0, con el flag prendido, el bridge lee las sumadas publicadas con `resolve_commercial_ally_runtime_binding_v2` y las suma a las ofertas que acepta (§8). Con el flag apagado nada lee la tabla.
 
@@ -189,3 +189,58 @@ Con el flag, `CampaignContext.offer_overlay` lleva la capa:
 Una sumada nunca es la oferta por defecto. Los segmentos del manifiesto (`[[campanas]]`) no cambian: tienen que declarar la oferta en el repo.
 
 La guarda de precio tampoco cambia. No suma el precio de una sumada fuera de una campaña que lo traiga.
+
+## 9. Aprobar desde la página (1.2.0, E-686)
+
+### La escritura, una sola copia
+
+La migración `20261210200000_instance_offer_publish_v1.sql` crea `public._append_instance_offers(plan jsonb, actor text)`. Es el cuerpo que antes escribía `scripts/add_instance_offers.py`, sin cambios de semántica: valida el plan contra la base, agrega al final del binding, suma los códigos a cada scope del piloto en su versión, deja los controles con su generación y suma la fila del catálogo. El catálogo queda con `approved_by = 'add-offers:' || actor`. Es interna: sin `execute` para la API ni para `service_role`.
+
+`add_instance_offers.py` ahora llama a esa función. Sin la migración, sale con `add_offer_function_missing` y no escribe. El plan, el seco y `--verificar` no cambian.
+
+### RPC de la página
+
+Son `security definer`. Solo las ejecuta `flow_change_approver`, con la sesión viva de la página. El actor sale de la sesión, nunca del cuerpo.
+
+| RPC | Qué hace |
+| --- | --- |
+| `approver_get_instance_offer_v1(instance, session_hash, id)` | Lee la oferta. |
+| `approver_publish_instance_offer_v1(instance, session_hash, id, fingerprint, plan)` | Suma la oferta. |
+| `approver_discard_instance_offer_v1(instance, session_hash, id, reason)` | Descarta una en borrador o validada. |
+| `approver_retire_instance_offer_v1(instance, session_hash, id, reason, plan)` | Retira una publicada. La página de E4 no la llama: el botón es de E5. |
+
+Publicar:
+
+- Exige la fila `validada`, sin vencer, y la huella que vio la página.
+- Valida el plan contra la fila: un solo ítem, la misma oferta y landing, y las listas nuevas iguales a las viejas más esta oferta.
+- Llama a `_append_instance_offers` con el actor `slack:<user>`.
+- Es idempotente: la segunda vez devuelve `ok: true, replayed: true, reason_code: "ya_publicada"` y no escribe.
+- Si las listas viejas ya no son las del binding, devuelve `add_offer_binding_changed` y no escribe nada. Queda un evento `instance_offer_publish_refused`.
+
+Retirar saca el código del binding, si las listas son las que vio el plan. Los scopes del piloto y el catálogo quedan como están: inertes sin el binding.
+
+### La página
+
+`GET /flow-approval/o/<id>` muestra la oferta en lenguaje de negocio:
+
+- producto, oferta, precio y moneda, y cuándo se leyó de Hotmart;
+- la página donde se vende;
+- qué cambia para un lead si se aprueba;
+- los avisos.
+
+Tiene dos botones: «Aprobar y sumar» (solo si está validada) y «Descartar». Usa la misma lista de aprobadores, el mismo CSRF y el mismo PRG que las otras páginas.
+
+Aprobar, en orden:
+
+1. Relee la fila y compara la huella. Si es otra: `instance_offer_fingerprint_mismatch`.
+2. Relee Hotmart. Si la oferta cambió o Hotmart no contesta, frena: `oferta_cambio_en_hotmart` o `hotmart_no_contesta`.
+3. Arma el plan como `build_plan` del script, desde el binding activo (`resolve_commercial_ally_runtime_binding_v2`). Si la versión del binding no es la de la fila: `instance_offer_binding_not_active`. Si la base no contesta: `binding_no_cierra`.
+4. Llama a la RPC.
+5. Refresca la capa (§8) en el acto.
+6. Avisa en el canal con OPS-005 `oferta_sumada`.
+
+Con el flag apagado, o sin la capa o sin Supabase, la ruta no existe (404).
+
+### Códigos nuevos
+
+`instance_offer_fingerprint_invalid`, `instance_offer_fingerprint_mismatch`, `instance_offer_not_validated`, `instance_offer_not_published`, `instance_offer_final`, `instance_offer_plan_invalid`, `instance_offer_binding_not_active`, `add_offer_binding_changed` y los demás `add_offer_*` de la escritura, `oferta_cambio_en_hotmart`, `hotmart_no_contesta`, `binding_no_cierra`.

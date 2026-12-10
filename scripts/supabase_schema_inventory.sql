@@ -8350,6 +8350,36 @@ fingerprints(version, filename, present_markers, total_markers, classification) 
         ), 0),
         1,
         'instance_offer_additions'
+    union all
+    select
+        '20261210200000',
+        '20261210200000_instance_offer_publish_v1.sql',
+        -- Aprobar la oferta desde la pagina (instance-offer-additions-v1 1.2.0): la escritura del script como
+        -- funcion interna sin execute para nadie de la API, y las cuatro de la pagina security definer sin execute
+        -- para la API ni para service_role.
+        coalesce((
+            select (not prosecdef
+                    and not has_function_privilege('anon', oid, 'EXECUTE')
+                    and not has_function_privilege('authenticated', oid, 'EXECUTE')
+                    and not has_function_privilege('service_role', oid, 'EXECUTE'))::int
+            from functions
+            where oid = to_regprocedure('public._append_instance_offers(jsonb,text)')
+        ), 0)
+        * coalesce((
+            select bool_and(prosecdef
+                    and not has_function_privilege('anon', oid, 'EXECUTE')
+                    and not has_function_privilege('authenticated', oid, 'EXECUTE')
+                    and not has_function_privilege('service_role', oid, 'EXECUTE'))::int
+            from functions
+            where oid in (
+                to_regprocedure('public.approver_get_instance_offer_v1(jsonb,text,uuid)'),
+                to_regprocedure('public.approver_publish_instance_offer_v1(jsonb,text,uuid,text,jsonb)'),
+                to_regprocedure('public.approver_discard_instance_offer_v1(jsonb,text,uuid,text)'),
+                to_regprocedure('public.approver_retire_instance_offer_v1(jsonb,text,uuid,text,jsonb)'))
+            having count(*) = 4
+        ), 0),
+        1,
+        'instance_offer_publish'
 )
 select
     version,

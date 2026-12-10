@@ -253,6 +253,8 @@ def test_migration_comes_right_after_the_sck_one_and_creates_no_function() -> No
         "20261203100000",
         # La oferta que suma el AE (20261210100000, instance-offer-additions-v1).
         "20261210100000",
+        # Aprobar la oferta desde la pagina (20261210200000, instance-offer-additions-v1 1.2.0).
+        "20261210200000",
     ]
 
     sql = _sql()
