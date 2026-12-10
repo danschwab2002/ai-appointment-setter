@@ -960,8 +960,13 @@ def build_flows(
             "gate_note": (
                 "La puerta común no existe todavía: la construye la 1b. Cada flujo tiene hoy sus "
                 "propias barreras, y la pausa del piloto no frena el cupón ni la reactivación."),
-            "per_person_cap": {
-                "esquema": "puerta.tope_por_persona",
+            # G1-16 (D-01 del PR del recordatorio): el tope del legado se llama legacy_person_cap para que el
+            # AE no lo confunda con el que cuenta los flujos nativos y el masivo (native_person_cap). Hasta el
+            # 10/12 esta clave era per_person_cap y el AE la mostraba como «el» tope por persona.
+            "legacy_person_cap": {
+                "esquema": "puerta.tope_por_persona_legado",
+                "que_es": ("el tope de los flujos del sistema anterior (pilot_proactive_contact_caps); no es el "
+                           "que cuenta los flujos nuevos y el masivo: ese es native_person_cap"),
                 "value": (_int(cap.get("max_request_starts")) if cap_configured else "sin_tope"),
                 "window_seconds": _int(cap.get("request_window_seconds")) if cap_configured else None,
                 "provenance": {"from": "database", "ref": "pilot_proactive_contact_caps"},
@@ -982,15 +987,23 @@ def build_flows(
 def _native_person_cap(settings: FlowSettings) -> dict[str, object]:
     """El tope por persona del nativo y del masivo (G1-16, 20261211100000): que cuenta y que no."""
     on = settings.native_person_cap_enabled
+    hours = settings.native_person_cap_window_hours
+    # D-02 del PR del recordatorio: los numeros salen tambien con el tope apagado (son los que quedan al
+    # prenderlo; el bridge valida sus rangos igual), para que el AE diga «esta apagado; prendido seria 4 en
+    # 5 dias» sin inventarlos.
     return {
         "esquema": "puerta.tope_por_persona_nativo",
         "status": "on" if on else "off",
-        "max_sends": settings.native_person_cap_max_sends if on else None,
-        "window_hours": settings.native_person_cap_window_hours if on else None,
-        "cuenta": ["los toques de los flujos nativos", "el masivo (enviado o dudoso)"],
+        "max_sends": settings.native_person_cap_max_sends,
+        "window_hours": hours,
+        "window_days": hours // 24 if hours % 24 == 0 else None,
+        "cuenta": ["los toques de los flujos nativos (tambien los envios a una audiencia y la palabra clave)",
+                   "el masivo (enviado o dudoso)"],
         "no_cuenta": ["la confirmacion y los recordatorios de un registro a un evento",
                       "las respuestas del agente", "el seguimiento de una conversacion",
-                      "los flujos del legado (tienen su tope)"],
+                      "la reactivacion de una conversacion",
+                      "los flujos del legado (tienen su tope)",
+                      "lo que sale por fuera del producto (GHL, un mensaje a mano)"],
         "al_pasarlo": ("el toque nativo cierra sin salir (tope_por_persona) y el masivo no le manda a esa "
                        "persona (veto:tope_por_persona); la confirmacion y el recordatorio salen igual"),
         "provenance": {"from": "env", "ref": "FLOW_ENGINE_NATIVE_PERSON_CAP_ENABLED"},

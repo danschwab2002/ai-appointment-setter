@@ -11,6 +11,10 @@ description: "Un mensaje a un grupo en una fecha, cada tanto o a mano"
 
 Las reglas de la charla son las de `crear-un-flujo` (lenguaje de negocio, rondas cortas con un valor propuesto, no preguntar lo que ya dijo, leer con `list_flows` y `list_templates` antes de proponer). Esta guía suma solo lo propio de un envío a un grupo.
 
+## El tope por persona (decilo siempre, al arrancar)
+
+En tu primera respuesta, antes de proponer nada, decí el tope vigente en una o dos frases, prendido o apagado, con los números de `shared.native_person_cap` (`list_flows`), como dice `crear-un-flujo` («El tope por persona»). Un envío a un grupo cuenta para ese tope: a quien ya llegó, ese envío no le sale. Si se repite (cada cierto tiempo) o se suma a otros mensajes que le llegan a la misma gente, y con eso pasa el tope dentro de su ventana, decilo con el número. En el resumen, una línea con el tope.
+
 ## Las tres formas
 
 - **En una fecha.** Una sola vez, un día y una hora, en la zona de la instancia. Proponé la zona de la instancia; preguntá el día y la hora si no los dijo.

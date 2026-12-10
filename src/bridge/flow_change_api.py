@@ -850,6 +850,12 @@ def register_flow_change_routes(app: FastAPI, *, token: str, store: FlowChangeSt
 # del dia de su hora pedida, si entra y desde cuando se puede la proxima tanda grande, con el mismo texto
 # (``detalle``) que ve el aprobador en la pagina. Apagado, la clave no esta y las respuestas son las de hoy.
 #
+# Con ``FLOW_ENGINE_NATIVE_PERSON_CAP_ENABLED`` (G1-16), ``get_bulk_send`` suma ``person_cap``: de las personas
+# que van, cuantas ya estan en el tope por persona y el tope (``max_sends`` en ``window_hours``). Es la misma
+# foto que muestra la pagina antes de salir (``person_cap_view``), solo con la lista revisada y antes de que
+# salga (borrador, confirmado o preparando); solo informa, el motor lo vuelve a mirar en cada tanda. Si no se
+# pudo leer, ``{"error": "person_cap_unavailable"}``. Sin el flag, la clave no esta.
+#
 # Ninguna confirma, arranca ni frena: eso lo hace un aprobador en la pagina. Ninguna respuesta lleva un
 # telefono, ni enmascarado: de la vista de la base pasan solo los conteos y los datos del envio (los
 # ejemplos enmascarados son de la pagina).
@@ -859,6 +865,8 @@ def register_flow_change_routes(app: FastAPI, *, token: str, store: FlowChangeSt
 # ``AUTOMATION_EXPERT_CHANGE_TOKEN`` como las demas rutas.
 
 BULK_SEND_ENV = "BULK_SEND_ENABLED"
+# G1-16: los estados en que la pagina y get_bulk_send dicen cuantas estan en el tope (antes de salir).
+_BULK_PERSON_CAP_STATES = frozenset({"borrador", "confirmado", "preparando"})
 BULK_SENDS = f"{PREFIX}/bulk-sends"
 # La pagina para subir la lista de un masivo, bajo la pagina de aprobacion (como /flow-approval/envios de
 # la audiencia y /flow-approval/p/<id> de una propuesta). La sirve el encargo 5 (bulk_send_page.py): hasta
@@ -1094,14 +1102,16 @@ def check_bulk_send_settings(settings: Any) -> None:
 def register_bulk_send_routes(app: FastAPI, *, token: str, store: BulkSendStore, chatwoot: Any, tenant_ref: str,
                               ally_ref: str, inbox_id: int, product_refs: frozenset[str], approval_origin: str,
                               git_sha: str | None = None, clock: Callable[[], datetime] | None = None,
-                              warmup: Callable[[Mapping[str, Any]], Awaitable[Mapping[str, Any]]] | None = None
+                              warmup: Callable[[Mapping[str, Any]], Awaitable[Mapping[str, Any]]] | None = None,
+                              person_cap: Callable[[Mapping[str, Any]], Awaitable[Mapping[str, Any]]] | None = None
                               ) -> None:
     """Las tres rutas del masivo, detras del flag (lo mira quien llama: apagado no existen).
 
     ``product_refs``: los productos de la instancia (los ``funnel_ref`` del manifiesto); el masivo sale
     para uno o varios de ellos y los vetos sacan a quien ya los compro. ``approval_origin``: el dominio de
     la pagina de aprobacion, para el link de la lista. ``warmup``: el calentamiento del numero
-    (``BulkSendWarmup.view_for``, F2); sin el no se suma nada.
+    (``BulkSendWarmup.view_for``, F2); sin el no se suma nada. ``person_cap``: cuantas de las que van ya estan
+    en el tope por persona (``person_cap_view`` del cableado, G1-16); sin el no se suma nada.
     """
     instance = {"tenant_ref": tenant_ref, "ally_ref": ally_ref}
     sha = git_sha or os.environ.get("GIT_SHA", "") or "unknown"
@@ -1144,6 +1154,20 @@ def register_bulk_send_routes(app: FastAPI, *, token: str, store: BulkSendStore,
         except Exception as error:  # noqa: BLE001 - el AE dice que no se pudo leer; la pagina no confirma igual
             logger.info("bulk_send_ae warmup=unavailable error=%s", type(error).__name__)
             out["warmup"] = {"error": "warmup_unavailable"}
+        return out
+
+    async def with_person_cap(out: dict[str, Any], view: Mapping[str, Any]) -> dict[str, Any]:
+        listed = view.get("list") if isinstance(view.get("list"), Mapping) else None
+        if (person_cap is None or listed is None or listed.get("state") != "revisada"
+                or view.get("state") not in _BULK_PERSON_CAP_STATES):
+            return out
+        try:
+            reading = await person_cap(view)
+            out["person_cap"] = {key: reading.get(key) for key in ("max_sends", "window_hours", "checked",
+                                                                     "at_cap")}
+        except Exception as error:  # noqa: BLE001 - el AE dice que no se pudo leer; el motor lo mira igual
+            logger.info("bulk_send_ae person_cap=unavailable error=%s", type(error).__name__)
+            out["person_cap"] = {"error": "person_cap_unavailable"}
         return out
 
     def send_id_of(value: str) -> str:
@@ -1261,7 +1285,7 @@ def register_bulk_send_routes(app: FastAPI, *, token: str, store: BulkSendStore,
             except (StoreUnavailable, StoreRejected) as error:
                 raise failure(error, "read", checked) from None
         logger.info("bulk_send_ae route=read send_id=%s status=200", checked)
-        return envelope(await with_warmup(view))
+        return envelope(await with_person_cap(await with_warmup(view), view))
 
 
 def _uuid_or_none(value: Any) -> str | None:

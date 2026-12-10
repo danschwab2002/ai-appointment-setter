@@ -289,7 +289,8 @@ def test_the_ae_reads_the_native_cap_with_what_counts_and_what_does_not() -> Non
     assert "la confirmacion y los recordatorios de un registro a un evento" in cap["no_cuenta"]
     assert cap["provenance"] == {"from": "env", "ref": "FLOW_ENGINE_NATIVE_PERSON_CAP_ENABLED"}
     off = _flows()["native_person_cap"]
-    assert (off["status"], off["max_sends"], off["window_hours"]) == ("off", None, None)
+    # Apagado trae los numeros que quedan al prenderlo (el recordatorio del AE, D-02).
+    assert (off["status"], off["max_sends"], off["window_hours"]) == ("off", 4, 120)
 
 
 def test_the_ae_settings_come_from_the_bridge_settings() -> None:

@@ -15,7 +15,10 @@ LIST_FLOWS = {
         "contarlo. Un flujo del legado con ruta del motor v1 trae `engine_v1`: su ruta, sus "
         "divergencias y sus rechazos. `client_ok` es el permiso de WhatsApp de la aliada "
         "declarado para la instancia ({quien, medio, fecha}, la forma de ok_del_cliente), o "
-        "null si no está declarado. Con flow_key devuelve uno solo. Solo lee."
+        "null si no está declarado. `shared.native_person_cap` es el tope por persona de los "
+        "flujos nuevos y del masivo (prendido o no, cuántos mensajes en cuántas horas, qué "
+        "cuenta y qué pasa al llegar); `shared.legacy_person_cap` es el del sistema anterior, "
+        "otro tope. Con flow_key devuelve uno solo. Solo lee."
     ),
     "parameters": {
         "type": "object",

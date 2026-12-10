@@ -588,7 +588,9 @@ GET_BULK_SEND = {
     "description": (
         "Relee un masivo: su estado (borrador, confirmado, preparando, enviando, terminado o frenado), la "
         "plantilla y la hora, y los conteos de la lista (cuántas personas sirven, cuántas quedaron afuera y por "
-        "qué) y del envío por estado. page_url es el link de su página. Nunca trae un teléfono. Solo lee."
+        "qué) y del envío por estado. Con el tope por persona prendido y la lista revisada, antes de salir, "
+        "person_cap dice cuántas de las que van ya están en el tope (at_cap de checked). page_url es el link "
+        "de su página. Nunca trae un teléfono. Solo lee."
     ),
     "parameters": {
         "type": "object",

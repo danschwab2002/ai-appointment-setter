@@ -603,6 +603,9 @@ class BulkSend:
     warmup: BulkSendWarmup | None = None
     # G1-16: el tope por persona que respeta el masivo (el del nativo), o None sin su flag.
     person_cap: PersonCapLimits | None = None
+    # G1-16 (el recordatorio del AE): la misma foto que ve la pagina, cuantas de las que van ya estan en el
+    # tope, para que get_bulk_send del AE la diga. None sin el flag.
+    person_cap_view: Callable[[Mapping[str, Any]], Awaitable[Mapping[str, Any]]] | None = None
     _purge_task: asyncio.Task[None] | None = None
     _warmup_task: asyncio.Task[None] | None = None
     _stopping: asyncio.Event | None = None
@@ -809,17 +812,18 @@ def build_bulk_send(*, enabled: bool, environ: Mapping[str, str] | None, supabas
         notifier=SlackBulkBrakeNotifier(producer=producer) if producer is not None else None,
         prepare=prepare, clock=now, meta_brake=meta_brake,
         warmup=warmup_check if warmup is not None else None)
+    cap_view = person_cap_view(veto_store, person_cap) if person_cap is not None else None
     page = page_routes(
         chatwoot=control_client, inbox_id=chatwoot_inbox_id, country_code=country_code_for_time_zone(time_zone),
         sending_key=config.instance_key, portfolio_keys=tuple(numbers), health=file_health_reader(Path(health_path)),
         reviewer=BulkListVetoReviewer(store=veto_store, chatwoot=control_client, inbox_id=chatwoot_inbox_id),
         report=report, campaigns=campaigns, warmup=warmup.view_for if warmup is not None else None,
-        person_cap=person_cap_view(veto_store, person_cap) if person_cap is not None else None)
+        person_cap=cap_view)
     logger.info("bulk_send_enabled instance=%s numbers=%s warmup=%s person_cap=%s", config.instance_key,
                 ",".join(sorted(numbers)), "on" if warmup is not None else "off",
                 "on" if person_cap is not None else "off")
     return BulkSend(worker=worker, store=store, page=page, config=config, clock=now, warmup=warmup,
-                    person_cap=person_cap)
+                    person_cap=person_cap, person_cap_view=cap_view)
 
 
 __all__ = [

@@ -23,6 +23,17 @@ Quien te pide un flujo casi nunca llega con el pedido armado: llega con una idea
 - **No prometas lo que no hacés.** No guardás nada de una charla a otra: no digas que anotás un pedido para más adelante; decí que se lo pidan al equipo del producto.
 - **El nombre del flujo lo elegís vos** (corto, en minúsculas, que diga qué hace) y se lo contás en el resumen. No se lo preguntes.
 
+### El tope por persona (decilo siempre, al arrancar)
+
+Vale para esta guía y para todas las que arman algo que manda mensajes (`cambiar-un-flujo` si suma mensajes, `pasar-flujo-al-sistema-nuevo`, `programar-un-envio`, `envio-masivo`, `armar-una-campana`). El equipo tiene que saberlo antes de armar, para que no se sorprenda cuando un mensaje no sale.
+
+- **En tu primera respuesta, antes de proponer nada**, leé `shared.native_person_cap` de `list_flows` y decí el tope en una o dos frases, prendido o apagado, con sus números (`max_sends` y la ventana: `window_days` si viene, si no `window_hours`). Una vez por charla, no en cada ronda.
+- **Prendido** (`status: on`): «Antes de arrancar, un recordatorio: hoy a cada persona le llegan como mucho 4 mensajes cada 5 días, sumando los flujos y los masivos (la confirmación y los recordatorios de un registro no cuentan). Si alguien ya llegó a 4, ese mensaje no le sale, y el masivo la saltea.»
+- **Apagado** (`status: off`): «Antes de arrancar, un recordatorio: el tope de mensajes por persona hoy está apagado, así que nada corta los mensajes que le lleguen a una misma persona. Cuando se prenda, va a ser de 4 cada 5 días: al llegar, ese mensaje no sale y el masivo la saltea.»
+- Los números son los que trae la herramienta, nunca los del ejemplo. Si `list_flows` no contesta, decí que no pudiste leer el tope y seguí.
+- **Si lo que se arma pasa el tope**, decilo con el número, en la ronda donde se ve y otra vez en el resumen: contá los mensajes que le llegan a una misma persona dentro de la ventana (los pasos del flujo; en un envío que se repite, las veces que cae en la ventana). «Ojo: este flujo le manda 5 mensajes en 5 días a la misma persona y el tope es 4: el quinto no le va a salir.» Con el tope apagado, el mismo aviso, como algo que va a pasar cuando se prenda. Si sabés de otros flujos prendidos que le escriben a la misma gente (`list_flows`), nombralos: también suman.
+- No cuentan para el tope: las respuestas del agente, el seguimiento y la reactivación de una conversación, la confirmación y los recordatorios de un registro, los flujos del sistema anterior ni lo que se manda por fuera (GHL, a mano). `shared.legacy_person_cap` es el tope del sistema anterior: no lo cuentes como este.
+
 ### Lo que tiene que quedar claro
 
 Son nueve cosas. Usá el orden de las rondas de abajo, pero saltá las que ya están dichas.

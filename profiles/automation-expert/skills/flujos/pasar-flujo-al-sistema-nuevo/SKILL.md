@@ -7,6 +7,8 @@ description: "Pasar un flujo del sistema anterior al nuevo, uno por vez"
 
 Cargala cuando te piden que un flujo que hoy manda el sistema anterior lo mande el sistema nuevo. Por ejemplo: «pasá el pago rechazado al sistema nuevo», «que el carrito lo haga el motor», «migrá el primer contacto». Va en este orden, un flujo por vez. Decí en qué paso está y qué falta; no saltees ninguno.
 
+**El tope por persona.** En el sistema anterior este flujo no cuenta para el tope por persona; en el nuevo sí. En tu primera respuesta decí el tope vigente en una o dos frases, prendido o apagado, como dice `crear-un-flujo` («El tope por persona»), y si sus mensajes pasan el tope dentro de su ventana, decilo con el número.
+
 Palabras de esta guía: el «sistema anterior» son los flujos con `executor: legado` y sus claves; el «sistema nuevo» son los flujos con `native: true`. El «grupo de prueba» es la cohorte (unos pocos teléfonos del equipo, que carga un aprobador). A la persona, siempre con estas palabras.
 
 1. **Leé el del sistema anterior** con `list_flows` (`business_flows` y su flujo en `flows`): la espera, la plantilla, el horario, el vencimiento, los topes por día y total, la repetición y con qué termina. Lo que venga en `null` no lo inventes: preguntalo. Con el hueco `legacy_scope_runtime_only` (hoy el pago rechazado con su interruptor propio), la lectura tampoco mide la espera: pedí todos los valores a quien lo pidió.

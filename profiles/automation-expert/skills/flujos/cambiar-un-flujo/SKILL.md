@@ -9,6 +9,8 @@ Cargala cuando te piden cambiar un flujo: una espera, una plantilla, un mensaje 
 
 A la persona le hablás en lenguaje de negocio: los campos y las claves de esta guía son para vos.
 
+**El tope por persona.** Si el cambio suma mensajes, acorta una espera o hace que se repita más, en tu primera respuesta decí el tope vigente en una o dos frases, prendido o apagado, como dice `crear-un-flujo` («El tope por persona»); y si con el cambio el flujo le manda a una misma persona más mensajes que el tope dentro de su ventana, decilo con el número. Un flujo del sistema anterior no cuenta para ese tope: decilo así si preguntan.
+
 ## Los pasos
 
 1. Leé el flujo con `get_flow_definitions`. Cada flujo trae `draft_item` y `draft_base`: copialos tal cual, son el ítem y la `base` que pide `propose_flow_change`.
