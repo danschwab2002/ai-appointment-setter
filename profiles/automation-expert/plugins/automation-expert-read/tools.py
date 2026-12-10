@@ -341,7 +341,7 @@ def draw_flow(params: dict[str, object], **kwargs: object) -> str:
 # tambien `skill_manage`, que escribe, asi que aca se pisa solo `skill_view` y `skill_manage` no existe
 # para el agente (docs/contracts/automation-expert-read-v1.md).
 SKILLS_DIR = Path(__file__).resolve().parents[2] / "skills"
-SKILL_CATEGORIES = ("flujos", "plataformas")  # autonomous-ai-agents/ es de Hermes: no se lee
+SKILL_CATEGORIES = ("flujos", "ofertas", "plataformas")  # autonomous-ai-agents/ es de Hermes: no se lee
 SKILL_MAX_BYTES = 32 * 1024
 
 

@@ -52,6 +52,17 @@ approver_publish_instance_offer_v1 with the plan the page builds (offer_approval
 12. retire takes the code out of the binding row and leaves the rest inert;
 13. only flow_change_approver runs the page functions; nobody of the API runs
     _append_instance_offers; without a session, 28000.
+
+And the scripts with the layer (G1-06 E5, instance-offer-additions-v1 1.3.0), on that same base:
+
+14. with si2c5i2i added from the page, --verificar against the manifest that declares it at the
+    end says «absorbida» and VERIFICADO; against one that declares it with another landing,
+    «choca» and NO VERIFICADO;
+15. the script adding another offer by PR (zzzz9999, a manifest without si2c5i2i) counts the
+    added offer as part of the base: the dry run keeps it at the end and predicts /ready 200;
+16. retiring and adding the same offer again: a new proposal of si2c5i2i is approved with the
+    plan of the page, the binding gets it back at the end, and the intent scope, the catalog row
+    and the pilot scopes stay one each (nothing duplicated, no control touched).
 """
 
 from __future__ import annotations
@@ -403,6 +414,28 @@ def seed_att1() -> None:
         values ({lit(SESSION)}, 'lancemos', 'att1', 'T0123456789', {lit(APPROVER)}, now() + interval '1 hour')""")
 
 
+OTRA_PR = ('[[hotmart.ofertas]]\ncodigo = "zzzz8888"\nsite = "metodoraizana"\nlanding_id = "prueba-pr"\n'
+           'url = "https://www.metodoraizana.com/att1/prueba/pr"\norigen = "otro"\n\n')
+
+
+def att1_text(text: str) -> Path:
+    handle = tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False, encoding="utf-8")
+    handle.write(text)
+    handle.close()
+    return Path(handle.name)
+
+
+def att1_offer_counts(code: str) -> str:
+    """Scopes de intencion activos, filas activas del catalogo y scopes del piloto que tienen la oferta."""
+    lit = store.literal(code)
+    return store.query(
+        f"select (select count(*) from public.hotmart_purchase_intent_scopes where offer_ref = {lit} and active) || ':' ||"
+        f" (select count(*) from public.checkout_offer_catalog where offer_code = {lit} and status = 'active') || ':' ||"
+        f" (select string_agg(scope_key || 'v' || version || 'x' || (select count(*) from unnest(additional_offer_codes) c"
+        f"   where c = {lit}), ',' order by scope_key, version) from public.pilot_scope_versions"
+        f"   where {lit} = any(additional_offer_codes))")
+
+
 def att1_snapshot() -> dict[str, str]:
     return {table: store.query(f"select count(*) || ':' || coalesce(md5(string_agg(t::text, '|' order by t::text)), '') "
                                f"from public.{table} t") for table in ATT1_TABLES}
@@ -463,6 +496,23 @@ def att1(ops, docker) -> None:
                   == f"add-offers:slack:{APPROVER}", "approved_by of the catalog row")
     code, out = run(ops, "--manifiesto", str(ATT1_AFTER), "--ofertas", "si2c5i2i", "--verificar")
     store.require(code == 0 and out.rstrip().endswith("VERIFICADO"), out)
+    # 14. La sumada, declarada igual al final por el PR: absorbida. Con otra landing: choca.
+    store.require("oferta sumada desde la pagina si2c5i2i: absorbida" in out, out)
+    clash = att1_text(ATT1_AFTER.read_text(encoding="utf-8").replace(
+        'landing_id = "prueba-lanzamiento"', 'landing_id = "prueba-choca"').replace(
+        "/att1/prueba/lanzamiento", "/att1/prueba/choca"))
+    code, out = run(ops, "--manifiesto", str(clash), "--ofertas", "si2c5i2i", "--verificar")
+    store.require(code == 1 and "si2c5i2i: choca: el manifiesto la declara con otra landing" in out
+                  and out.rstrip().endswith("NO VERIFICADO"), out)
+    # 15. Otra oferta por PR, con la sumada viva: la base la cuenta, y la sumada queda al final.
+    other_pr = att1_text(ATT1_BEFORE.read_text(encoding="utf-8").replace("\n[chatwoot]\n", "\n" + OTRA_PR + "[chatwoot]\n", 1))
+    snap = att1_snapshot()
+    code, out = run(ops, "--manifiesto", str(other_pr), "--ofertas", "zzzz8888", "--quien", "dan")
+    store.require(code == 0 and "binding att1 v1 (la misma fila, sigue active): additional_offer_codes "
+                  "['bmaztyhg', '2uafw5bg', 'wmkq4ba9', 'si2c5i2i'] -> "
+                  "['bmaztyhg', '2uafw5bg', 'wmkq4ba9', 'zzzz8888', 'si2c5i2i']" in out
+                  and "el bridge daria /ready 200 con commercial_ally_binding=active" in out, out)
+    store.require(att1_snapshot() == snap, "the dry run with an added offer changed something")
 
     # 10. Otra vez: ya_publicada, sin tocar nada.
     after = att1_snapshot()
@@ -502,6 +552,23 @@ def att1(ops, docker) -> None:
     store.require(store.query("select count(*) from public.checkout_offer_catalog where offer_code = 'si2c5i2i' "
                               "and status = 'active'") == "1", "the catalog row stays, inert")
     store.require(att1_controls() == controls_before, "retire touched a control")
+
+    # 16. Volver a sumar la misma oferta despues de retirarla: una propuesta nueva, el mismo plan de la pagina.
+    counts = att1_offer_counts("si2c5i2i")
+    again_id = validated_addition("si2c5i2i", "prueba-lanzamiento", "/att1/prueba/lanzamiento")
+    store.require(again_id != si2, "a new proposal")
+    again_view = approver("approver_get_instance_offer_v1", again_id)
+    readded = approver("approver_publish_instance_offer_v1", again_id, again_view["fingerprint"],
+                       publish_plan(att1_config(), again_view))
+    store.require(readded.get("ok") is True and readded.get("replayed") is False, readded)
+    store.require(store.query("select array_to_string(additional_offer_codes, ',') from public.commercial_ally_runtime_bindings"
+                              " where funnel_ref = 'att1'") == "bmaztyhg,2uafw5bg,wmkq4ba9,si2c5i2i", "re-added binding")
+    store.require(att1_offer_counts("si2c5i2i") == counts, f"re-adding duplicated something: {att1_offer_counts('si2c5i2i')}")
+    store.require(att1_controls() == controls_before, "re-adding touched a control")
+    store.require(store.query("select string_agg(status, ',' order by approved_at) from public.instance_offer_additions "
+                              "where offer_code = 'si2c5i2i'") == "retirada,publicada", "the two rows")
+    code, out = run(ops, "--manifiesto", str(ATT1_AFTER), "--ofertas", "si2c5i2i", "--verificar")
+    store.require(code == 0 and "si2c5i2i: absorbida" in out and out.rstrip().endswith("VERIFICADO"), out)
 
     # 13. Permisos y sesion.
     if store.query("select to_regrole('flow_change_approver') is not null") == "t":

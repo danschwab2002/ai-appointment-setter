@@ -1,4 +1,4 @@
-"""La pagina de una oferta sumada por el AE: aprobar y sumar, o descartar (G1-06 E4, instance-offer-additions-v1 1.2.0).
+"""La pagina de una oferta sumada por el AE: aprobar y sumar, descartar o retirar (G1-06 E4 y E5, instance-offer-additions-v1 1.3.0).
 
 La base es un emulador con las reglas de 20261210200000 que le importan a la pagina
 (sesion, huella, vencida, ya publicada); lo que la base hace de verdad (el SQL de
@@ -44,13 +44,15 @@ from test_hotmart_offers_read import OFFERS, FakeHotmart
 
 from bridge import flow_approval, offer_approval
 from bridge.app import create_app
-from bridge.commercial_ally import CommercialAllyConfig
+from bridge.commercial_ally import CommercialAllyConfig, OfferLanding
 from bridge.hotmart_catalog import CATALOG_READ_ENV
 from bridge.instance_manifest import InstanceManifest
 from bridge.instance_offer_additions import reading_fingerprint
+from bridge.offer_overlay import expected_with_additions
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SIN = FIXTURES / "instances" / "att1-85a2d1f-20261203" / "instancia.toml"
+CON = FIXTURES / "instances" / "att1-523da17-20261210" / "instancia.toml"
 ADDITION = "5b0c3d4e-3333-4b9f-8d2e-000000000001"
 PAGE = f"/flow-approval/o/{ADDITION}"
 FINGERPRINT = "e" * 64
@@ -115,6 +117,17 @@ class OfferDb(Db):
         if name == "approver_discard_instance_offer_v1":
             row.update(status="descartada", effective_status="descartada")
             return httpx.Response(200, json={"ok": True, "replayed": False, "status": "descartada"})
+        if name == "approver_retire_instance_offer_v1":
+            if row["status"] == "retirada":
+                return httpx.Response(200, json={"ok": True, "replayed": True, "status": "retirada"})
+            if row["status"] != "publicada":
+                return httpx.Response(200, json={"ok": False, "reason_code": "instance_offer_not_published",
+                                                 "status": row["status"]})
+            (item,) = body["p_plan"]
+            if row["codigo"] not in item["old_codes"] or row["codigo"] in item["new_codes"]:
+                return httpx.Response(200, json={"ok": False, "reason_code": "instance_offer_plan_invalid"})
+            row.update(status="retirada", effective_status="retirada", retired_by=session["user"])
+            return httpx.Response(200, json={"ok": True, "replayed": False, "status": "retirada"})
         raise AssertionError(name)
 
     def bodies(self, name: str) -> list[dict]:
@@ -122,22 +135,23 @@ class OfferDb(Db):
 
 
 class OfferBase(Base):
-    """La base del bridge: la v2 contesta el binding del manifiesto sin sumadas (o falla)."""
+    """La base del bridge: la v2 contesta el binding del manifiesto mas ``db.sumadas`` (o falla)."""
 
     async def resolve_commercial_ally_runtime_binding_v2(self, config: CommercialAllyConfig) -> tuple[Any, ...]:
         self.db.v2_calls += 1
         if self.db.v2_down:
             raise RuntimeError("commercial_ally_binding_unavailable")
-        return config.__class__(**{**config.__dict__, "overlay": None}), ()
+        return expected_with_additions(config, getattr(self.db, "sumadas", ()))
 
 
 def _app(db: OfferDb | None = None, *, enabled: bool = True, hotmart: FakeHotmart | None = None,
-         monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[TestClient, OfferDb, SlackEmulator, _Clock]:
+         monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+         manifest: Path | None = None) -> tuple[TestClient, OfferDb, SlackEmulator, _Clock]:
     credentials = tmp_path / "hotmart"
     credentials.write_text("HOTMART_CLIENT_ID=a\nHOTMART_CLIENT_SECRET=b\nHOTMART_BASIC=c\n", encoding="utf-8")
     monkeypatch.setenv("HOTMART_API_CREDENTIALS_FILE", str(credentials))
     monkeypatch.setenv(CATALOG_READ_ENV, "true")
-    monkeypatch.setenv("INSTANCE_MANIFEST_PATH", str(SIN))
+    monkeypatch.setenv("INSTANCE_MANIFEST_PATH", str(manifest or SIN))
     db = db or OfferDb()
     db.v2_calls = 0  # type: ignore[attr-defined]
     db.v2_down = False  # type: ignore[attr-defined]
@@ -146,7 +160,12 @@ def _app(db: OfferDb | None = None, *, enabled: bool = True, hotmart: FakeHotmar
                                            transport=httpx.MockTransport(db.handler))
     oidc = flow_approval.SlackIdTokenClient(client_id=CLIENT_ID, client_secret=CLIENT_SECRET,
                                             transport=httpx.MockTransport(slack.handler), clock=lambda: clock.now)
-    settings = _settings(**CHANGE, agent_offer_additions_enabled=enabled)
+    overrides: dict[str, Any] = {}
+    if manifest is not None:
+        loaded = InstanceManifest.from_toml_file(manifest)
+        overrides = {"instance_manifest": loaded, "commercial_ally_config": loaded.to_commercial_ally_config(),
+                     "hermes_model_name": loaded.agent_model_name}
+    settings = _settings(**CHANGE, **overrides, agent_offer_additions_enabled=enabled)
     app = create_app(settings, supabase_client=OfferBase(db),  # type: ignore[arg-type]
                      chatwoot_client=FakeChatwoot(), flow_approval_store=approval,  # type: ignore[arg-type]
                      flow_approval_oidc=oidc, agent_offer_store=_store(OfferStoreDb()),
@@ -159,8 +178,9 @@ def _app(db: OfferDb | None = None, *, enabled: bool = True, hotmart: FakeHotmar
 @pytest.fixture
 def signed(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     def make(db: OfferDb | None = None, *, hotmart: FakeHotmart | None = None,
-             user: str = DAN) -> tuple[TestClient, OfferDb]:
-        client, db, slack, clock = _app(db, hotmart=hotmart, monkeypatch=monkeypatch, tmp_path=tmp_path)
+             user: str = DAN, manifest: Path | None = None) -> tuple[TestClient, OfferDb]:
+        client, db, slack, clock = _app(db, hotmart=hotmart, monkeypatch=monkeypatch, tmp_path=tmp_path,
+                                        manifest=manifest)
         _sign_in(client, slack, clock, user=user)
         return client, db
 
@@ -320,6 +340,108 @@ def test_discarding(signed) -> None:
     (call,) = db.bodies("approver_discard_instance_offer_v1")
     assert call["p_reason"] == "no va"
     assert "Aprobar y sumar" not in client.get(PAGE).text
+
+
+# ------------------------------------------------------------------ retirar (E5)
+
+SUMADA = OfferLanding(offer_code=CODE, site="metodoraizana", landing_id="prueba-lanzamiento",
+                      page_host="www.metodoraizana.com", page_path="/att1/prueba/lanzamiento")
+
+
+def _published(db: OfferDb | None = None) -> OfferDb:
+    db = db or OfferDb()
+    db.offer = _view(status="publicada", effective_status="publicada")
+    db.sumadas = (SUMADA,)  # type: ignore[attr-defined]
+    return db
+
+
+def _retire(client: TestClient, **fields: str) -> httpx.Response:
+    page = client.get(PAGE).text
+    return _post(client, "retire", **{"csrf_token": _field(page, "csrf_token"), **fields})
+
+
+def test_a_published_offer_shows_retire_and_what_it_changes(signed) -> None:
+    client, _ = signed(_published())
+    text = _visible(client.get(PAGE).text)
+    assert "Retirar" in text and "deja de aceptar esta oferta" in text and "Se puede volver a sumar" in text
+    assert "Aprobar y sumar" not in text and "Descartar" not in text
+
+
+def test_retiring_rereads_the_binding_and_sends_the_plan_without_the_offer(signed) -> None:
+    client, db = signed(_published())
+    reads_before = db.v2_calls  # type: ignore[attr-defined]
+    response = _retire(client, motivo="fin de la prueba")
+    assert _done(response) == "retirada"
+    (call,) = db.bodies("approver_retire_instance_offer_v1")
+    assert call["p_reason"] == "fin de la prueba"
+    (config,) = client.app.state.offer_overlay_refresher._configs()  # type: ignore[attr-defined]
+    expected, _ = expected_with_additions(config, (SUMADA,))
+    assert call["p_plan"] == offer_approval.retire_plan(expected, _view())
+    (item,) = call["p_plan"]
+    assert item["old_codes"] == [*config.additional_offer_codes, CODE]
+    assert item["new_codes"] == list(config.additional_offer_codes) and CODE not in item["new_codes"]
+    # Sin Hotmart: la lectura del binding para el plan y la del refresco de la capa en el acto.
+    assert db.v2_calls - reads_before == 2  # type: ignore[attr-defined]
+    assert "Listo: la oferta quedó retirada." in client.get(response.headers["location"]).text
+    assert _done(_retire(client)) == "ya_retirada"
+    assert len(db.bodies("approver_retire_instance_offer_v1")) == 1
+
+
+def test_retiring_without_a_reason_uses_the_default(signed) -> None:
+    client, db = signed(_published())
+    assert _done(_retire(client)) == "retirada"
+    assert db.bodies("approver_retire_instance_offer_v1")[0]["p_reason"] == offer_approval.RETIRE_DEFAULT_REASON
+
+
+def test_retiring_does_not_need_hotmart(signed) -> None:
+    client, db = signed(_published(), hotmart=FakeHotmart(offers=httpx.Response(500, json={"error": "x"})))
+    assert _done(_retire(client)) == "retirada"
+
+
+def test_an_offer_the_manifest_declares_is_not_retired_from_the_page(signed) -> None:
+    # Absorbida: el repo ya la declara. Sacarla de la fila dejaria el /ready en 503.
+    client, db = signed(_published(), manifest=CON)
+    response = _retire(client)
+    assert _done(response) == "oferta_declarada_en_el_manifiesto"
+    assert db.bodies("approver_retire_instance_offer_v1") == []
+    assert "se saca con un cambio en el repo" in client.get(response.headers["location"]).text
+
+
+def test_only_a_published_offer_is_retired(signed) -> None:
+    client, db = signed()
+    page = client.get(PAGE).text
+    assert ">Retirar<" not in page
+    response = _post(client, "retire", csrf_token=_field(page, "csrf_token"))
+    assert _done(response) == "instance_offer_not_published"
+    assert db.bodies("approver_retire_instance_offer_v1") == []
+
+
+def test_if_the_base_does_not_have_the_offer_it_does_not_retire(signed) -> None:
+    db = _published()
+    db.sumadas = ()  # type: ignore[attr-defined]
+    client, db = signed(db)
+    assert _done(_retire(client)) == "oferta_no_esta_en_el_binding"
+    assert db.bodies("approver_retire_instance_offer_v1") == []
+
+
+def test_if_the_binding_does_not_close_it_does_not_retire(signed) -> None:
+    client, db = signed(_published())
+    db.v2_down = True  # type: ignore[attr-defined]
+    assert _done(_retire(client)) == "binding_no_cierra"
+    assert db.bodies("approver_retire_instance_offer_v1") == []
+
+
+def test_without_the_csrf_retire_writes_nothing(signed) -> None:
+    client, db = signed(_published())
+    assert _post(client, "retire", csrf_token="0" * 64).status_code == 403
+    assert db.bodies("approver_retire_instance_offer_v1") == []
+
+
+def test_with_the_flag_off_retire_does_not_exist(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    client, db, slack, clock = _app(_published(), enabled=False, monkeypatch=monkeypatch, tmp_path=tmp_path)
+    _sign_in(client, slack, clock, user=DAN)
+    assert client.post(f"{PAGE}/retire", content="x=1", headers=FORM).status_code == 404
+    assert db.offer_calls == []
 
 
 # ------------------------------------------------------------------ lo puro

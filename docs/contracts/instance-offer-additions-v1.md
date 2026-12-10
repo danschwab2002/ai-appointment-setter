@@ -1,12 +1,12 @@
 # instance-offer-additions-v1
 
-Versión 1.2.0. Encargos E-684 (G1-06 E2, el almacén y la propuesta), E-685 (G1-06 E3, la capa en el bridge, §8) y E-686 (G1-06 E4, aprobar desde la página, §9) del plan de ofertas sumadas por el AE.
+Versión 1.3.0. Encargos E-684 (G1-06 E2, el almacén y la propuesta), E-685 (G1-06 E3, la capa en el bridge, §8), E-686 (G1-06 E4, aprobar desde la página, §9) y E-688 (G1-06 E5 y E6, retirar, los scripts con la capa y la guía del AE, §10) del plan de ofertas sumadas por el AE.
 
 ## 1. Qué es
 
 Es el almacén y la propuesta de una **oferta nueva de Hotmart** para un producto que la instancia ya tiene. El Automation Expert (AE) la propone y la valida. Sumarla, descartarla y retirarla lo hace un aprobador en la página `/flow-approval/o/<addition_id>`.
 
-Desde la 1.2.0 la página existe (§9) y suma o descarta. El botón «Retirar» es de E5: hasta entonces se retira solo por la RPC.
+Desde la 1.2.0 la página existe (§9) y suma o descarta. Desde la 1.3.0 también retira una publicada («Retirar», §10), y `add_instance_offers.py` y `publish_inbox_binding_version.py` cuentan las sumadas.
 
 Desde la 1.1.0, con el flag prendido, el bridge lee las sumadas publicadas con `resolve_commercial_ally_runtime_binding_v2` y las suma a las ofertas que acepta (§8). Con el flag apagado nada lee la tabla.
 
@@ -143,7 +143,7 @@ Viven en el plugin `automation-expert-change` 0.19.0:
 - `get_offer`
 - `list_offers`
 
-El AE no tiene herramienta para sumar, descartar ni retirar una oferta.
+El AE no tiene herramienta para sumar, descartar ni retirar una oferta. Desde la 1.3.0 su guía es la skill `ofertas/sumar-una-oferta` (§10).
 
 ## 8. La capa en el bridge (1.1.0, E-685)
 
@@ -207,7 +207,7 @@ Son `security definer`. Solo las ejecuta `flow_change_approver`, con la sesión 
 | `approver_get_instance_offer_v1(instance, session_hash, id)` | Lee la oferta. |
 | `approver_publish_instance_offer_v1(instance, session_hash, id, fingerprint, plan)` | Suma la oferta. |
 | `approver_discard_instance_offer_v1(instance, session_hash, id, reason)` | Descarta una en borrador o validada. |
-| `approver_retire_instance_offer_v1(instance, session_hash, id, reason, plan)` | Retira una publicada. La página de E4 no la llama: el botón es de E5. |
+| `approver_retire_instance_offer_v1(instance, session_hash, id, reason, plan)` | Retira una publicada. La llama el botón «Retirar» (1.3.0, §10). |
 
 Publicar:
 
@@ -244,3 +244,46 @@ Con el flag apagado, o sin la capa o sin Supabase, la ruta no existe (404).
 ### Códigos nuevos
 
 `instance_offer_fingerprint_invalid`, `instance_offer_fingerprint_mismatch`, `instance_offer_not_validated`, `instance_offer_not_published`, `instance_offer_final`, `instance_offer_plan_invalid`, `instance_offer_binding_not_active`, `add_offer_binding_changed` y los demás `add_offer_*` de la escritura, `oferta_cambio_en_hotmart`, `hotmart_no_contesta`, `binding_no_cierra`.
+
+## 10. Retirar, los scripts con la capa y la guía del AE (1.3.0, E-688)
+
+Sin migración: la RPC de retirar es de la 1.2.0. Todo detrás de `AGENT_OFFER_ADDITIONS_ENABLED`; apagado, la ruta nueva no existe (404) y los scripts, en una base sin la tabla, hacen lo de antes.
+
+### «Retirar» en la página
+
+`POST /flow-approval/o/<id>/retire`, con la sesión, el CSRF y el PRG de siempre y un `motivo` opcional (sin motivo: «retirada desde la pagina de aprobacion»). La página muestra el botón solo en una `publicada`, con qué cambia para un lead: la instancia deja de aceptar la oferta (una compra no recibe la bienvenida; un carrito o un pago rechazado de esa oferta no entra a la recuperación) y se puede volver a sumar.
+
+En orden:
+
+1. Relee la fila. `retirada`: `ya_retirada`. Otro estado que no sea `publicada`: `instance_offer_not_published`.
+2. Si la versión del binding no es la de la fila: `instance_offer_binding_not_active`.
+3. **Si el manifiesto declara la oferta (absorbida), frena:** `oferta_declarada_en_el_manifiesto`. Sacarla de la fila dejaría la base distinta del manifiesto y el `/ready` en 503; esa se saca con un PR al repo de la instancia.
+4. Relee el binding con la v2 (`binding_no_cierra` si falla) y exige que la oferta esté en sus listas (`oferta_no_esta_en_el_binding` si no).
+5. Llama a `approver_retire_instance_offer_v1` con `retire_plan` (las listas leídas y las mismas sin la oferta).
+6. Refresca la capa en el acto y avisa en el canal con OPS-003 `oferta_retirada`.
+
+**No relee Hotmart:** retirar tiene que poder hacerse aunque Hotmart no conteste.
+
+Volver a sumar una oferta retirada es una propuesta nueva (otra fila), con el mismo camino. La escritura (`_append_instance_offers`) encuentra el scope de intención, la fila del catálogo y los scopes del piloto que quedaron de la vez anterior y no los duplica: solo vuelve el código al final de la fila del binding.
+
+### Los scripts con la capa
+
+**`add_instance_offers.py`.** Si la base tiene `resolve_commercial_ally_runtime_binding_v2`, lee con ella las sumadas publicadas de cada binding pedido (si no, `\if` de psql elige la lectura sin sumadas). Lo esperado antes es el manifiesto nuevo sin las ofertas pedidas **más las sumadas que el manifiesto no declara, al final**; las listas nuevas las dejan al final, detrás de las ofertas nuevas; la predicción del `/ready` es la del bridge con la capa (`expected_with_additions`). De cada sumada:
+
+| Estado | Cuándo |
+| --- | --- |
+| de la página | El manifiesto no la declara: la cuenta la capa. |
+| absorbida | El manifiesto la declara con la misma landing y en el mismo lugar de la lista que tiene en la base. |
+| choca | La declara con otra landing, en otro lugar o como oferta por defecto. |
+
+`--verificar` imprime el estado de cada una y da NO VERIFICADO si alguna choca. Sumar con un manifiesto que choca frena sin escribir.
+
+**`publish_inbox_binding_version.py`.** Lee las sumadas publicadas sobre los bindings activos del tenant (con `\if`, si existe la tabla). Si hay alguna, frena sin escribir salvo que `--manifiesto <instancia.toml nuevo>` las declare a todas: la versión nueva copia la fila con ellas, pero las sumadas quedan atadas a la versión vieja y el bridge con el manifiesto nuevo no las contaría.
+
+### La guía del AE
+
+`profiles/automation-expert/skills/ofertas/sumar-una-oferta/SKILL.md`: primero `read_hotmart_offers`, después la página y el origen, `propose_offer` y `validate_offer`, cómo decir los bloqueos y avisos, en qué quedó (`list_offers`, `get_offer`) y que sumar y retirar lo hace un aprobador en la página. El plugin de lectura sirve la categoría `ofertas` con `skill_view`. `flujos/armar-una-campana` deja de decir que sumar una oferta lo hace el equipo: con `campaign_offer_unknown`, la propone con `propose_offer`.
+
+### Códigos nuevos
+
+`ya_retirada`, `oferta_declarada_en_el_manifiesto`, `oferta_no_esta_en_el_binding`; de la 1.2.0 se usan además `instance_offer_not_published`, `instance_offer_binding_not_active` y `binding_no_cierra`.

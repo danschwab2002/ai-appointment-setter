@@ -212,7 +212,7 @@ SKILLS = READ_PLUGIN.parents[1] / "skills"
 SKILL_NAMES = ("armar-una-campana", "cambiar-un-flujo", "chatwoot-whatsapp", "crear-un-flujo", "editar-el-conocimiento",
                "envio-masivo", "exportar-contactos", "ghl-formularios", "hotmart", "instruccion-temporal",
                "link-con-palabra-clave", "pasar-flujo-al-sistema-nuevo", "pausar-el-agente", "pedir-plantilla-a-meta",
-               "programar-un-envio")
+               "programar-un-envio", "sumar-una-oferta")
 
 
 def _tools():  # el modulo del plugin, sin Hermes
@@ -251,7 +251,7 @@ def test_the_library_matches_the_code() -> None:
     from bridge.flow_definition import EVENTS
 
     pages = {path.parent.name: path.read_text(encoding="utf-8")
-             for category in ("flujos", "plataformas") for path in (SKILLS / category).glob("*/SKILL.md")}
+             for category in ("flujos", "ofertas", "plataformas") for path in (SKILLS / category).glob("*/SKILL.md")}
     assert set(pages) == set(SKILL_NAMES)
     text = "\n".join(pages.values())
     events = set(re.findall(r"`(PURCHASE_[A-Z_]+)`", text))

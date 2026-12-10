@@ -1,4 +1,4 @@
-"""La pagina de una oferta sumada por el Automation Expert (instance-offer-additions-v1 1.2.0, G1-06 E4).
+"""La pagina de una oferta sumada por el Automation Expert (instance-offer-additions-v1 1.3.0, G1-06 E4 y E5).
 
 Rutas, solo con ``AGENT_OFFER_ADDITIONS_ENABLED`` (apagado no existen y dan 404), con
 la misma sesion de «Entrar con Slack», la misma lista de aprobadores, el mismo CSRF y
@@ -16,9 +16,13 @@ el mismo PRG que la pagina de flujos:
   esta) y llama a ``approver_publish_instance_offer_v1``, que corre el mismo SQL que el
   script en una transaccion. Si sale, refresca la capa en el acto y avisa al canal.
 * ``POST .../discard``: «Descartar», un borrador o una validada.
-
-«Retirar» (``approver_retire_instance_offer_v1``, ya en la base) es de E5: esta pagina no
-lo muestra. ``retire_plan`` queda aca, pura, para la prueba de la base y para E5.
+* ``POST .../retire``: «Retirar» una publicada (1.3.0, E5). No relee Hotmart: retirar
+  tiene que poder hacerse siempre. Relee el binding con la v2 y arma ``retire_plan``
+  (las listas de hoy y las mismas sin esta oferta) para
+  ``approver_retire_instance_offer_v1``. Frena si el manifiesto ya declara la oferta
+  (absorbida): sacarla de la fila dejaria la base distinta del manifiesto y el
+  ``/ready`` en 503; esa se saca con un PR al repo de la instancia. Si sale, refresca la
+  capa en el acto y avisa al canal (OPS-003 ``oferta_retirada``).
 
 Lo que se publica es la fila guardada, atada por la huella: nunca algo del formulario.
 El log lleva la ruta, el id y el codigo; nunca nombres ni IDs de Slack.
@@ -41,6 +45,7 @@ from .commercial_ally import CommercialAllyConfig, OfferLanding
 from .flow_approval import (
     _FINGERPRINT,
     DISCARD_REASON_MAX,
+    NOTICE_PAUSED,
     NOTICE_PUBLISHED,
     PREFIX,
     PageTools,
@@ -65,6 +70,7 @@ __all__ = ["hotmart_problem", "publish_plan", "render_offer", "retire_plan", "ro
 logger = logging.getLogger(__name__)
 
 DISCARD_DEFAULT_REASON = "descartada desde la pagina de aprobacion"
+RETIRE_DEFAULT_REASON = "retirada desde la pagina de aprobacion"
 HOTMART_TIMEOUT_SECONDS = 15.0
 
 _STATE = {
@@ -77,7 +83,8 @@ _STATE = {
     "descartada": ("Descartada", None, "No se sumó."),
 }
 _DONE_OK = {"publicada": "Listo: la oferta quedó sumada.", "ya_publicada": "Ya estaba sumada.",
-            "descartada": "Descartada."}
+            "descartada": "Descartada.", "retirada": "Listo: la oferta quedó retirada.",
+            "ya_retirada": "Ya estaba retirada."}
 _DONE_WARN = {
     "hotmart_no_contesta": "Hotmart no contestó y sin leerla no se aprueba. Probá de nuevo en un rato.",
     "oferta_cambio_en_hotmart": "La oferta cambió en Hotmart (o ya no está) desde que se validó. "
@@ -102,6 +109,12 @@ _DONE_WARN = {
     "instance_offer_fingerprint_mismatch": "La oferta cambió desde que la abriste. Volvé a abrirla y mirala de nuevo.",
     "instance_offer_fingerprint_invalid": "La oferta cambió desde que la abriste. Volvé a abrirla y mirala de nuevo.",
     "flow_store_text_invalid": "El motivo no se pudo guardar: escribilo en una línea.",
+    "instance_offer_not_published": "Solo se puede retirar una oferta sumada.",
+    "oferta_declarada_en_el_manifiesto": "Esta oferta ya está en la configuración de la instancia (el repo). "
+                                         "Retirarla desde acá dejaría la instancia sin poder arrancar: se saca "
+                                         "con un cambio en el repo. Avisale a Dan.",
+    "oferta_no_esta_en_el_binding": "La configuración de la base no tiene esta oferta ahora mismo. No se retiró "
+                                    "nada: probá en un rato.",
 }
 
 
@@ -125,6 +138,12 @@ class _Calls:
                       reason: str) -> dict[str, Any]:
         return await self._rpc("approver_discard_instance_offer_v1", {
             "p_instance": instance, "p_session_hash": session, "p_addition_id": addition_id, "p_reason": reason})
+
+    async def retire(self, instance: Mapping[str, str], session: str, addition_id: str, reason: str,
+                     plan: list[dict[str, Any]]) -> dict[str, Any]:
+        return await self._rpc("approver_retire_instance_offer_v1", {
+            "p_instance": instance, "p_session_hash": session, "p_addition_id": addition_id, "p_reason": reason,
+            "p_plan": plan})
 
 
 # ---------------------------------------------------------------------------
@@ -163,7 +182,11 @@ def publish_plan(expected: CommercialAllyConfig, addition: Mapping[str, Any]) ->
 
 
 def retire_plan(expected: CommercialAllyConfig, addition: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """El plan de retirar (E5): las listas de hoy y las mismas sin esta oferta."""
+    """El plan de retirar (E5): las listas de hoy y las mismas sin esta oferta.
+
+    ``expected`` es lo que el bridge leyo y comparo contra la base (manifiesto + sumadas
+    publicadas): la oferta tiene que estar en sus listas y no en el manifiesto.
+    """
     code = str(addition["codigo"])
     old_landings = _landings_json(expected.additional_offer_landings)
     return [{
@@ -223,6 +246,14 @@ def _actions(found: Mapping[str, Any], addition_id: str, *, csrf: str) -> str:
                      '<button type="submit" class="button primary">Aprobar y sumar</button></form>'
                      '<p class="meta">Queda sumada sin subir nada. Antes de sumarla se vuelve a leer la oferta '
                      "en Hotmart: si cambió, no se suma.</p>")
+    if status == "publicada":
+        parts.append(f'<form method="post" action="{path}/retire">{_hidden("csrf_token", csrf)}'
+                     f'<input type="text" name="motivo" maxlength="{DISCARD_REASON_MAX}" '
+                     'placeholder="Motivo (opcional)" autocomplete="off">'
+                     '<button type="submit" class="button">Retirar</button></form>'
+                     '<p class="meta">Si la retirás, la instancia deja de aceptar esta oferta: una compra no recibe '
+                     "la bienvenida y un carrito o un pago rechazado de esta oferta no entra a la recuperación. "
+                     "Se puede volver a sumar después.</p>")
     if status in ("borrador", "validada"):
         parts.append(f'<div class="divider"></div><form method="post" action="{path}/discard">'
                      f'{_hidden("csrf_token", csrf)}'
@@ -425,5 +456,71 @@ def routes(*, reader: Any, configs: Callable[[], Iterable[CommercialAllyConfig]]
             code = "descartada" if result.get("ok") is True else str(result.get("reason_code") or "instance_offer_final")
             logger.info("flow_approval route=offer_discard addition=%s result=%s", addition_id, code)
             return tools.back(secret, page, hecho=code)
+
+        async def retire_plan_for(found: Mapping[str, Any]) -> list[dict[str, Any]] | str:
+            """Relee el binding (sin Hotmart); el plan de retirar, o el codigo que frena."""
+            code = found.get("codigo")
+            config = next((item for item in configs() if item.funnel_ref == found.get("funnel_ref")), None)
+            if config is None or config.binding_version != found.get("binding_version"):
+                return "instance_offer_binding_not_active"
+            if code in dataclasses.replace(config, overlay=None).accepted_offer_codes:
+                return "oferta_declarada_en_el_manifiesto"
+            try:
+                expected, _ = await resolve(config)
+            except Exception as error:  # noqa: BLE001 - la lectura del binding puede fallar de muchas formas
+                logger.warning("flow_approval route=offer_retire binding_read_failed error_type=%s",
+                               type(error).__name__)
+                return "binding_no_cierra"
+            if code not in expected.additional_offer_codes:
+                return "oferta_no_esta_en_el_binding"
+            return retire_plan(expected, found)
+
+        @app.post(PREFIX + "/o/{addition_id}/retire")
+        async def offer_retire(addition_id: str, request: Request) -> Response:
+            title = "Retirar"
+            if not _canonical_uuid(addition_id):
+                return _page(title, "No existe esa oferta.", 404)
+            checked = await tools.write_form(request, title=title, fields={"csrf_token"},
+                                             optional=frozenset({"motivo"}))
+            if isinstance(checked, Response):
+                return checked
+            user, secret, form = checked
+            page = f"{PREFIX}/o/{addition_id}"
+            session = _sha(secret)
+            reason = form.get("motivo", "").strip() or RETIRE_DEFAULT_REASON
+            try:
+                found = await calls.get(instance, session, addition_id)
+                if found.get("status") == "retirada":
+                    return tools.back(secret, page, hecho="ya_retirada")
+                if found.get("status") != "publicada":
+                    return tools.back(secret, page, hecho="instance_offer_not_published")
+                plan = await retire_plan_for(found)
+                if isinstance(plan, str):
+                    logger.info("flow_approval route=offer_retire addition=%s result=%s", addition_id, plan)
+                    return tools.back(secret, page, hecho=plan)
+                result = await calls.retire(instance, session, addition_id, reason, plan)
+            except SessionInvalid:
+                return login()
+            except StoreRejected as rejected:
+                if rejected.code == "instance_offer_not_found":
+                    return not_found(title)
+                return tools.back(secret, page, hecho=rejected.code)
+            except StoreUnavailable:
+                return _page(title, "El almacén no contestó. Probá en un rato.", 503)
+            if result.get("ok") is not True:
+                code = str(result.get("reason_code") or "instance_offer_final")
+                logger.info("flow_approval route=offer_retire addition=%s result=%s", addition_id, code)
+                return tools.back(secret, page, hecho=code)
+            if result.get("replayed") is True:
+                return tools.back(secret, page, hecho="ya_retirada")
+            # Que se note ya: la capa deja de aceptar la oferta sin esperar el lazo de 60 s.
+            refreshed = await refresh() if refresh is not None else False
+            notice = "sin_conector"
+            if tools.notify is not None:
+                notice = await tools.notify(NOTICE_PAUSED, "oferta_retirada", f"oferta-{str(found['codigo']).lower()}",
+                                            user, addition_id)
+            logger.info("flow_approval route=offer_retire addition=%s result=retirada refresh=%s notice=%s",
+                        addition_id, refreshed, notice)
+            return tools.back(secret, page, hecho="retirada", aviso=notice)
 
     return register
