@@ -106,6 +106,13 @@ existian:
 
 No hay salida automatica, y es a proposito: el lead pidio un humano.
 
+Excepcion acotada desde E-681 ([handoff-return-to-agent-v1](handoff-return-to-agent-v1.md),
+apagada por defecto): si la derivacion lleva 12 h sin respuesta del equipo y la
+persona escribio despues, el bridge marca `attended_at` con esta misma RPC, reanuda
+con la clave `handoff-return:<id>` y devuelve la conversacion al agente. Ese
+`attended_at` no es una persona que contesto: se reconoce por la fila
+`handoff-return:` de `conversation_resume_events`.
+
 ## La metrica que habilita
 
 `human_handoff_requests_unattended_idx` (parcial, sobre `created_at`) responde

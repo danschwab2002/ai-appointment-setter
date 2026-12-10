@@ -111,6 +111,9 @@ EVENT_TEMPLATES: dict[str, EventTemplate] = {
     # handoff-wait-alerts-v1 (E-309): la persona volvio a escribir en una
     # conversacion pausada que el equipo dejo, y el agente no contesta.
     "HND-012": EventTemplate("p2", "La persona volvió a escribir en una conversación pausada"),
+    # handoff-return-to-agent-v1 (E-681): nadie del equipo contesto una
+    # derivacion en N horas y la conversacion volvio al agente.
+    "HND-013": EventTemplate("p3", "La conversación volvió al agente"),
     "COR-001": EventTemplate("p2", "Sin coincidencia"),
     "COR-002": EventTemplate("p2", "Coincidencia ambigua"),
     "COR-003": EventTemplate("p2", "Evidencia en conflicto"),
@@ -392,11 +395,14 @@ def _render_new_handoff(
 
 # handoff-wait-alerts-v1 (E-309): los tres avisos de una persona que sigue
 # esperando al equipo. Los produce bridge.handoff_wait_alerts.
-HANDOFF_WAIT_EVENT_CODES = frozenset({"HND-005", "HND-006", "HND-012"})
+# HND-013 (E-681, handoff-return-to-agent-v1): la derivacion que nadie atendio
+# volvio al agente. Mismo productor y misma tarjeta.
+HANDOFF_WAIT_EVENT_CODES = frozenset({"HND-005", "HND-006", "HND-012", "HND-013"})
 _HANDOFF_WAIT_HEADLINES = {
     "HND-006": "Derivación sin respuesta del equipo",
     "HND-005": "Se cierra la ventana de 24 h de WhatsApp",
     "HND-012": "La persona volvió a escribir en una conversación pausada",
+    "HND-013": "La conversación volvió al agente",
 }
 # Frases cerradas por motivo; un motivo que no esta aca sale como codigo.
 _HANDOFF_REASON_TEXT = {
@@ -432,7 +438,7 @@ def _render_handoff_wait(
     tenant_label: str,
     conversation_base_url: str | None,
 ) -> dict[str, Any]:
-    """HND-005, HND-006 y HND-012: una persona que sigue esperando al equipo.
+    """HND-005, HND-006, HND-012 y HND-013: una persona que espero al equipo.
 
     Una frase cerrada con el numero de conversacion, el motivo y las horas de
     espera (``count``), y en el HND-005 la hora en que se cierra la ventana
@@ -474,6 +480,14 @@ def _render_handoff_wait(
             f"y la ventana de 24 h se cierra {_slack_date(command.deadline_at)}. "
             "Después de esa hora solo se le puede escribir con una plantilla.\n"
             f"*Motivo:* {reason} · derivada hace {hours} h."
+        )
+    elif command.event_code == "HND-013":
+        body = (
+            f"Nadie del equipo contestó la conversación *#{conversation}* en "
+            f"*{hours} h* (derivada {since}) y la persona escribió después: "
+            "la retomó el agente, sin prometer lo que motivó la derivación. "
+            "Si alguien del equipo le escribe, el agente vuelve a pausarse.\n"
+            f"*Motivo de la derivación:* {reason}."
         )
     else:
         body = (

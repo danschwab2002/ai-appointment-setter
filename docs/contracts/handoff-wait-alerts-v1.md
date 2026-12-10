@@ -2,6 +2,7 @@
 
 - **Estado:** contrato de la construcción (E-309, P-20 del plan del 2026-11-02; diagnóstico E-308). Apagado por defecto (`HANDOFF_WAIT_ALERTS_ENABLED`).
 - **Decisión de Dan:** 2026-11-03, «Dale, apuntado a Mari»: arranca en Maribel, portable para ATT1 y prendido solo en Maribel. Los defaults de criterio (D1 a D7) están en el reporte de E-309 para que Dan los revise.
+- **La vuelta al agente (E-681):** con `HANDOFF_RETURN_TO_AGENT_ENABLED`, este mismo barrido devuelve al agente una derivación que lleva 12 h sin respuesta del equipo y avisa con `HND-013`. Contrato aparte: [handoff-return-to-agent-v1](handoff-return-to-agent-v1.md).
 - **Migración:** `20261103001000_handoff_wait_alerts_v1.sql`. **Código:** `src/bridge/handoff_wait_alerts.py`; la tarjeta, en `src/slack_correlation/catalog.py`.
 
 ## El problema
@@ -47,7 +48,8 @@ El ciclo es la derivación (`HND-006`), el último mensaje de la persona (`HND-0
 1. Pide a la base las derivaciones sin atender de la bandeja.
 2. Lista las conversaciones abiertas con actividad dentro del techo, sin pedir sus mensajes.
 3. Lee el detalle y el historial solo de las que tienen una derivación sin atender o la etiqueta `automation_paused`, sin baja, hasta 60 por barrido (primero las derivaciones).
-4. Decide con `evaluate_wait_alerts` y admite lo que tocó.
+4. Con la vuelta al agente prendida, primero `evaluate_return_to_agent` en las que tienen una derivación ([handoff-return-to-agent-v1](handoff-return-to-agent-v1.md)); la que vuelve no evalúa los avisos de espera.
+5. Decide con `evaluate_wait_alerts` y admite lo que tocó.
 
 Un barrido caído no tumba el bridge. `/ready` publica, solo con el flag prendido, `handoff_wait_alerts` (`never`, `healthy`, `error`, `stopped`), `handoff_wait_alerts_last_scan` (los conteos del último barrido, sin números de persona) y `handoff_wait_alerts_after` (`2h`). Logs: `handoff_wait_scan <conteos>` y `handoff_wait_alert_admitted kind=… conversation=… reason=… waited_hours=…`.
 
