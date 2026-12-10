@@ -60,8 +60,16 @@ _BRIDGE_ERRORS = frozenset({
     "hasta_invalid",
     "window_empty",
     "window_too_long",
+    # G1-06 E1: las ofertas del producto en Hotmart (hotmart-catalog-read-v1 §7).
+    "producto_invalid",
+    "producto_desconocido",
+    "hotmart_product_not_found",
+    "hotmart_read_rejected",
+    "hotmart_read_unavailable",
 })
 _DAY_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+# La clave de un producto del manifiesto (instance_manifest._REF).
+_PRODUCT_KEY_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,127}")
 
 
 class _NoRedirectHandler(HTTPRedirectHandler):
@@ -395,3 +403,20 @@ def results_summary(params: dict[str, object], **kwargs: object) -> str:
         return _dumps({"error": "window_conflict"})
     suffix = "?" + "&".join(f"{k}={v}" for k, v in query.items()) if query else ""
     return _dumps(_request("GET", f"/internal/automation-expert/v1/resultados/resumen{suffix}"))
+
+
+def read_hotmart_offers(params: dict[str, object], **kwargs: object) -> str:
+    """Las ofertas del producto en Hotmart y su estado para la instancia (G1-06 E1).
+
+    Sin producto, el principal. Cada oferta sale declarada (en el manifiesto),
+    no_sumable (la instancia la deja afuera a proposito) o sumable. Solo lee: con
+    HOTMART_CATALOG_READ_ENABLED apagado el bridge contesta 404 y el agente dice
+    que no pudo leer.
+    """
+    del kwargs
+    producto = params.get("producto")
+    if producto is None:
+        return _dumps(_request("GET", "/internal/automation-expert/v1/hotmart/ofertas"))
+    if not isinstance(producto, str) or not _PRODUCT_KEY_RE.fullmatch(producto):
+        return _dumps({"error": "producto_invalid"})
+    return _dumps(_request("GET", f"/internal/automation-expert/v1/hotmart/ofertas?producto={producto}"))

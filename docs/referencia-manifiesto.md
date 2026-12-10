@@ -42,6 +42,7 @@ Los `*_ref` son slugs: minúsculas, números y guiones.
 | `product_name` | Nombre del producto tal como lo nombra la aliada |
 | `moneda` | Tres letras mayúsculas: `"USD"` |
 | `precio` | Texto decimal (`"47"`) o entero. Un número con decimales de TOML (`47.0`) no se acepta, para no perder precisión |
+| `ofertas_no_sumables` | Opcional (G1-06 E1). Lista de códigos de oferta del producto en Hotmart que la instancia deja afuera a propósito (en ATT1, la de la recuperación de GHL y la del order bump: `["83utgyow", "aqfwecjt"]`). No puede repetir un código ni nombrar una oferta declarada (acá o en otro producto con el mismo producto de Hotmart). Solo lo lee la lectura de ofertas del Automation Expert (`read_hotmart_offers`), que las marca `no_sumable`; no cambia el binding. Vale igual en `[productos.hotmart]` |
 
 ### `[[hotmart.ofertas]]`, una por cada landing
 

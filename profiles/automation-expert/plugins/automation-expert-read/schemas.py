@@ -154,3 +154,24 @@ RESULTS_SUMMARY = {
         "additionalProperties": False,
     },
 }
+
+READ_HOTMART_OFFERS = {
+    "name": "read_hotmart_offers",
+    "description": (
+        "Las ofertas que tiene el producto en Hotmart, leídas en el momento: código, nombre, precio, "
+        "moneda, modo de pago y si es la principal en Hotmart. Cada una trae su `estado` para esta "
+        "instancia: `declarada` (ya la acepta el setter), `no_sumable` (la instancia la deja afuera a "
+        "propósito: no la propongas) o `sumable`. Los `avisos` de una oferta (otra moneda, otro "
+        "precio, pago en cuotas) decilos tal cual. Si `avisos` trae `ofertas_no_sumables_sin_declarar`, "
+        "la instancia no dijo qué ofertas quedan afuera: decilo antes de sugerir una. Sin producto, el "
+        "principal. Solo lee: no suma ninguna oferta."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "producto": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,127}$",
+                         "description": "La clave del producto en la instancia. Sin este dato, el principal."},
+        },
+        "additionalProperties": False,
+    },
+}

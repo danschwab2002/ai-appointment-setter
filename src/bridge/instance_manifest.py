@@ -202,6 +202,9 @@ RESERVED_CHATWOOT_LABELS = ("automation_paused", "automation_opted_out")
 # [hotmart] y del funnel de [instancia]. Desde el segundo, cada uno trae su
 # funnel y su Hotmart (paso 2c de varios productos por aliada).
 MAX_PRODUCTS = 8
+# [hotmart] ofertas_no_sumables (G1-06, E1): las ofertas del producto en Hotmart que la
+# instancia deja afuera a proposito. El Automation Expert las ve como no_sumable.
+MAX_NON_ADDABLE_OFFERS = 64
 # Lo que el principal no puede traer en [[productos]]: ya esta arriba.
 _PRINCIPAL_ONLY_ABOVE = ("funnel_ref", "binding_version", "hotmart")
 
@@ -372,6 +375,8 @@ class ProductCommerce:
     currency: str
     price: Decimal
     offers: tuple[Offer, ...]
+    # [productos.hotmart] ofertas_no_sumables (G1-06, E1). Vacio = no lo declara.
+    non_addable_offer_codes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -525,6 +530,11 @@ class InstanceManifest:
     # permiso de WhatsApp en el checkout de Hotmart o en una landing. Vacio =
     # ninguno: los conectores no escriben nada.
     permission_notices: tuple[PermissionNotice, ...] = ()
+    # [hotmart] ofertas_no_sumables (G1-06, E1): las ofertas del principal en Hotmart
+    # que la instancia deja afuera a proposito (la de control, la de otra
+    # recuperacion). Solo la lee la lectura de ofertas del Automation Expert, que
+    # las marca no_sumable. Vacio = la instancia no lo declara.
+    non_addable_offer_codes: tuple[str, ...] = ()
 
     @property
     def service_hours(self) -> ServiceHours:
@@ -810,6 +820,7 @@ class InstanceManifest:
             currency,
             price,
             offers,
+            non_addable_offer_codes,
         ) = _hotmart(_table(payload, "hotmart"), "hotmart")
 
         chatwoot = _table(payload, "chatwoot")
@@ -922,6 +933,7 @@ class InstanceManifest:
             price_guard_extra_amounts=price_guard_extra_amounts,
             permission_notices=permission_notices,
             own_forms=own_forms,
+            non_addable_offer_codes=non_addable_offer_codes,
         )
         for flow, enabled in manifest.flows.items():
             blockers = manifest.flow_blockers(flow)
@@ -930,6 +942,7 @@ class InstanceManifest:
                     f"flujos.{flow} esta prendido pero " + "; ".join(blockers)
                 )
         _validate_products_apart(manifest)
+        _validate_non_addable_offers(manifest)
         # El binding v1 valida hosts, rutas y slugs con sus propias reglas: si el v2
         # no se puede traducir, el manifiesto no sirve para los caminos de hoy.
         try:
@@ -937,6 +950,34 @@ class InstanceManifest:
         except ValueError as exc:
             raise ManifestError(f"el manifiesto no produce un binding valido: {exc}") from exc
         return manifest
+
+
+def _validate_non_addable_offers(manifest: InstanceManifest) -> None:
+    """Que ``ofertas_no_sumables`` no choque con una oferta declarada de otro producto.
+
+    Dos productos pueden compartir un producto de Hotmart (ATT2 con ofertas del de
+    ATT1): la oferta que uno deja afuera no puede ser una que el otro acepta.
+    """
+
+    declared: dict[int, set[str]] = {}
+    tables = [(manifest.hotmart_product_id, manifest.offers, manifest.non_addable_offer_codes, "hotmart")]
+    for index, product in enumerate(manifest.products):
+        if product.commerce is not None:
+            tables.append((
+                product.commerce.hotmart_product_id,
+                product.commerce.offers,
+                product.commerce.non_addable_offer_codes,
+                f"productos[{index}].hotmart",
+            ))
+    for product_id, offers, _, _ in tables:
+        declared.setdefault(product_id, set()).update(offer.code for offer in offers)
+    for product_id, _, non_addable, where in tables:
+        clashing = sorted(code for code in non_addable if code in declared[product_id])
+        if clashing:
+            raise ManifestError(
+                f"{where}.ofertas_no_sumables: {', '.join(clashing)} esta declarada en otro "
+                f"producto con el producto de Hotmart {product_id}"
+            )
 
 
 def _validate_products_apart(manifest: InstanceManifest) -> None:
@@ -1042,9 +1083,15 @@ def _products(raw: object) -> tuple[Product, ...]:
             hotmart = entry["hotmart"]
             if not isinstance(hotmart, dict):
                 raise ManifestError(f"{where}.hotmart debe ser una tabla")
-            product_id, hotlink, product_name, currency, price, offers = _hotmart(
-                hotmart, f"{where}.hotmart"
-            )
+            (
+                product_id,
+                hotlink,
+                product_name,
+                currency,
+                price,
+                offers,
+                non_addable,
+            ) = _hotmart(hotmart, f"{where}.hotmart")
             commerce = ProductCommerce(
                 funnel_ref=_ref(entry, "funnel_ref", f"{where}.funnel_ref"),
                 binding_version=_positive_int(
@@ -1056,6 +1103,7 @@ def _products(raw: object) -> tuple[Product, ...]:
                 currency=currency,
                 price=price,
                 offers=offers,
+                non_addable_offer_codes=non_addable,
             )
         products.append(
             Product(
@@ -1218,13 +1266,14 @@ def _segment_entry(entry: Mapping[str, Any], where: str) -> tuple[tuple[str, ...
 
 def _hotmart(
     table: Mapping[str, Any], where: str
-) -> tuple[int, str, str, str, Decimal, tuple[Offer, ...]]:
+) -> tuple[int, str, str, str, Decimal, tuple[Offer, ...], tuple[str, ...]]:
     """``[hotmart]`` del principal o ``[productos.hotmart]`` de otro producto."""
 
     _exact_keys(
         where,
         table,
         {"product_id", "hotlink", "product_name", "moneda", "precio", "ofertas"},
+        {"ofertas_no_sumables"},
     )
     product_id = _positive_int(table, "product_id", f"{where}.product_id")
     hotlink = _str(table, "hotlink", f"{where}.hotlink")
@@ -1236,7 +1285,41 @@ def _hotmart(
         raise ManifestError(f"{where}.moneda debe ser un codigo de tres letras mayusculas")
     price = _price(table.get("precio"), f"{where}.precio")
     offers = _offers(table.get("ofertas"), f"{where}.ofertas")
-    return product_id, hotlink, product_name, currency, price, offers
+    non_addable = _non_addable_offer_codes(
+        table.get("ofertas_no_sumables"), f"{where}.ofertas_no_sumables", offers
+    )
+    return product_id, hotlink, product_name, currency, price, offers, non_addable
+
+
+def _non_addable_offer_codes(
+    value: object, where: str, offers: tuple[Offer, ...]
+) -> tuple[str, ...]:
+    """``ofertas_no_sumables`` (G1-06, E1): opcional, codigos de oferta de Hotmart.
+
+    Con la forma de ``codigo``, sin repetir, hasta ``MAX_NON_ADDABLE_OFFERS``, y
+    ninguno declarado en las ofertas de la misma tabla: una oferta no puede estar
+    aceptada y afuera a la vez.
+    """
+
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not all(isinstance(code, str) for code in value):
+        raise ManifestError(f"{where} debe ser una lista de codigos de oferta")
+    if len(value) > MAX_NON_ADDABLE_OFFERS:
+        raise ManifestError(f"{where} admite hasta {MAX_NON_ADDABLE_OFFERS} ofertas")
+    for code in value:
+        if _OFFER_CODE.fullmatch(code) is None:
+            raise ManifestError(f"{where}: '{code}' no es un codigo de oferta (alfanumerico, 4 a 32)")
+    if len(set(value)) != len(value):
+        raise ManifestError(f"{where}: un codigo esta repetido")
+    declared = {offer.code for offer in offers}
+    clashing = sorted(code for code in value if code in declared)
+    if clashing:
+        raise ManifestError(
+            f"{where}: {', '.join(clashing)} esta declarada en las ofertas; "
+            "una oferta aceptada no puede quedar afuera"
+        )
+    return tuple(value)
 
 
 _HOUR_MINUTE = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])")

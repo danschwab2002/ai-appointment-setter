@@ -130,11 +130,15 @@ def test_flag_on_builds_reader_and_needs_credentials(tmp_path: Path) -> None:
         build_catalog_reader({CATALOG_READ_ENV: "true"}, credentials_path=None)
 
 
-def test_no_live_module_imports_the_catalog_reader() -> None:
-    """En este PR ningun modulo del bridge usa la lectura (la usa MP-17)."""
+# G1-06 E1: el unico modulo que la usa es la lectura de ofertas del AE, detras del flag.
+CATALOG_USERS = {"hotmart_offers_read.py"}
+
+
+def test_only_the_ae_offers_read_imports_the_catalog_reader() -> None:
+    """Solo la lectura de ofertas del AE (G1-06 E1) usa la lectura; nada de lo que factura."""
     users = []
     for path in sorted(SRC.rglob("*.py")):
-        if path.name == "hotmart_catalog.py":
+        if path.name == "hotmart_catalog.py" or path.name in CATALOG_USERS:
             continue
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", SyntaxWarning)
@@ -157,7 +161,9 @@ def test_no_live_module_imports_the_catalog_reader() -> None:
     mentions = [
         path.name
         for path in SRC.rglob("*.py")
-        if path.name != "hotmart_catalog.py" and "hotmart_catalog" in path.read_text(encoding="utf-8")
+        if path.name != "hotmart_catalog.py"
+        and path.name not in CATALOG_USERS
+        and "hotmart_catalog" in path.read_text(encoding="utf-8")
     ]
     assert mentions == []
 

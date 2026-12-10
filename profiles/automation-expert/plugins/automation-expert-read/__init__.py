@@ -1,17 +1,29 @@
 """Registro del plugin de lectura del Automation Expert en Hermes."""
 
-from .schemas import DRAW_FLOW, LEAD_HISTORY, LIST_FLOWS, READ_LIBRARY, RESULTS_SUMMARY, SKILL_VIEW
+from .schemas import (
+    DRAW_FLOW,
+    LEAD_HISTORY,
+    LIST_FLOWS,
+    READ_HOTMART_OFFERS,
+    READ_LIBRARY,
+    RESULTS_SUMMARY,
+    SKILL_VIEW,
+)
 from .tools import (
     PROFILE_NAME,
     draw_flow,
     lead_history,
     list_flows,
+    read_hotmart_offers,
     read_library,
     results_summary,
     skill_view,
 )
 
-_TOOLS = frozenset({"list_flows", "lead_history", "draw_flow", "skill_view", "read_library", "results_summary"})
+_TOOLS = frozenset({
+    "list_flows", "lead_history", "draw_flow", "skill_view", "read_library", "results_summary",
+    "read_hotmart_offers",
+})
 
 
 def only_one_to_one_dms(**kwargs):
@@ -90,6 +102,13 @@ def register(ctx):
         toolset="automation_expert_read",
         schema=RESULTS_SUMMARY,
         handler=results_summary,
+    )
+    # G1-06 E1: las ofertas del producto en Hotmart (hotmart-catalog-read-v1 §7). Solo lee.
+    ctx.register_tool(
+        name="read_hotmart_offers",
+        toolset="automation_expert_read",
+        schema=READ_HOTMART_OFFERS,
+        handler=read_hotmart_offers,
     )
     ctx.register_hook("pre_gateway_dispatch", only_one_to_one_dms)
     ctx.register_hook("pre_tool_call", make_profile_guard(getattr(ctx, "profile_name", None)))

@@ -1,7 +1,7 @@
 # Contrato: la lectura de Hotmart, productos y ofertas (hotmart-catalog-read-v1)
 
 - **Estado:** propuesta, escrita con el código (MP-16 del plan de multiproducto, E-574, 2026-11-15). Describe la interfaz que van a usar MP-17 (sincronización diaria) y MP-18 (`read_hotmart_product` del AE); no dice que nada esté desplegado ni activado, y ningún camino vivo la llama todavía.
-- **Contrato:** `hotmart-catalog-read-v1`, versión `0.1.0` (propuesta).
+- **Contrato:** `hotmart-catalog-read-v1`, versión `1.0.0` (propuesta). La `1.0.0` suma la lectura de ofertas del Automation Expert (§7, G1-06 E1, E-683); el major 1 es el que acepta el plugin de lectura del AE. Lo de §1 a §6 no cambia.
 - **Diseño:** «Multiproducto: el plan de implementación» (vault del OS, `coordinacion/etapa-1/multiproducto-plan-de-implementacion.md` §3 MP-16 y §4 F6).
 - **Depende de:** `product-card-v1` §2 (el mínimo al que se vuelca lo leído). Reusa `src/bridge/hotmart_api.py` (token y errores) sin cambiarlo.
 - **Código:** `src/bridge/hotmart_catalog.py`. Flag `HOTMART_CATALOG_READ_ENABLED`, apagado por defecto.
@@ -40,7 +40,7 @@ La lista de productos **no trae el hotlink**: sale del `direct_offer_link_for_cr
 
 ## 5. El flag
 
-`HOTMART_CATALOG_READ_ENABLED`, apagado por defecto. En este contrato lo lee el módulo de un mapping que le pasa quien lo use; el que lo cablee en la configuración del bridge (MP-17) lo suma a `Settings` y a `.env.example`. Apagado no cambia nada: ningún módulo del bridge importa `hotmart_catalog` en `0.1.0` (lo prueba `tests/test_hotmart_catalog.py`).
+`HOTMART_CATALOG_READ_ENABLED`, apagado por defecto. En este contrato lo lee el módulo de un mapping que le pasa quien lo use; el que lo cablee en la configuración del bridge (MP-17) lo suma a `Settings` y a `.env.example`. Apagado no cambia nada: en `0.1.0` ningún módulo del bridge importaba `hotmart_catalog`; desde la `1.0.0` lo importa solo `hotmart_offers_read.py` (§7), que con el flag apagado no registra la ruta, no abre el archivo de credenciales ni relee el manifiesto (lo prueban `tests/test_hotmart_catalog.py` y `tests/test_hotmart_offers_read.py`). El flag sigue leyéndose del entorno, no de `Settings`.
 
 ## 6. Lo que se midió (F6, E-680, 2026-12-10) y lo que falta
 
@@ -56,3 +56,69 @@ La lista de productos **no trae el hotlink**: sale del `direct_offer_link_for_cr
 ### 6.1 Lo que faltaba medir (texto de la 0.1.0)
 
 Los fixtures (`tests/fixtures/hotmart_api_products_list_doc_20261114.json`, `…_product_offers_doc_20261114.json`) son **los ejemplos de la documentación, no capturas**. Antes de que MP-17 prenda el flag hay que capturar F6: las dos respuestas reales, en solo lectura, con las credenciales de la instancia adentro de su contenedor, enmascaradas, y correr el parser contra ellas. Sin verificar: si `id` filtra de verdad, qué responde la búsqueda de un ID que no existe (200 vacío o 404), el máximo real de `max_results`, si `price.value` viene como número o como texto y si `direct_offer_link_for_creator` llega en producción. **Riesgo a cerrar con F6:** un 404 de una ruta o un permiso mal armado también se leería como «no está», y MP-17 no lo puede distinguir de un producto borrado hasta ver el `error` real del cuerpo; y si `id` no filtra, una cuenta con más de 1.000 productos termina en `too_many_pages`. **Plan B** (el `__NUXT_DATA__` del checkout público, sin credenciales) y **plan C** (a mano) no están en `0.1.0`: el plan B necesita una página capturada cruda, que hoy no está en `tests/fixtures/` (los `hotmart_checkout_*` guardan solo un resumen).
+
+## 7. La lectura de ofertas del Automation Expert (1.0.0, G1-06 E1)
+
+Escrito con el código (E-683, 2026-12-10), antes del merge: describe la interfaz, no dice que nada esté desplegado ni activado. Es el E1 del mapa G1-06 («que el equipo sume una oferta nueva de Hotmart sin Dan», vault del OS, `coordinacion/etapa-1/mapa-g1-06-ofertas-por-el-ae.md` §2.3 y §3). **Solo lectura:** no escribe en la base ni en Hotmart, y nada de lo que factura lee esta ruta.
+
+### 7.1 La ruta
+
+`GET /internal/automation-expert/v1/hotmart/ofertas[?producto=<clave>]`, con el token de la lectura del AE (`Authorization: Bearer <AUTOMATION_EXPERT_READ_TOKEN>`, el mismo de `automation-expert-read-v1`) y su tope de dos pedidos a la vez.
+
+- Existe solo con `AUTOMATION_EXPERT_READ_ENABLED` **y** `HOTMART_CATALOG_READ_ENABLED`. Con cualquiera apagado no se registra y contesta 404, como las demás rutas apagadas del AE. Código: `src/bridge/hotmart_offers_read.py`, registrado desde `results_read.register` (como el resumen de resultados, E-573), así `app.py` no cambia.
+- Prendido, al arrancar arma el lector con `HOTMART_API_CREDENTIALS_FILE` (el archivo del cupón) y relee el manifiesto de `INSTANCE_MANIFEST_PATH` (el mismo que lee `Settings.from_env`). Sin uno de los dos, el bridge no arranca, con un error que nombra la variable y nunca un valor.
+- `producto`: la clave de un producto de `[[productos]]`; sin el parámetro, el principal. Sin `[[productos]]`, cualquier clave es el principal (como `offer_codes_of_product`, E-410). Una clave con otra forma (`[a-z0-9][a-z0-9-]{0,127}`), repetida o con otro parámetro al lado es `422 producto_invalid`; una que no es de la instancia, `422 producto_desconocido`. Ninguna de las dos sale a Hotmart.
+- Lee con `HotmartCatalogReader.read_product(<product_id del manifiesto>)`, con un tope de 12 s para toda la lectura (el plugin espera 15).
+
+### 7.2 La respuesta
+
+```json
+{
+  "contract": "hotmart-catalog-read-v1",
+  "contract_version": "1.0.0",
+  "producto": {"clave": null, "hotmart_producto_id": 5071808, "nombre": "Alimenta tu Tiroides",
+               "estado_en_hotmart": "ACTIVE", "moneda": "USD", "precio": "47"},
+  "ofertas": [
+    {"codigo": "bmaztyhg", "nombre": "VSL | ORG | A | 47USD 🟢", "precio": "47", "moneda": "USD",
+     "modo_de_pago": "PAY_IN_FULL", "principal": true, "estado": "declarada", "avisos": []}
+  ],
+  "conteo": {"declarada": 4, "no_sumable": 2, "sumable": 5},
+  "declaradas_que_hotmart_no_lista": [],
+  "no_sumables_que_hotmart_no_lista": [],
+  "avisos": [],
+  "leido_en": "2026-12-10T04:00:00Z"
+}
+```
+
+- Las ofertas van en el orden de Hotmart, con lo que da §4 (precio como texto, moneda en mayúsculas; una oferta sin precio o sin moneda se descarta con su advertencia en `avisos`). `principal` es `is_main_offer` de Hotmart, que no tiene por qué ser la `por_defecto` del manifiesto (en ATT1 no lo es).
+- `estado`, uno de tres: **`declarada`** (el código está en `[[hotmart.ofertas]]` del producto o de otro producto de la instancia con el mismo producto de Hotmart), **`no_sumable`** (está en `ofertas_no_sumables` de alguno de esos productos) o **`sumable`**. La primera gana.
+- `avisos` de una oferta, solo informativos (no cambian el estado): `moneda_distinta_del_producto`, `precio_distinto_del_producto` (misma moneda, otro precio que el `precio` del manifiesto) y `modo_de_pago_no_unico` (un `payment_mode` que no es `PAY_IN_FULL` ni `UNIQUE_PAYMENT`). Qué de eso bloquea una propuesta es del E2.
+- `avisos` de la lectura: los de §4 y, si el producto no declara `ofertas_no_sumables`, `ofertas_no_sumables_sin_declarar` (la instancia no dijo qué ofertas quedan afuera a propósito).
+- `declaradas_que_hotmart_no_lista` y `no_sumables_que_hotmart_no_lista`: códigos del manifiesto que la cuenta no lista bajo ese producto.
+
+### 7.3 Los errores
+
+Códigos cerrados, en `detail`, sin la URL ni el cuerpo de Hotmart (el log lleva solo el tipo de la excepción y el status de Hotmart):
+
+| Status | `detail` | Cuándo |
+|---|---|---|
+| 401 | `automation_expert_authentication_required` | sin el token de lectura del AE |
+| 422 | `producto_invalid`, `producto_desconocido` | §7.1 |
+| 422 | `hotmart_product_not_found` | la cuenta no tiene el `product_id` del manifiesto |
+| 502 | `hotmart_read_rejected` | un 4xx de Hotmart que no es 401 ni 429 (permiso, ruta), o el paginado pasado de tope |
+| 503 | `hotmart_read_unavailable` | 401, 429, 5xx, timeout, error de red, un cuerpo que no se lee, o más de 12 s |
+| 503 | `automation_expert_busy` | ya hay dos lecturas del AE en curso |
+
+### 7.4 La herramienta
+
+`read_hotmart_offers` en el plugin `automation-expert-read` (0.5.0), con un único parámetro opcional `producto`, validado antes de salir a la red. Pasa los códigos de §7.3 tal cual; un 404 (flag apagado) o cualquier otro código lo cambia por `automation_expert_read_unavailable`.
+
+### 7.5 El campo del manifiesto
+
+`ofertas_no_sumables`, opcional, en `[hotmart]` y en `[productos.hotmart]`: lista de códigos de oferta (la forma de `codigo`), sin repetir, hasta 64. No carga si un código está declarado en las ofertas de la misma tabla, ni si lo declara otro producto con el mismo producto de Hotmart. Solo lo lee esta ruta: no cambia el binding ni nada de lo que factura (lo prueba `test_without_the_field_the_manifest_is_the_same`).
+
+### 7.6 Las pruebas que la fijan
+
+`tests/test_hotmart_offers_read.py`, con la captura real de §6 y el manifiesto real de ATT1 (`tests/fixtures/instances/att1-85a2d1f-20261203/instancia.toml`, 4 ofertas declaradas): las 4 salen `declarada`; con `ofertas_no_sumables = ["83utgyow", "aqfwecjt"]` (las dos están entre las 11 de la captura) esas salen `no_sumable` y las otras 5 `sumable`; sin el campo, 7 `sumable` y el aviso. Además: el token, el flag apagado (404, sin abrir credenciales ni manifiesto), el bridge entero con y sin el flag, y los errores de Hotmart derivados de la captura (403, 500, cuerpo que no es JSON, producto que no está, demora) sin que el cuerpo salga en la respuesta.
+
+**Sin verificar:** la lectura contra la cuenta real desde la ruta (la captura de §6 es del lector, no de la ruta) y el tiempo real de las tres llamadas a Hotmart contra el tope de 12 s.

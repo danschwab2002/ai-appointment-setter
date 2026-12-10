@@ -93,7 +93,7 @@ def test_the_distribution_copies_the_plugin_and_names_its_variables() -> None:
     # Hermes busca el plugin por el nombre de su carpeta.
     assert plugin["name"] == PLUGIN.name
     assert plugin["provides_tools"] == ["list_flows", "lead_history", "draw_flow", "skill_view", "read_library",
-                                        "results_summary"]
+                                        "results_summary", "read_hotmart_offers"]
     change = yaml.safe_load((PROFILE / "plugins" / "automation-expert-change" / "plugin.yaml").read_text(encoding="utf-8"))
     assert change["name"] == "automation-expert-change"
     assert change["provides_tools"] == ["get_flow_definitions", "propose_flow_change", "validate_flow_change",
@@ -437,7 +437,8 @@ def test_the_registered_tools_and_hooks() -> None:
         register_hook=lambda name, callback: hooks.__setitem__(name, callback),
     )
     plugin.register(ctx)
-    assert tools == ["list_flows", "lead_history", "draw_flow", "skill_view", "read_library", "results_summary"]
+    assert tools == ["list_flows", "lead_history", "draw_flow", "skill_view", "read_library", "results_summary",
+                     "read_hotmart_offers"]
     # Sin override, Hermes rechaza el registro y las skills quedan sin lector (tools/registry.py).
     assert overrides == ["skill_view"]
     dispatch = hooks["pre_gateway_dispatch"]
@@ -454,7 +455,7 @@ def test_the_registered_tools_and_hooks() -> None:
     other: dict[str, Any] = {}
     plugin.register(SimpleNamespace(profile_name="agente-comercial", register_tool=lambda **kwargs: None,
                                     register_hook=lambda name, callback: other.__setitem__(name, callback)))
-    for tool in ("lead_history", "skill_view", "read_library", "results_summary"):
+    for tool in ("lead_history", "skill_view", "read_library", "results_summary", "read_hotmart_offers"):
         blocked = other["pre_tool_call"](tool_name=tool)
         assert blocked["action"] == "block" and blocked["message"], tool
     assert other["pre_tool_call"](tool_name="otra_herramienta") is None
@@ -603,6 +604,45 @@ def test_a_results_422_reaches_the_agent_with_its_code(bridge: type[_Bridge]) ->
     # Con el flag apagado el bridge contesta 404 sin codigo: el agente dice que no pudo leer.
     bridge.routes[route] = (404, {"detail": "Not Found"})
     assert json.loads(_tools().results_summary({"dias": 3})) == {"error": "automation_expert_read_unavailable"}
+
+
+def test_the_hotmart_offers_go_with_only_a_product_key(bridge: type[_Bridge]) -> None:
+    """G1-06 E1: sin producto, el principal; con producto, solo su clave viaja."""
+    route = "GET /internal/automation-expert/v1/hotmart/ofertas"
+    body = {"contract": "hotmart-catalog-read-v1", "contract_version": "1.0.0",
+            "ofertas": [{"codigo": "bmaztyhg", "estado": "declarada", "avisos": []}],
+            "conteo": {"declarada": 1, "no_sumable": 0, "sumable": 0}, "avisos": []}
+    bridge.routes[route] = (200, body)
+    tools = _tools()
+    assert json.loads(tools.read_hotmart_offers({})) == body
+    tools.read_hotmart_offers({"producto": "att2"})
+    assert [seen["path"] for seen in bridge.seen] == [
+        "/internal/automation-expert/v1/hotmart/ofertas",
+        "/internal/automation-expert/v1/hotmart/ofertas?producto=att2",
+    ]
+    assert bridge.seen[0]["authorization"] == f"Bearer {TOKEN}"
+
+
+@pytest.mark.parametrize("producto", ["ATT2", "att2&x=1", "", 7, "a" * 129, "../flows"])
+def test_a_bad_product_key_never_reaches_the_network(bridge: type[_Bridge], producto: object) -> None:
+    assert json.loads(_tools().read_hotmart_offers({"producto": producto})) == {"error": "producto_invalid"}
+    assert bridge.seen == []
+
+
+@pytest.mark.parametrize("code,detail,error", [
+    (422, "producto_desconocido", "producto_desconocido"),
+    (422, "hotmart_product_not_found", "hotmart_product_not_found"),
+    (502, "hotmart_read_rejected", "hotmart_read_rejected"),
+    (503, "hotmart_read_unavailable", "hotmart_read_unavailable"),
+    # Con HOTMART_CATALOG_READ_ENABLED apagado el bridge contesta 404 sin codigo.
+    (404, "Not Found", "automation_expert_read_unavailable"),
+    # Un codigo que no es del contrato no pasa tal cual.
+    (502, "hotmart_offers_list_http_403 cuerpo", "automation_expert_read_unavailable"),
+])
+def test_a_hotmart_offers_error_reaches_the_agent_as_a_closed_code(bridge: type[_Bridge], code: int, detail: str,
+                                                                   error: str) -> None:
+    bridge.routes["GET /internal/automation-expert/v1/hotmart/ofertas"] = (code, {"detail": detail})
+    assert json.loads(_tools().read_hotmart_offers({})) == {"error": error}
 
 
 def test_errors_map_to_closed_codes(bridge: type[_Bridge]) -> None:
