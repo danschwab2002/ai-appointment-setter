@@ -371,6 +371,12 @@ results.ritmo = [hour1.released.length, early.released.length, redelivered.relea
 // ---------------------------------------------------------------------------
 const dora = await cartFor('audiencia-dora');
 const repeated = await rolledBack(async () => {
+  // La ventana de la repeticion se mide contra clock_timestamp(), no contra la
+  // fecha de la ocurrencia: las liberaciones de arriba llevan fechas fijas del
+  // 02/12 y, pasados 7 dias reales, dejaban de contar (fallo el 2026-12-10).
+  // Se anclan al reloj de la base para que la prueba no venza sola.
+  await sql(`update public.flow_audience_members set released_at = clock_timestamp() - interval '1 day'
+              where occurrence_id = $1 and state = 'liberada'`, [paced.occurrence_id]);
   const third = await materialize('fecha:2026-12-03T16:00Z', [member(ana), member(dora)]);
   const rows = await sql('select contact_id::text, omit_reason from public.flow_audience_members where occurrence_id = $1',
     [third.occurrence_id]);
