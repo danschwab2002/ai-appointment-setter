@@ -723,6 +723,8 @@ check(sameJson([...lockTimeouts].sort(), [
   'record_meta_account_event_v1', 'record_meta_template_categories_v1', 'record_meta_template_category_webhook_v1',
   // La oferta que suma el AE: registrar su validacion bloquea la fila (20261210100000, E-684).
   'record_instance_offer_addition_validation_v1',
+  // Sumar y retirar la oferta desde la pagina bloquean la fila (20261210200000, E-686).
+  'approver_publish_instance_offer_v1', 'approver_retire_instance_offer_v1',
 ].sort()), '2: lock_timeout de 5 s en las que esperan locks', lockTimeouts);
 
 // ===========================================================================

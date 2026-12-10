@@ -271,7 +271,7 @@ begin
     end if;
 end
 $falta$;
-select public._append_instance_offers({_arg('plan')}::jsonb, {_arg('actor')})::text;
+select public._append_instance_offers({_arg('plan')}::jsonb, {_arg('actor')})::text as plan;
 """
 
 
