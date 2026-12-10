@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from decimal import Decimal, InvalidOperation
 import json
 from pathlib import Path
@@ -79,6 +79,47 @@ class OfferLanding:
             )
 
 
+class OfferOverlay:
+    """Las ofertas sumadas publicadas de la instancia, por ``funnel_ref`` (G1-06 E3).
+
+    La capa de ``instance-offer-additions-v1``: un objeto compartido y mutable
+    que el bridge relee de la base (``resolve_commercial_ally_runtime_binding_v2``)
+    y que cada ``CommercialAllyConfig`` con ``overlay`` suma a
+    ``accepted_offer_codes``. Guarda, por funnel, las landings de las sumadas
+    que el manifiesto no declara, en el orden en que se publicaron. Vacia, no
+    cambia nada.
+    """
+
+    __slots__ = ("_landings",)
+
+    def __init__(self) -> None:
+        self._landings: dict[str, tuple[OfferLanding, ...]] = {}
+
+    def codes(self, funnel_ref: str) -> tuple[str, ...]:
+        return tuple(landing.offer_code for landing in self._landings.get(funnel_ref, ()))
+
+    def landings(self, funnel_ref: str) -> tuple[OfferLanding, ...]:
+        return self._landings.get(funnel_ref, ())
+
+    def replace(self, funnel_ref: str, landings: tuple[OfferLanding, ...]) -> None:
+        """Cambia las sumadas de un funnel de una vez (una asignacion, sin estados a medias)."""
+
+        if _REF.fullmatch(funnel_ref) is None:
+            raise ValueError("offer overlay funnel_ref must be a canonical slug")
+        landings = tuple(landings)
+        if any(not isinstance(landing, OfferLanding) for landing in landings):
+            raise ValueError("offer overlay landings must be OfferLanding")
+        codes = [landing.offer_code for landing in landings]
+        if len(set(codes)) != len(codes) or any(
+            _OFFER_CODE.fullmatch(code) is None for code in codes
+        ):
+            raise ValueError("offer overlay codes must be distinct offer codes")
+        if landings:
+            self._landings[funnel_ref] = landings
+        else:
+            self._landings.pop(funnel_ref, None)
+
+
 @dataclass(frozen=True)
 class CommercialAllyConfig:
     """Customer-owned identifiers required by the first portable adapters.
@@ -115,6 +156,11 @@ class CommercialAllyConfig:
     # solo por la landing de la oferta por defecto. Opcional en el manifiesto
     # JSON.
     additional_offer_landings: tuple[OfferLanding, ...] = ()
+    # G1-06 E3 (instance-offer-additions-v1): la capa de ofertas sumadas, solo
+    # con AGENT_OFFER_ADDITIONS_ENABLED. No es parte del binding: no se compara
+    # (la fila de la base se compara contra lo esperado sin la capa), no entra
+    # al hash ni al repr, y no se lee de ningun manifiesto ni fila.
+    overlay: OfferOverlay | None = field(default=None, compare=False, repr=False)
 
     @classmethod
     def from_json_file(cls, path: Path) -> CommercialAllyConfig:
@@ -126,7 +172,7 @@ class CommercialAllyConfig:
             raise ValueError("commercial ally manifest must be readable JSON") from exc
         if not isinstance(payload, dict):
             raise ValueError("commercial ally manifest must be a JSON object")
-        expected = {field.name for field in fields(cls)}
+        expected = {item.name for item in fields(cls)} - {"overlay"}
         optional = {"additional_offer_codes", "additional_offer_landings"}
         if not expected - optional <= set(payload) <= expected:
             raise ValueError("commercial ally manifest must contain exactly the supported keys")
@@ -165,7 +211,7 @@ class CommercialAllyConfig:
 
         if not isinstance(row, dict):
             raise ValueError("commercial ally binding row must be an object")
-        supported = {item.name for item in fields(cls)}
+        supported = {item.name for item in fields(cls)} - {"overlay"}
         if any(name not in row for name in supported):
             raise ValueError("commercial ally binding row is missing fields")
         values = {name: row[name] for name in supported}
@@ -225,6 +271,8 @@ class CommercialAllyConfig:
         ):
             if type(value) is not int or value < 1:
                 raise ValueError(f"{field_name} must be a positive integer")
+        if self.overlay is not None and not isinstance(self.overlay, OfferOverlay):
+            raise ValueError("overlay must be an OfferOverlay")
         if _REF.fullmatch(self.inbound_scope_key) is None:
             raise ValueError("inbound_scope_key must be a canonical slug")
         if not isinstance(self.additional_offer_codes, tuple) or any(
@@ -260,9 +308,19 @@ class CommercialAllyConfig:
 
     @property
     def accepted_offer_codes(self) -> tuple[str, ...]:
-        """La oferta por defecto primero, despues las demas del binding."""
+        """La oferta por defecto primero, despues las demas del binding.
 
-        return (self.offer_code, *self.additional_offer_codes)
+        Con la capa (G1-06 E3), al final las sumadas publicadas de este funnel
+        que el manifiesto no declara. Sin capa o con la capa vacia, lo de hoy.
+        """
+
+        if self.overlay is None:
+            return (self.offer_code, *self.additional_offer_codes)
+        return (
+            self.offer_code,
+            *self.additional_offer_codes,
+            *self.overlay.codes(self.funnel_ref),
+        )
 
     @property
     def offer_landings(self) -> tuple[OfferLanding, ...]:

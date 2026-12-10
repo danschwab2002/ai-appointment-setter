@@ -45,6 +45,7 @@ def _write_johanna_value_manifest(path: Path) -> None:
     payload = {
         field.name: getattr(JOHANNA_COMMERCIAL_ALLY, field.name)
         for field in fields(CommercialAllyConfig)
+        if field.name != "overlay"  # la capa de E3 no es un campo del binding
     }
     payload["product_price"] = str(payload["product_price"])
     path.write_text(json.dumps(payload), encoding="utf-8")

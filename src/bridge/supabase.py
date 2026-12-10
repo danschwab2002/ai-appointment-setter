@@ -19,6 +19,7 @@ import httpx
 
 from bridge.agent_provenance import AgentTurn
 from bridge.commercial_ally import CommercialAllyConfig, OfferLanding
+from bridge import offer_overlay
 from bridge.flow_definition import TemplateLiteral, is_literal_variable
 from bridge.lead_first_name import FirstNameInference
 from bridge.correlation_preresolution import (
@@ -2681,6 +2682,53 @@ class SupabaseClient:
         if resolved != expected:
             raise SupabaseError(f"{operation}_config_drift")
         return resolved
+
+    async def resolve_commercial_ally_runtime_binding_v2(
+        self,
+        expected: CommercialAllyConfig,
+    ) -> tuple[CommercialAllyConfig, tuple[OfferLanding, ...]]:
+        """El binding y sus ofertas sumadas publicadas, en una lectura (G1-06 E3).
+
+        Solo con ``AGENT_OFFER_ADDITIONS_ENABLED``. Lo esperado es el manifiesto
+        (``expected`` sin su capa) mas las sumadas que el manifiesto no declara,
+        y se compara con la fila igual que la v1. Devuelve la fila y esas
+        sumadas, que el bridge deja en la capa. Los mismos errores que la v1.
+        """
+
+        operation = "commercial_ally_runtime_binding_resolve"
+        response = await self._request(
+            "POST",
+            "/rest/v1/rpc/resolve_commercial_ally_runtime_binding_v2",
+            content=json.dumps(
+                {
+                    "p_tenant_ref": expected.tenant_ref,
+                    "p_funnel_ref": expected.funnel_ref,
+                    "p_binding_version": expected.binding_version,
+                }
+            ),
+        )
+        if response.status_code != 200:
+            raise SupabaseError(f"{operation}_not_active")
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise SupabaseError(f"{operation}_invalid_json") from exc
+        if not isinstance(payload, dict):
+            raise SupabaseError(f"{operation}_invalid_shape")
+        row = payload.get("binding")
+        if row is None:
+            raise SupabaseError(f"{operation}_not_active")
+        if not isinstance(row, dict) or row.get("status") != "active":
+            raise SupabaseError(f"{operation}_invalid_row")
+        try:
+            resolved = CommercialAllyConfig.from_binding_row(row)
+            additions = offer_overlay.parse_additions(payload.get("sumadas"))
+            wanted, added = offer_overlay.expected_with_additions(expected, additions)
+        except ValueError as exc:
+            raise SupabaseError(f"{operation}_invalid_row") from exc
+        if resolved != wanted:
+            raise SupabaseError(f"{operation}_config_drift")
+        return resolved, added
 
     async def resolve_commercial_ally_discount_policy(
         self,

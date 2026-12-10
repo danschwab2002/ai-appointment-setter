@@ -11,7 +11,7 @@ solo) hay una sola ruta, el principal, y todo da lo mismo que antes.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Iterator, Mapping
 
 from .commercial_ally import CommercialAllyConfig
@@ -129,6 +129,12 @@ class ProductRoutes:
         if manifest is None or not manifest.products:
             return cls.single(principal_config)
         extras = manifest.to_commercial_ally_configs()[1:]
+        if principal_config.overlay is not None:
+            # G1-06 E3: la misma capa de ofertas sumadas para todos los productos
+            # (va por funnel_ref). Sin capa, las configs del manifiesto tal cual.
+            extras = tuple(
+                replace(config, overlay=principal_config.overlay) for config in extras
+            )
         products = [product for product in manifest.products[1:]]
         return cls(
             (ProductRoute(key=manifest.products[0].key, config=principal_config, principal=True),)
