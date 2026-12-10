@@ -170,7 +170,12 @@ from bridge.own_forms import (
     ghl_contact_upsert_result,
     read_ghl_contact_token,
 )
-from bridge.handoff_wait_alerts import HandoffWaitAlertSweeper
+from bridge.handoff_wait_alerts import (
+    DEFAULT_RETURN_AFTER_HOURS,
+    RETURN_AFTER_HOURS_RANGE,
+    HandoffReturnToAgent,
+    HandoffWaitAlertSweeper,
+)
 from bridge.meta_delivery import (
     DEFAULT_RETRY_MAX_AGE_SECONDS as META_RETRY_MAX_AGE_SECONDS,
     DEFAULT_ACCOUNT_HOLD_CODES as META_ACCOUNT_HOLD_DEFAULT_CODES,
@@ -447,6 +452,9 @@ PORTABLE_RUNTIME_BOOLEAN_CAPABILITIES = frozenset({
     # E-309: el aviso por Slack de las derivaciones sin atender. Por instancia,
     # prenderlo y el umbral en horas corridas (sin corte por horario, E-309b).
     "handoff_wait_alerts_enabled",
+    # E-681 (handoff-return-to-agent-v1): la vuelta al agente de una derivacion
+    # que nadie atiende. Por instancia, prenderlo; el umbral tiene default.
+    "handoff_return_to_agent_enabled",
     "hermes_shadow_enabled",
     "automated_replies_enabled",
     "reply_splitter_enabled",
@@ -1064,6 +1072,12 @@ class Settings:
     # recordatorio (HND-005). 2 = lo de siempre.
     handoff_wait_alert_window_warning_hours: int = 2
     handoff_wait_alert_interval_seconds: float = 600.0
+    # E-681 (handoff-return-to-agent-v1, G1-21): una derivacion que lleva
+    # HANDOFF_RETURN_TO_AGENT_AFTER_HOURS (12) sin respuesta del equipo, con un
+    # mensaje de la persona sin contestar dentro de la ventana de 24 h, vuelve
+    # al agente (HANDOFF_RETURN_TO_AGENT_ENABLED, apagado por defecto).
+    handoff_return_to_agent_enabled: bool = False
+    handoff_return_to_agent_after_hours: int = DEFAULT_RETURN_AFTER_HOURS
     hermes_shadow_enabled: bool = False
     hermes_api_base_url: str | None = None
     hermes_api_key: str | None = None
@@ -2393,6 +2407,14 @@ class Settings:
         handoff_wait_alert_interval_seconds = float(
             os.environ.get("HANDOFF_WAIT_ALERT_INTERVAL_SECONDS", "600")
         )
+        handoff_return_to_agent_raw = (
+            os.environ.get("HANDOFF_RETURN_TO_AGENT_ENABLED", "false").strip().lower()
+        )
+        if handoff_return_to_agent_raw not in {"true", "false"}:
+            raise ValueError("HANDOFF_RETURN_TO_AGENT_ENABLED must be true or false")
+        handoff_return_to_agent_after_hours = _parse_positive_int_env(
+            "HANDOFF_RETURN_TO_AGENT_AFTER_HOURS", DEFAULT_RETURN_AFTER_HOURS
+        )
         opt_out_projection_worker_id = (
             os.getenv("CHATWOOT_OPT_OUT_PROJECTION_WORKER_ID", "").strip() or None
         )
@@ -2703,6 +2725,8 @@ class Settings:
             handoff_wait_alert_max_age_hours=handoff_wait_alert_max_age_hours,
             handoff_wait_alert_window_warning_hours=handoff_wait_alert_window_warning_hours,
             handoff_wait_alert_interval_seconds=handoff_wait_alert_interval_seconds,
+            handoff_return_to_agent_enabled=handoff_return_to_agent_raw == "true",
+            handoff_return_to_agent_after_hours=handoff_return_to_agent_after_hours,
             hermes_shadow_enabled=shadow_enabled,
             hermes_api_base_url=hermes_api_base_url,
             hermes_api_key=hermes_api_key,
@@ -5076,6 +5100,35 @@ def _validate_handoff_wait_alerts(settings: Settings) -> None:
         and 60 <= settings.handoff_wait_alert_interval_seconds <= 3600
     ):
         raise ValueError("HANDOFF_WAIT_ALERT_INTERVAL_SECONDS must be 60-3600")
+    low, high = RETURN_AFTER_HOURS_RANGE
+    if not (
+        isinstance(settings.handoff_return_to_agent_after_hours, int)
+        and low <= settings.handoff_return_to_agent_after_hours <= high
+    ):
+        raise ValueError(f"HANDOFF_RETURN_TO_AGENT_AFTER_HOURS must be {low}-{high}")
+    if settings.handoff_return_to_agent_enabled:
+        # E-681: la vuelta al agente vive adentro del barrido de los avisos, sale
+        # despues del HND-006 y usa la reanudacion y su macro.
+        if not settings.handoff_wait_alerts_enabled:
+            raise ValueError(
+                "HANDOFF_RETURN_TO_AGENT_ENABLED requires HANDOFF_WAIT_ALERTS_ENABLED"
+            )
+        if (
+            settings.handoff_return_to_agent_after_hours
+            <= settings.handoff_wait_alert_after_hours
+        ):
+            raise ValueError(
+                "HANDOFF_RETURN_TO_AGENT_AFTER_HOURS must be greater than "
+                "HANDOFF_WAIT_ALERT_AFTER_HOURS"
+            )
+        if (
+            not settings.conversation_resume_enabled
+            or settings.chatwoot_resume_macro_id is None
+        ):
+            raise ValueError(
+                "HANDOFF_RETURN_TO_AGENT_ENABLED requires CONVERSATION_RESUME_ENABLED "
+                "and CHATWOOT_RESUME_MACRO_ID"
+            )
     if not settings.handoff_wait_alerts_enabled:
         return
     if settings.instance_manifest is None:
@@ -9369,6 +9422,22 @@ def create_app(
         if keyword_turn is not None and keyword_turn.note is not None:
             # D13: la nota de la palabra clave, ultima. Sin regla, el pedido de siempre.
             turn_blocks = (*turn_blocks, keyword_turn.note)
+        # E-681 (handoff-return-to-agent-v1): la conversacion volvio al agente
+        # porque nadie del equipo contesto la derivacion. La instruccion va al
+        # final, en los turnos de la hora siguiente. Sin el flag no existe.
+        handoff_returner_now = (
+            handoff_wait_alert_sweeper.returner
+            if handoff_wait_alert_sweeper is not None
+            else None
+        )
+        return_note = (
+            handoff_returner_now.note_for(conversation_id)
+            if handoff_returner_now is not None
+            else None
+        )
+        if return_note is not None:
+            turn_blocks = (*turn_blocks, return_note)
+            logger.info("handoff_wait_return_note conversation=%s", conversation_id)
         await shadow_processor.run(
             delivery_id=delivery_id,
             context=enriched_context,
@@ -11685,6 +11754,44 @@ def create_app(
                     "client, canonical ids, Supabase and the Slack connector "
                     "(SLACK_CONNECTOR_PROJECTION_ENABLED)"
                 )
+            handoff_returner: HandoffReturnToAgent | None = None
+            if settings.handoff_return_to_agent_enabled:
+                # E-681 (handoff-return-to-agent-v1): la vuelta al agente. El
+                # turno pendiente entra a la bandeja durable como lo haria el
+                # monitor de trabadas (misma identidad, mismo enfriamiento y
+                # mismo tope), y lo procesa el worker de siempre.
+                if chatwoot_inbox is None or chatwoot_worker is None:
+                    raise ValueError(
+                        "HANDOFF_RETURN_TO_AGENT_ENABLED requires the Chatwoot "
+                        "worker (the durable inbox)"
+                    )
+                returner_inbox = chatwoot_inbox
+
+                def admit_returned_turn(
+                    delivery_id: str, payload: dict[str, object]
+                ) -> bool:
+                    return returner_inbox.admit_recovery(
+                        delivery_id=delivery_id,
+                        payload=payload,
+                        cooldown_seconds=(
+                            settings.chatwoot_stalled_recovery_cooldown_seconds
+                        ),
+                        max_admissions=(
+                            settings.chatwoot_stalled_max_recovery_admissions
+                        ),
+                    )
+
+                handoff_returner = HandoffReturnToAgent(
+                    chatwoot=control_client,
+                    supabase=shared_supabase,
+                    admit_turn=admit_returned_turn,
+                    inbox_id=settings.chatwoot_inbox_id,
+                    after_hours=settings.handoff_return_to_agent_after_hours,
+                    max_resumes=settings.conversation_resume_max,
+                    allow_any_scoped_sender=(
+                        settings.chatwoot_scoped_inbound_senders_enabled
+                    ),
+                )
             handoff_wait_alert_sweeper = HandoffWaitAlertSweeper(
                 chatwoot=control_client,
                 supabase=shared_supabase,
@@ -11695,6 +11802,7 @@ def create_app(
                 max_age_hours=settings.handoff_wait_alert_max_age_hours,
                 window_warning_hours=settings.handoff_wait_alert_window_warning_hours,
                 scan_interval_seconds=settings.handoff_wait_alert_interval_seconds,
+                returner=handoff_returner,
             )
             app.state.handoff_wait_alert_sweeper = handoff_wait_alert_sweeper
         if (
@@ -13189,6 +13297,13 @@ def create_app(
                 ),
                 "handoff_wait_alerts_after": (
                     f"{handoff_wait_alert_sweeper.after_hours}h"
+                ),
+                # E-681: la vuelta al agente, "off" o las horas tras las que
+                # vuelve. Lo que hizo cada barrido va en el resumen de arriba.
+                "handoff_return_to_agent": (
+                    f"{handoff_wait_alert_sweeper.returner.after_hours}h"
+                    if handoff_wait_alert_sweeper.returner is not None
+                    else "off"
                 ),
             }
         # F1 (meta-enforcement-brakes-v1): «disabled» sin el flag; si no, si

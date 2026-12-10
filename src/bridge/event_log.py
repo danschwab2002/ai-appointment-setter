@@ -93,6 +93,12 @@ LOGGED_INFO_EVENTS = frozenset(
         # conversacion, el motivo y las horas de espera; nunca el telefono
         "handoff_wait_scan",
         "handoff_wait_alert_admitted",
+        # la vuelta al agente (bridge.handoff_wait_alerts y bridge.app, E-681):
+        # el numero de conversacion, el motivo, las horas de espera y si el
+        # turno pendiente entro; y en cada turno con la instruccion, el numero
+        # de conversacion. Nunca el telefono ni el texto
+        "handoff_wait_returned_to_agent",
+        "handoff_wait_return_note",
         # los segmentos por etiqueta (bridge.app, E-311): clave, version, sha
         # corto y numero de conversacion de cada segmento que fue, y por que no
         # fue uno etiquetado (vencido o por empezar). Los recortes por tope son
