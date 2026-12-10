@@ -8380,6 +8380,38 @@ fingerprints(version, filename, present_markers, total_markers, classification) 
         ), 0),
         1,
         'instance_offer_publish'
+    union all
+    select
+        '20261211100000',
+        '20261211100000_person_cap_bulk_and_registration_v1.sql',
+        -- El tope por persona cuenta el masivo y no frena el registro (G1-16): la autorizacion nativa con la marca,
+        -- las dos auxiliares de nadie y la lectura del masivo security definer solo de service_role.
+        coalesce((
+            select (position('person_cap_bulk_and_registration' in pg_get_functiondef(oid)) > 0)::int
+            from functions
+            where oid = to_regprocedure('public._flow_engine_authorize_native_tail(uuid,uuid,public.flow_engine_runs,public.recovery_cases,public.flow_controls,timestamptz)')
+        ), 0)
+        * coalesce((
+            select bool_and(not prosecdef
+                    and not has_function_privilege('anon', oid, 'EXECUTE')
+                    and not has_function_privilege('authenticated', oid, 'EXECUTE')
+                    and not has_function_privilege('service_role', oid, 'EXECUTE'))::int
+            from functions
+            where oid in (
+                to_regprocedure('public._person_cap_phone_fingerprints(text)'),
+                to_regprocedure('public._person_cap_recent_v1(text,uuid,text,text,timestamptz,uuid)'))
+            having count(*) = 2
+        ), 0)
+        * coalesce((
+            select (prosecdef
+                    and has_function_privilege('service_role', oid, 'EXECUTE')
+                    and not has_function_privilege('anon', oid, 'EXECUTE')
+                    and not has_function_privilege('authenticated', oid, 'EXECUTE'))::int
+            from functions
+            where oid = to_regprocedure('public.read_bulk_send_person_cap_v1(jsonb,uuid,integer[],jsonb,timestamptz)')
+        ), 0),
+        1,
+        'person_cap_bulk_and_registration'
 )
 select
     version,

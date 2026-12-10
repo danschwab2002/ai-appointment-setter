@@ -609,6 +609,17 @@ Escrito al construirlo, el 2026-11-13, antes del merge: no afirma nada desplegad
 - **Lo que no cambia.** Con el flag apagado, nada: el bridge llama a la v1 con el mismo cuerpo, y la v1 cierra el flujo apagado con el mismo motivo. El legado de ATT1 no pasa por la autorización nativa.
 - **Las pruebas:** `tests/sql/followup_engine/validate_e483_native_person_cap.mjs` y `tests/test_e483_native_person_cap.py`.
 
+### 35.1 El tope cuenta el masivo y no toca el registro (G1-16)
+
+Escrito al construirlo, el 2026-12-10, antes del merge: no afirma nada desplegado ni activado. Migración `20261211100000_person_cap_bulk_and_registration_v1.sql`. H5 del mapa «G1-15 y G1-16: el masivo del lanzamiento y el tope por persona»: el tope de arriba no se podía dejar prendido porque el masivo no sumaba y porque cerraba sin salir la confirmación o el recordatorio de una persona registrada a un evento. Mismo flag y mismos números (D-H5-4: no hay un tope aparte para el masivo).
+
+- **El registro ni cuenta ni se frena (D-H5-1).** Un caso con `recovery_cases.context.registration_event` (los flujos con `dispara.registro`: la confirmación y cada recordatorio) no pasa por el bloque del tope, y sus autorizaciones no suman en el conteo de nadie. La palabra clave sí cuenta: es un flujo comercial de varios pasos, no el aviso de algo que la persona agendó.
+- **El masivo cuenta (D-H5-2).** Al conteo se suman las personas de un masivo de la instancia (`bulk_send_recipients` en `enviado` o `dudoso`, reservadas dentro de la ventana) con la huella del teléfono en alguna de sus formas (`_bulk_send_fingerprint('phone', …)` sobre `_whatsapp_phone_variants`): la huella sigue aunque la purga borre el teléfono. `fallido` y `vetado` no cuentan. Lo cuenta `_person_cap_recent_v1` (de nadie), que reemplaza el conteo del bloque.
+- **El masivo respeta el tope (D-H5-3).** `read_bulk_send_person_cap_v1(p_instance, p_send_id, p_positions, p_person_cap, p_now)` (solo `service_role`): `{"ok": true, "max_sends", "window_hours", "checked", "at_cap": [posiciones]}`, con las posiciones pedidas (hasta 500) o, sin ellas, todas las que van. El envío que se lee no se cuenta a sí mismo. 22023 `invalid_bulk_send_person_cap`, P0002 `bulk_send_not_found`. El motor del masivo la lee por tanda para las que no tienen otro veto y cierra a las del tope con `vetado` y `veto:tope_por_persona`; si no se puede leer, la tanda se reintenta y a la tercera se frena (`vetos_no_se_leen`). La página del masivo muestra, antes de salir, cuántas de las que van ya están en el tope (solo informa). `/ready` suma `bulk_send_person_cap` (`4/120h` o `disabled`).
+- **Lo que no se resolvió (D-H5-5).** El masivo no toma el lock por persona del nativo: un toque nativo y el masivo a la misma persona en el mismo segundo pueden salir los dos (un mensaje de más). El legado sigue sin contar (D-H5-6).
+- **Lo que ve el AE.** La lectura de flujos suma `shared.native_person_cap`: prendido o no, los números, qué cuenta, qué no y qué pasa al pasarlo.
+- **Las pruebas:** `tests/sql/followup_engine/validate_person_cap_bulk_and_registration.mjs` (con el rojo de la definición anterior) y `tests/test_person_cap_bulk_and_registration.py`.
+
 ## 36. El texto fijo en un marcador (F4, D15-D16 del mapa «Frenos ante Meta y calentamiento»)
 
 Escrito al construirlo, el 2026-11-27, antes del merge: no afirma nada desplegado ni activado. Migración `20261127300000_flow_engine_literal_variables_v1.sql`. Va a correr solo con `FLOW_LITERAL_VARIABLES_ENABLED` (apagado por defecto, portable).

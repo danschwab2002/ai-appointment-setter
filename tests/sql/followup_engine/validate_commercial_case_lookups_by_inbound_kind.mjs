@@ -143,6 +143,8 @@ const DERIVED_FROM_MIGRATION = [
   '20261210100000_instance_offer_additions_v1.sql',
   // Aprobar la oferta desde la pagina (20261210200000, 1.2.0): exige el almacen de la oferta.
   '20261210200000_instance_offer_publish_v1.sql',
+  // El tope que cuenta el masivo (20261211100000, G1-16): exige la marca del tope nativo de 20261112230000.
+  '20261211100000_person_cap_bulk_and_registration_v1.sql',
 ];
 for (const name of DERIVED_FROM_MIGRATION) {
   if (!MIGRATIONS.includes(name) || name <= MIGRATION) {

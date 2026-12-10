@@ -38,6 +38,12 @@ Las reglas de la charla son las de `crear-un-flujo` (lenguaje de negocio, rondas
 - Si no entra, contalo con el `detalle` tal cual (es el mismo texto que ve el aprobador en la página) y ofrecé partirlo en masivos de hasta ese tope, uno por día, o moverlo de día. La página no deja confirmar uno que no entra, y si igual llega a la hora sin entrar, se frena solo antes de mandar.
 - Sin `warmup` en la respuesta, esta instancia no lo tiene: no lo menciones.
 
+## El tope por persona (si `list_flows` trae `shared.native_person_cap` en `on`)
+
+- Con el tope prendido, una persona recibe como mucho `max_sends` mensajes en `window_hours` horas, sumando los flujos y los masivos. A quien ya está en el tope **el masivo no le llega**: el motor la saltea al mandar. La confirmación y los recordatorios de un registro a un evento no cuentan ni se frenan.
+- No ves quiénes son. La página del masivo muestra, antes de salir, cuántas de las que van ya están en el tope: si preguntan por qué salieron menos que las que iban, contalo con esos números y mandá el link.
+- Con el tope apagado (`off`), no lo menciones.
+
 ## El producto y la campaña
 
 - El producto del envío sirve para que no le llegue a quien ya lo compró (en un envío a compradoras, para saber de qué alumnas se trata). Con un solo producto en la instancia no hace falta preguntarlo.

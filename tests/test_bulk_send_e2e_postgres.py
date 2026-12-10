@@ -25,7 +25,10 @@ El recorrido:
    24 h;
 3. una lista en la que Meta no confirma la entrega: el piloto frena por retencion y el reporte lo dice;
 4. una lista en la que Meta rechaza una plantilla con un codigo que corta (el 131042 capturado de
-   Maribel): el piloto frena al primero y el reporte lo explica en castellano.
+   Maribel): el piloto frena al primero y el reporte lo explica en castellano;
+5. el tope por persona (G1-16, ``20261211100000``): con el tope en 1 cada 120 h, un segundo masivo a una
+   lista que repite personas del primero no les manda a esas (``veto:tope_por_persona``), y la pagina dice
+   cuantas son antes de confirmar.
 
 Deuda declarada: el camino de una persona sin preparar (``send_first_touch``) no se recorre, porque busca
 el contacto por ``/contacts/search`` y no hay una captura de esa respuesta; todas las personas de la
@@ -84,6 +87,7 @@ from bridge.bulk_send_prepare import prepare_bulk_send
 from bridge.bulk_send_worker import PortfolioLock, snapshot_of
 from bridge.chatwoot import ChatwootClient
 from bridge.meta_templates import MetaTemplatesClient
+from bridge.supabase import NativePersonCap
 
 DATABASE_URL = os.environ.get(DATABASE_URL_VARIABLE)
 pytestmark = pytest.mark.skipif(not DATABASE_URL, reason=f"sin {DATABASE_URL_VARIABLE}: corre en el CI")
@@ -136,7 +140,8 @@ class _EpochView:
 class World:
     """Un bridge de ATT1 con el masivo prendido, sobre la base de la prueba, con su candado y su salud."""
 
-    def __init__(self, db: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, outcome=None) -> None:
+    def __init__(self, db: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, outcome=None,
+                 person_cap: NativePersonCap | None = None) -> None:
         self.db = db
         self.clock = Clock()
         self.pg = PostgrestOverPsql(db)
@@ -165,7 +170,7 @@ class World:
             chatwoot_control_token="token-de-control", agent_bot_ready=True, control_client=control,
             meta_access_token=None, meta_waba_id=None, meta_graph_version="v23.0", producer=self.producer,
             campaigns=None, meta_client=meta, supabase_transport=self.pg.transport(),
-            chatwoot_transport=self.cw.transport(), clock=self.clock.dt)
+            chatwoot_transport=self.cw.transport(), clock=self.clock.dt, person_cap=person_cap)
         assert bulk is not None
         bulk.worker._sleep = self.clock.sleep  # noqa: SLF001 - el reloj de la prueba tambien para las esperas
         self.bulk = bulk
@@ -483,3 +488,43 @@ def test_a_meta_code_that_cuts_brakes_the_pilot_at_the_first_and_the_report_expl
     undelivered = world.client.get(f"{PAGE}/{send_id}/no-entregados.csv").text.lstrip("\ufeff").strip().splitlines()
     (failed,) = [row for row in undelivered if ",fallido," in row]
     assert failed.startswith(rejected) and ",131042," in failed
+
+
+# ---------------------------------------------------------------------------
+# 5. El tope por persona: el masivo cuenta y lo respeta (G1-16).
+# ---------------------------------------------------------------------------
+
+
+def test_a_second_bulk_send_skips_whoever_got_the_first_when_the_cap_is_one(db, tmp_path, monkeypatch):
+    world = World(db, tmp_path, monkeypatch, person_cap=NativePersonCap(max_sends=1, window_hours=120)).sign_in()
+    assert world.bulk.readiness()["bulk_send_person_cap"] == "1/120h"
+    first = world.draft(in_minutes=40)
+    assert world.upload(first, ghl_csv(22, start=600), "lista.csv") == "lista_revisada"
+    assert "Nadie de las que van está en el tope por persona" in world.page(first)
+    assert world.confirm(first, 22) == "confirmado"
+    assert world.tick().startswith("preparar:")
+    world.advance_to(world.window(first).start)
+    assert world.tick() == "terminado", world.outcomes
+    assert len(world.cw.templates_sent) == 22
+
+    # La segunda lista repite a 7 de la primera (615 a 621) y suma 3 nuevas.
+    data = ghl_csv(10, start=615)
+    phones = [m.phone for m in normalized(data, "lista.csv")]
+    second = world.draft(in_minutes=80)
+    assert world.upload(second, data, "lista.csv") == "lista_revisada"
+    page = world.page(second)
+    assert "<strong>7</strong> personas ya están en el tope" in page, re.findall(r"tope[^<]*", page)
+    assert "1 mensaje en 120 horas" in page
+    assert world.confirm(second, 10) == "confirmado"
+    assert world.tick().startswith("preparar:")
+    world.advance_to(world.window(second).start)
+    assert world.tick() == "terminado", world.outcomes
+    sent = [s["phone"] for s in world.cw.templates_sent[22:]]
+    assert sorted(sent) == sorted(phones[7:])
+    rows = json.loads(db.query(f"""select json_agg(json_build_object('state', state, 'reason', reason) order by position)
+        from public.bulk_send_recipients where send_id = '{second}'"""))
+    assert rows[:7] == [{"state": "vetado", "reason": "veto:tope_por_persona"}] * 7
+    assert [r["state"] for r in rows[7:]] == ["enviado"] * 3
+    # Una lectura del tope por tanda, solo con las posiciones de la tanda.
+    reads = [name for _, name in world.pg.calls if name == "read_bulk_send_person_cap_v1"]
+    assert reads
