@@ -12526,6 +12526,11 @@ def create_app(
                     if bulk_send is not None and bulk_send.warmup is not None
                     else None
                 ),
+                # G1-16 (FLOW_ENGINE_NATIVE_PERSON_CAP_ENABLED): cuantas de las que
+                # van ya estan en el tope, como en la pagina. Apagado, None.
+                person_cap=(
+                    bulk_send.person_cap_view if bulk_send is not None else None
+                ),
             )
         if settings.contact_export_enabled:
             # 1.3 (contact-export-v1): el agente pide la exportacion y recibe el

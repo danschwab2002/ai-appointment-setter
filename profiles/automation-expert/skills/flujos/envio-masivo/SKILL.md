@@ -38,11 +38,12 @@ Las reglas de la charla son las de `crear-un-flujo` (lenguaje de negocio, rondas
 - Si no entra, contalo con el `detalle` tal cual (es el mismo texto que ve el aprobador en la página) y ofrecé partirlo en masivos de hasta ese tope, uno por día, o moverlo de día. La página no deja confirmar uno que no entra, y si igual llega a la hora sin entrar, se frena solo antes de mandar.
 - Sin `warmup` en la respuesta, esta instancia no lo tiene: no lo menciones.
 
-## El tope por persona (si `list_flows` trae `shared.native_person_cap` en `on`)
+## El tope por persona (decilo siempre, al arrancar)
 
-- Con el tope prendido, una persona recibe como mucho `max_sends` mensajes en `window_hours` horas, sumando los flujos y los masivos. A quien ya está en el tope **el masivo no le llega**: el motor la saltea al mandar. La confirmación y los recordatorios de un registro a un evento no cuentan ni se frenan.
-- No ves quiénes son. La página del masivo muestra, antes de salir, cuántas de las que van ya están en el tope: si preguntan por qué salieron menos que las que iban, contalo con esos números y mandá el link.
-- Con el tope apagado (`off`), no lo menciones.
+- **En tu primera respuesta, antes de la plantilla y de la hora**, leé `shared.native_person_cap` de `list_flows` y decí el tope en una o dos frases, prendido o apagado, como dice `crear-un-flujo` («El tope por persona»). Por ejemplo, prendido: «Antes de arrancar, un recordatorio: hoy a cada persona le llegan como mucho 4 mensajes cada 5 días, sumando los flujos y los masivos. A quien ya llegó, el masivo la saltea: no le llega.» Apagado: «el tope de mensajes por persona hoy está apagado; cuando se prenda va a ser de 4 cada 5 días, y el masivo va a saltear a quien ya llegó». Con los números de la herramienta.
+- Con el tope prendido, una persona recibe como mucho `max_sends` mensajes en su ventana, sumando los flujos y los masivos. A quien ya está en el tope **el masivo no le llega**: el sistema la saltea al mandar. La confirmación y los recordatorios de un registro a un evento no cuentan ni se frenan.
+- **Si son varios masivos a la misma lista** (el aviso, el recordatorio, el «estamos en vivo»), contalos: si con los flujos que ya le escriben a esa gente pasan el tope dentro de la ventana, decilo con el número («son 5 mensajes en 5 días y el tope es 4: el último no les va a llegar a las que ya recibieron los otros»).
+- No ves quiénes son. Con la lista revisada y antes de que salga, `get_bulk_send` trae `person_cap`: cuántas de las que van ya están en el tope (`at_cap` de `checked`). Contalo así: «de las 3.200 que van, 140 ya llegaron al tope: a esas no les va a salir». Es una foto: al mandar se vuelve a mirar. Si trae `error`, decí que no se pudo leer y que la página lo muestra. Si preguntan por qué salieron menos que las que iban, contalo con esos números y mandá el link.
 
 ## El producto y la campaña
 
@@ -58,7 +59,7 @@ Las reglas de la charla son las de `crear-un-flujo` (lenguaje de negocio, rondas
 
 ## El resumen
 
-Antes de armarlo, en una sola ronda: qué quiere lograr, la plantilla (y que tiene «No más mensajes»), las variables, la hora central con su zona, el producto, a quién va (prospectos o compradoras), la etiqueta de la campaña si va, el ritmo y los frenos, y que la lista la sube y el envío lo confirma un aprobador en la página. Con el OK, llamá a `propose_bulk_send` y mandá `upload_url` tal cual con lo que dice `upload_note`.
+Antes de armarlo, en una sola ronda: qué quiere lograr, la plantilla (y que tiene «No más mensajes»), el tope por persona si este masivo lo pasa para alguien, las variables, la hora central con su zona, el producto, a quién va (prospectos o compradoras), la etiqueta de la campaña si va, el ritmo y los frenos, y que la lista la sube y el envío lo confirma un aprobador en la página. Con el OK, llamá a `propose_bulk_send` y mandá `upload_url` tal cual con lo que dice `upload_note`.
 
 ## Después
 

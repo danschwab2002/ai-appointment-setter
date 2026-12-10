@@ -25,6 +25,10 @@ Dicho en una frase, con las campañas prendidas: **te la armo acá, la aprueba a
 - **No publicás ni pausás vos.** Lo hace una persona de la lista de aprobadores en la página.
 - **El control de calidad lo corre el equipo** (compara la campaña con lo que el agente ya sabe; hasta 15 minutos). Decilo sin prometer cuándo: no empieza solo.
 
+## El tope por persona (decilo siempre, al arrancar)
+
+Después de `list_campaigns` y antes de proponer nada, decí el tope vigente en una o dos frases, prendido o apagado, con los números de `shared.native_person_cap` (`list_flows`), como dice `crear-un-flujo` («El tope por persona»). Las respuestas del agente en la campaña no cuentan para ese tope; sí cuentan los mensajes que le llegan a esa gente por los flujos (el carrito, el pago rechazado) y los masivos que se manden para la campaña. Si avisarle a la base va a ir por un masivo o un envío a un grupo, recordá que suma.
+
 ## Cómo se conversa
 
 Las reglas de `crear-un-flujo`: lenguaje de negocio, mensajes cortos, una o dos preguntas por mensaje con un valor propuesto, y si ya lo dijo, no lo preguntes.

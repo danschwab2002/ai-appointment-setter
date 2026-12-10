@@ -310,7 +310,7 @@ def test_the_flows_come_in_the_schema_format_with_their_provenance() -> None:
     assert {gap["code"] for gap in body["gaps"]} >= {"env_value_unversioned"}
     assert body["data"]["events_without_flow"][0]["event_type"] == "PURCHASE_BILLET_PRINTED"
     assert body["data"]["shared"]["gate"] is None
-    assert body["data"]["shared"]["per_person_cap"]["value"] == "sin_tope"
+    assert body["data"]["shared"]["legacy_person_cap"]["value"] == "sin_tope"
 
 
 def test_one_flow_unknown_flow_and_invalid_key() -> None:
