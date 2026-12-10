@@ -1,0 +1,11 @@
+Copia de solo lectura de danschwab2002/setter-instancia-att1 en el commit 523da173f32a76dc1e49bf7c8db8125000f9dc57
+(head de la rama feat/claude-att1-oferta-de-prueba, sin mergear), bajada por la API de GitHub el 2026-12-10 (UTC) para
+la prueba de equivalencia de la capa de ofertas sumadas (G1-06 E3, instance-offer-additions-v1).
+
+Archivo sin tocar:
+- instancia.toml: sha256 db578538fea6... Es el manifiesto de ../att1-85a2d1f-20261203/instancia.toml (main del 2026-12-03,
+  el padre de este commit) con un solo cambio: la oferta de prueba si2c5i2i al final de [[hotmart.ofertas]]
+  (site metodoraizana, landing_id prueba-lanzamiento). Nada mas difiere entre los dos archivos.
+
+El mapa de E3 nombraba este commit como 6bc884c; la rama en GitHub tiene 523da17 con el mismo cambio (la rama se
+reescribio). Sin la carpeta conocimiento/: las pruebas solo leen el manifiesto.

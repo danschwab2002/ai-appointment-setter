@@ -228,7 +228,7 @@ def _json_binding(config: CommercialAllyConfig) -> dict[str, object]:
     payload: dict[str, object] = {
         name: getattr(config, name)
         for name in config.__dataclass_fields__
-        if name not in {"additional_offer_codes", "additional_offer_landings"}
+        if name not in {"additional_offer_codes", "additional_offer_landings", "overlay"}
     }
     payload["product_price"] = str(config.product_price)
     return payload

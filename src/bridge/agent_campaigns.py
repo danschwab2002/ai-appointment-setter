@@ -574,6 +574,9 @@ class CampaignContext:
     # 4.8: AGENT_CAMPAIGN_PHASES_ENABLED. Sin el, una campana con fases o bloque minimo
     # no se valida, no se guarda y no se sirve (D-48.1).
     phases_enabled: bool = False
+    # G1-06 E3 (instance-offer-additions-v1): la capa de ofertas sumadas, solo con
+    # AGENT_OFFER_ADDITIONS_ENABLED. None (el default): las ofertas del manifiesto.
+    offer_overlay: Any = None
 
     @property
     def product_names(self) -> dict[str, str]:
@@ -634,6 +637,69 @@ def declared_offers(manifest: InstanceManifest) -> tuple[Any, ...]:
         if product.commerce is not None:
             offers.extend(product.commerce.offers)
     return tuple(offers)
+
+
+@dataclass(frozen=True)
+class AddedOffer:
+    """Una oferta sumada publicada, con la forma que leen las campanas (``code``, ``landing_id``)."""
+
+    code: str
+    site: str
+    landing_id: str
+    default: bool = False
+
+
+def _product_funnel(manifest: InstanceManifest, product: str | None) -> str | None:
+    """El ``funnel_ref`` del producto de ``offer_codes_of_product`` (misma resolucion)."""
+
+    if product is None or not manifest.products:
+        return manifest.funnel_ref
+    for item in manifest.products:
+        if item.key == product:
+            return manifest.funnel_ref if item.commerce is None else item.commerce.funnel_ref
+    return None
+
+
+def _funnels(manifest: InstanceManifest) -> tuple[str, ...]:
+    out = [manifest.funnel_ref]
+    for item in manifest.products:
+        if item.commerce is not None and item.commerce.funnel_ref not in out:
+            out.append(item.commerce.funnel_ref)
+    return tuple(out)
+
+
+def effective_offers(manifest: InstanceManifest, overlay: Any) -> tuple[Any, ...]:
+    """Las declaradas y, con la capa (G1-06 E3), las sumadas publicadas al final.
+
+    Sin capa, ``declared_offers(manifest)`` tal cual. Una sumada nunca es la por
+    defecto y la capa no trae ninguna que el manifiesto declare.
+    """
+
+    declared = declared_offers(manifest)
+    if overlay is None:
+        return declared
+    seen = {offer.code for offer in declared}
+    added: list[AddedOffer] = []
+    for funnel in _funnels(manifest):
+        for landing in overlay.landings(funnel):
+            if landing.offer_code in seen:
+                continue
+            seen.add(landing.offer_code)
+            added.append(AddedOffer(code=landing.offer_code, site=landing.site, landing_id=landing.landing_id))
+    return (*declared, *added)
+
+
+def effective_offer_codes_of_product(manifest: InstanceManifest, overlay: Any,
+                                     product: str | None) -> frozenset[str] | None:
+    """``manifest.offer_codes_of_product`` mas, con la capa, las sumadas de ese producto."""
+
+    codes = manifest.offer_codes_of_product(product)
+    if codes is None or overlay is None:
+        return codes
+    funnel = _product_funnel(manifest, product)
+    if funnel is None:
+        return codes
+    return codes | frozenset(overlay.codes(funnel))
 
 
 def default_offer_codes(manifest: InstanceManifest) -> frozenset[str]:
@@ -706,7 +772,8 @@ def instance_blocks(draft: Mapping[str, Any], *, context: CampaignContext, now: 
             # de la campana (el principal, o el de oferta.producto). Si esta activa en
             # Hotmart y en el catalogo de la base no lo ve este camino: lo dice la
             # reserva (blocked_campaign_offer, y se deriva).
-            codes = manifest.offer_codes_of_product(loaded.knowledge.offer.product)
+            codes = effective_offer_codes_of_product(manifest, context.offer_overlay,
+                                                     loaded.knowledge.offer.product)
             if not context.offer_link_enabled:
                 blocks.append(_finding("campaign_offer_link_disabled", "oferta.codigo_oferta"))
             if codes is None or offer_code not in codes:
@@ -735,7 +802,7 @@ def _offer_findings(loaded: LoadedSegment, *, context: CampaignContext, field: s
     code = offer.offer_code
     if code is None:
         return
-    codes = manifest.offer_codes_of_product(offer.product)
+    codes = effective_offer_codes_of_product(manifest, context.offer_overlay, offer.product)
     if not context.offer_link_enabled:
         blocks.append(_finding("campaign_offer_link_disabled", f"{field}.codigo_oferta"))
     if codes is None or code not in codes:
@@ -1063,7 +1130,8 @@ class LiveSegmentCatalog:
                 logger.warning("agent_campaign_entry_skipped key=%s reason=offer_taken", item.key)
                 code = None
             served.append((label, code))
-        entries = agent_campaign_entries(served, declared_offers(self._context.manifest))
+        entries = agent_campaign_entries(
+            served, effective_offers(self._context.manifest, self._context.offer_overlay))
         self._label_ae = tuple(segments)
         self._label_ae_labelers = labelers
         self._entry_campaigns_ae = entries

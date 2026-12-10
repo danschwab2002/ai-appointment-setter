@@ -1,6 +1,6 @@
 # instance-offer-additions-v1
 
-Versión 1.0.0. Encargo E-684 (G1-06 E2 del plan de ofertas sumadas por el AE).
+Versión 1.1.0. Encargos E-684 (G1-06 E2, el almacén y la propuesta) y E-685 (G1-06 E3, la capa en el bridge, §8) del plan de ofertas sumadas por el AE.
 
 ## 1. Qué es
 
@@ -8,7 +8,7 @@ Es el almacén y la propuesta de una **oferta nueva de Hotmart** para un product
 
 **Esa página es del encargo E4 y todavía no existe: hasta entonces el link del botón da 404.**
 
-En esta versión todavía no lee la tabla nada que cobre o mande: ni `commercial_ally.py`, ni `accepted_offer_codes`, ni `/ready`. `resolve_commercial_ally_runtime_binding_v2` existe y no tiene llamador.
+Desde la 1.1.0, con el flag prendido, el bridge lee las sumadas publicadas con `resolve_commercial_ally_runtime_binding_v2` y las suma a las ofertas que acepta (§8). Con el flag apagado nada lee la tabla.
 
 ## 2. El flag
 
@@ -144,3 +144,48 @@ Viven en el plugin `automation-expert-change` 0.19.0:
 - `list_offers`
 
 El AE no tiene herramienta para sumar, descartar ni retirar una oferta.
+
+## 8. La capa en el bridge (1.1.0, E-685)
+
+Solo con `AGENT_OFFER_ADDITIONS_ENABLED` (el mismo flag de §2). Apagado, el bridge lee el binding con la v1 de siempre y `CommercialAllyConfig` no lleva capa: el comportamiento es el de antes, byte a byte. Por eso, con el flag apagado y una sumada publicada en la base, la fila ya no coincide con el manifiesto y `/ready` da 503 `commercial_ally_binding_unavailable`, como cualquier diferencia entre la base y el manifiesto.
+
+### La regla
+
+El binding de la base es el que arma el manifiesto más las sumadas publicadas, al final y en el orden en que se aprobaron. Una sumada cuyo código el manifiesto ya declara está **absorbida**: el bridge la ignora. Si el manifiesto la declara al final y en el mismo orden, lo esperado no cambia; si la declara en otro lugar o con otra landing, la comparación falla y `/ready` da 503.
+
+### La lectura
+
+`SupabaseClient.resolve_commercial_ally_runtime_binding_v2(config)`, por cada producto de la instancia:
+
+1. llama a la RPC v2 con el `tenant_ref`, el `funnel_ref` y el `binding_version` del producto;
+2. arma lo esperado: el binding del manifiesto sin la capa, más las sumadas no absorbidas al final de `additional_offer_codes` y `additional_offer_landings`;
+3. lo compara campo por campo con la fila, igual que la v1 (`resolved != expected`);
+4. si coincide, devuelve la fila y esas sumadas, y el bridge las deja en la capa.
+
+Los errores son los de la v1: `commercial_ally_runtime_binding_resolve_not_active`, `_invalid_shape`, `_invalid_json`, `_invalid_row` (también para una sumada con otra forma o un código repetido) y `_config_drift`. Si la lectura falla o no coincide, la capa queda como estaba.
+
+### La capa
+
+`OfferOverlay` (`bridge/commercial_ally.py`) es un objeto compartido con, por `funnel_ref`, las landings de las sumadas no absorbidas. `CommercialAllyConfig` tiene el campo `overlay` (por defecto `None`) con `compare=False` y `repr=False`: no entra en la comparación con la base, en el hash ni en el log, y no se lee de ningún manifiesto ni fila. Con el flag, `create_app` cuelga la misma capa del binding principal y de cada producto de `[[productos]]` antes de que nada lea la configuración.
+
+`accepted_offer_codes` devuelve `(offer_code, *additional_offer_codes, *overlay.codes(funnel_ref))`. Por esa propiedad pasan la admisión del webhook de Hotmart (carrito, cancelación, boleto), la ruta por producto (`for_hotmart`), las ofertas huérfanas y el destinatario del despacho.
+
+`offer_landings` y `offer_landing()` **no** suman la capa: un formulario en la landing de una sumada sigue dando `422 ghl_landing_unknown`. Las sumadas no tienen formulario.
+
+### Cuándo se refresca
+
+- Al arrancar, antes de los workers. Si la base no contesta, la capa queda vacía (lo del manifiesto) y se reintenta. Con la proyección de Slack, el arranque además exige la lectura, como con la v1.
+- En cada `/ready`, con la misma lectura que decide el 503. Con el flag, `/ready` suma `"offer_additions": "sumadas:<n>"`.
+- Cada 60 segundos.
+- En el acto, con `app.state.offer_overlay_refresher.refresh()`. Lo llama la página de aprobación (E4) después de publicar o retirar.
+
+### Campañas del AE
+
+Con el flag, `CampaignContext.offer_overlay` lleva la capa:
+
+- `effective_offer_codes_of_product(manifest, overlay, producto)` reemplaza a `manifest.offer_codes_of_product` en la validación de la oferta de una campaña. Así `campaign_offer_unknown` deja pasar una sumada del producto.
+- `effective_offers(manifest, overlay)` reemplaza a `declared_offers` en la entrada por oferta (`agent_campaign_entries`). La entrada reconoce la sumada y su landing.
+
+Una sumada nunca es la oferta por defecto. Los segmentos del manifiesto (`[[campanas]]`) no cambian: tienen que declarar la oferta en el repo.
+
+La guarda de precio tampoco cambia. No suma el precio de una sumada fuera de una campaña que lo traiga.

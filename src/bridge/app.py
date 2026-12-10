@@ -81,7 +81,8 @@ from bridge.followup_discount import (
     ConversationFollowupSweeper,
 )
 from bridge.reactivation import ConversationReactivationSweeper
-from bridge.commercial_ally import CommercialAllyConfig, JOHANNA_COMMERCIAL_ALLY
+from bridge.commercial_ally import CommercialAllyConfig, JOHANNA_COMMERCIAL_ALLY, OfferOverlay
+from bridge import offer_overlay as offer_overlay_module
 from bridge.commercial_knowledge import CommercialKnowledge
 from bridge.segment_knowledge import (
     SEGMENT_CONTEXT_KEY,
@@ -5789,6 +5790,19 @@ def create_app(
     meta_enforcement_transport: httpx.AsyncBaseTransport | None = None,
 ) -> FastAPI:
     configure_bridge_event_log()  # los info revisados, al log (E-084)
+    # G1-06 E3 (instance-offer-additions-v1): con AGENT_OFFER_ADDITIONS_ENABLED,
+    # la capa de ofertas sumadas va colgada del binding principal (y de cada
+    # producto, ProductRoutes.build) antes de que nada lea la config. Apagado,
+    # la config es la de siempre (overlay=None) y nada lee la capa.
+    offer_overlay: OfferOverlay | None = None
+    if settings.agent_offer_additions_enabled:
+        offer_overlay = OfferOverlay()
+        settings = dataclass_replace(
+            settings,
+            commercial_ally_config=dataclass_replace(
+                settings.commercial_ally_config, overlay=offer_overlay
+            ),
+        )
     boolean_fields = [
         field
         for field in dataclass_fields(settings)
@@ -5974,6 +5988,7 @@ def create_app(
             manifest_catalog=settings.agent_segment_catalog,
             offer_link_enabled=settings.agent_campaign_offer_link_enabled,
             phases_enabled=settings.agent_campaign_phases_enabled,
+            offer_overlay=offer_overlay,
             reserved_macros=frozenset(
                 macro
                 for macro in (
@@ -6900,6 +6915,17 @@ def create_app(
         shared_supabase = SupabaseClient(
             base_url=settings.supabase_base_url,
             service_role_key=settings.supabase_service_role_key,
+        )
+    # G1-06 E3: con la capa, el binding se lee con la v2 (binding + sumadas en
+    # una lectura) en el arranque, en /ready, cada 60 s y cuando la pagina de
+    # aprobacion lo pida (app.state.offer_overlay_refresher.refresh()).
+    offer_overlay_refresher: offer_overlay_module.OfferOverlayRefresher | None = None
+    if offer_overlay is not None and portable_runtime and shared_supabase is not None:
+        overlay_supabase = shared_supabase
+        offer_overlay_refresher = offer_overlay_module.OfferOverlayRefresher(
+            overlay=offer_overlay,
+            configs=lambda: tuple(route.config for route in commercial_ally_routes),
+            resolve=overlay_supabase.resolve_commercial_ally_runtime_binding_v2,
         )
     # E-565 (hotmart-unknown-offers-v1): el registro de las ofertas huerfanas de
     # Hotmart, desde los tres puntos de entrada (contrato §2). Apagado, None:
@@ -8163,6 +8189,11 @@ def create_app(
             if agent_pause_live is not None:
                 # Lo mismo con las pausas del agente: sin lectura, ninguna.
                 await agent_pause_live.start()
+            if offer_overlay_refresher is not None:
+                # G1-06 E3: la primera lectura de la capa, antes de los workers.
+                # Si la base no contesta, la capa queda vacia (lo del manifiesto)
+                # y reintenta a los 60 s.
+                await offer_overlay_refresher.start()
             if meta_enforcement_live is not None:
                 # F1: la primera lectura de los frenos, antes de los workers que
                 # mandan. Sin lectura no hay freno conocido (D-F1.6).
@@ -8203,10 +8234,13 @@ def create_app(
             if slack_projection_worker is not None:
                 if portable_runtime:
                     assert shared_supabase is not None
-                    for route in commercial_ally_routes:
-                        await shared_supabase.resolve_commercial_ally_runtime_binding(
-                            route.config
-                        )
+                    if offer_overlay_refresher is not None:
+                        await offer_overlay_refresher.check()
+                    else:
+                        for route in commercial_ally_routes:
+                            await shared_supabase.resolve_commercial_ally_runtime_binding(
+                                route.config
+                            )
                 await slack_projection_worker.start()
             if slack_handoff_projection_worker is not None:
                 await slack_handoff_projection_worker.start()
@@ -8279,6 +8313,7 @@ def create_app(
                 ("resolution", resolution_worker),
                 ("agent_campaigns", agent_campaign_live),
                 ("agent_global_pause", agent_pause_live),
+                ("offer_overlay", offer_overlay_refresher),
                 ("temporary_instruction", temporary_instruction_live),
                 ("keyword_rules", keyword_rule_live),
                 ("live_knowledge", live_knowledge_source),
@@ -8309,6 +8344,9 @@ def create_app(
     app.state.flow_engine = flow_engine_runtime
     # Z1 3.9: las reglas de palabra clave (None sin KEYWORD_RULES_ENABLED).
     app.state.keyword_rules = keyword_rule_live
+    # G1-06 E3: el refresco inmediato de la capa (lo llama la pagina de E4 al
+    # publicar o retirar). None con el flag apagado.
+    app.state.offer_overlay_refresher = offer_overlay_refresher
     app.state.flow_engine_divergence_notifier = flow_engine_divergence_notifier
     app.state.flow_engine_rejection_notifier = flow_engine_rejection_notifier
     app.state.hotmart_abandonment_timer_worker = hotmart_abandonment_timer_worker
@@ -13445,9 +13483,19 @@ def create_app(
                 )
             for route in commercial_ally_routes:
                 try:
-                    await shared_supabase.resolve_commercial_ally_runtime_binding(
-                        route.config
-                    )
+                    if offer_overlay_refresher is not None:
+                        _, added = (
+                            await shared_supabase.resolve_commercial_ally_runtime_binding_v2(
+                                route.config
+                            )
+                        )
+                        offer_overlay_refresher.overlay.replace(
+                            route.config.funnel_ref, added
+                        )
+                    else:
+                        await shared_supabase.resolve_commercial_ally_runtime_binding(
+                            route.config
+                        )
                 except Exception as exc:
                     logger.warning(
                         "commercial_ally_binding_check_failed error_type=%s funnel_ref=%s",
@@ -13461,6 +13509,11 @@ def create_app(
             commercial_ally_readiness = {
                 "commercial_ally_binding": "active",
             }
+            if offer_overlay_refresher is not None:
+                # G1-06 E3, solo con el flag: cuantas sumadas suma la capa.
+                commercial_ally_readiness["offer_additions"] = (
+                    f"sumadas:{offer_overlay_refresher.count()}"
+                )
             if len(commercial_ally_routes) > 1:
                 # Solo con varios productos: con uno, /ready no cambia.
                 commercial_ally_readiness["commercial_ally_bindings"] = str(
