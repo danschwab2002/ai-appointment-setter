@@ -3299,6 +3299,45 @@ class ChatwootClient:
                 messages_limit=messages_limit,
             )
 
+    async def pending_inbound_turn(
+        self,
+        *,
+        conversation_id: int,
+        expected_inbox_id: int,
+        allow_any_scoped_sender: bool = False,
+        now_epoch: float | None = None,
+    ) -> StalledChatwootConversation | None:
+        """El entrante pendiente de una conversacion, como lo admitiria el monitor de trabadas.
+
+        handoff-return-to-agent-v1 (E-681): cuando una derivacion sin atender
+        vuelve al agente, el turno pendiente entra a la bandeja durable con la
+        MISMA identidad (``stalled-chatwoot:<conversacion>:<mensaje>``) y el
+        MISMO payload que armaria ``list_stalled_conversations``: si el monitor
+        tambien lo ve, la bandeja da la entrega por repetida y el agente no
+        contesta dos veces. Lee el detalle y los mensajes como el monitor (los
+        ultimos 20) y aplica el mismo criterio, sin la espera minima y con la
+        ventana de 24 h de WhatsApp como edad maxima. None si no hay un
+        entrante que contestar (por ejemplo, si la etiqueta de pausa sigue).
+        """
+        entry = await self.get_conversation_with_messages(
+            conversation_id=conversation_id,
+            expected_inbox_id=expected_inbox_id,
+            messages_limit=20,
+        )
+        details = dict(entry["conversation"])  # type: ignore[arg-type]
+        details["messages"] = entry["messages"]
+        observed_at = time.time() if now_epoch is None else now_epoch
+        if not math.isfinite(observed_at):
+            raise ValueError("invalid pending inbound clock")
+        return self._stalled_conversation_candidate(
+            details,
+            expected_inbox_id=expected_inbox_id,
+            stale_after_seconds=0,
+            max_age_seconds=86_400,
+            allow_any_scoped_sender=allow_any_scoped_sender,
+            now_epoch=observed_at,
+        )
+
     async def _conversation_with_messages(
         self,
         client: httpx.AsyncClient,
