@@ -154,7 +154,9 @@ if (JSON.stringify(names.slice(position + 1)) !== JSON.stringify(['2026110300130
     // Las listas para ir a buscar de la exportacion (20261203100000, contact-export-v1.1).
     '20261203100000_contact_export_recover_lists_v1.sql',
     // La oferta que suma el AE (20261210100000, instance-offer-additions-v1).
-    '20261210100000_instance_offer_additions_v1.sql', '20261210200000_instance_offer_publish_v1.sql'])) {
+    '20261210100000_instance_offer_additions_v1.sql', '20261210200000_instance_offer_publish_v1.sql',
+    // El tope por persona cuenta el masivo y no frena el registro (20261211100000, G1-16).
+    '20261211100000_person_cap_bulk_and_registration_v1.sql'])) {
   fail(`despues de ${MIGRATION} va solo la de la etiqueta de un segmento`, names.slice(position + 1));
 }
 const apply = async (file) => db.exec(readFileSync(file, 'utf8').replace(

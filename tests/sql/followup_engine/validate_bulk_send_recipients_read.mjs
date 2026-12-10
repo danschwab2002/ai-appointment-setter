@@ -42,7 +42,10 @@ const names = readdirSync(join(root, 'supabase/migrations')).filter((n) => n.end
 const position = names.indexOf(MIGRATION);
 if (position < 0) fail(`falta la migracion ${MIGRATION}`);
 // A quien va el masivo (bulk-send-audience-v1): suma una columna a la vista, no toca el registro por persona.
-const KNOWN_LATER = ['20261201000100_bulk_send_audience_v1.sql', '20261203100000_contact_export_recover_lists_v1.sql'];
+const KNOWN_LATER = ['20261201000100_bulk_send_audience_v1.sql', '20261203100000_contact_export_recover_lists_v1.sql',
+  // G1-16 (20261211100000): suma read_bulk_send_person_cap_v1 y un indice por la huella; no cambia las tablas
+  // ni las funciones que se prueban aca.
+  '20261211100000_person_cap_bulk_and_registration_v1.sql'];
 for (const name of names.slice(position + 1)) {
   if (!KNOWN_LATER.includes(name) && readFileSync(join(root, 'supabase/migrations', name), 'utf8').includes('bulk_')) {
     fail(`${name} toca el masivo: revisar esta prueba`);

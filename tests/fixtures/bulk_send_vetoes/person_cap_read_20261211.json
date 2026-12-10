@@ -1,0 +1,25 @@
+{
+  "_origen": "validate_person_cap_bulk_and_registration.mjs (PGlite, la migracion 20261211100000); no editar a mano",
+  "tanda": {
+    "ok": true,
+    "at_cap": [
+      0
+    ],
+    "checked": 3,
+    "max_sends": 2,
+    "window_hours": 120
+  },
+  "todas": {
+    "ok": true,
+    "at_cap": [
+      0
+    ],
+    "checked": 3,
+    "max_sends": 2,
+    "window_hours": 120
+  },
+  "rechazo": {
+    "code": "22023",
+    "message": "invalid_bulk_send_person_cap"
+  }
+}

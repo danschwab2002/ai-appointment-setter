@@ -506,7 +506,8 @@ def test_supabase_acl_inventory_is_exhaustive_and_allowlisted() -> None:
     # pagina es de flow_change_approver).
     # 20261210100000 (la oferta que suma el AE, instance-offer-additions-v1) suma la lectura v2 del binding (las
     # cuatro del AE son de automation_expert_change).
-    assert len(allowlisted) == 279
+    assert len(allowlisted) == 280
+    assert "read_bulk_send_person_cap_v1(jsonb, uuid, integer[], jsonb, timestamp with time zone)" in allowlisted
     assert "resolve_commercial_ally_runtime_binding_v2(text, text, integer)" in allowlisted
     assert ("read_contact_export_recover_v1(jsonb, text, timestamp with time zone, timestamp with time zone, integer)"
             in allowlisted)
@@ -2800,16 +2801,31 @@ def test_instance_offer_additions_fingerprint() -> None:
     assert "nothas_function_privilege('service_role',oid,'EXECUTE')" in compact
 
 
-def test_instance_offer_publish_fingerprint_is_last() -> None:
+def test_instance_offer_publish_fingerprint() -> None:
     sql = INVENTORY.read_text(encoding="utf-8")
     # La fila de 20261210200000 (instance-offer-additions-v1 1.2.0): la escritura del script como funcion interna
     # de nadie y las cuatro de la pagina sin execute para la API ni para service_role.
-    row = sql.split("'20261210200000'", 1)[1].split("select\n    version,", 1)[0]
+    row = sql.split("'20261210200000'", 1)[1].split("'20261211100000'", 1)[0].rsplit("union all", 1)[0]
     compact = re.sub(r"\s+", "", re.sub(r"--[^\n]*", "", row))
 
-    assert compact.endswith(",1,'instance_offer_publish')")
+    assert compact.endswith(",1,'instance_offer_publish'")
     assert "to_regprocedure('public._append_instance_offers(jsonb,text)')" in compact
     assert "approver_publish_instance_offer_v1(jsonb,text,uuid,text,jsonb)" in compact
     assert "approver_discard_instance_offer_v1(jsonb,text,uuid,text)" in compact
     assert "approver_retire_instance_offer_v1(jsonb,text,uuid,text,jsonb)" in compact
     assert "nothas_function_privilege('service_role',oid,'EXECUTE')" in compact
+
+
+def test_person_cap_bulk_and_registration_fingerprint_is_last() -> None:
+    sql = INVENTORY.read_text(encoding="utf-8")
+    # La fila de 20261211100000 (G1-16): la autorizacion nativa con la marca, las dos auxiliares de nadie y la
+    # lectura del masivo solo de service_role.
+    row = sql.split("'20261211100000'", 1)[1].split("select\n    version,", 1)[0]
+    compact = re.sub(r"\s+", "", re.sub(r"--[^\n]*", "", row))
+
+    assert compact.endswith(",1,'person_cap_bulk_and_registration')")
+    assert "position('person_cap_bulk_and_registration'inpg_get_functiondef(oid))>0" in compact
+    assert "_person_cap_phone_fingerprints(text)" in compact
+    assert "_person_cap_recent_v1(text,uuid,text,text,timestamptz,uuid)" in compact
+    assert "read_bulk_send_person_cap_v1(jsonb,uuid,integer[],jsonb,timestamptz)" in compact
+    assert "has_function_privilege('service_role',oid,'EXECUTE')" in compact

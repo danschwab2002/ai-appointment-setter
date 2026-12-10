@@ -247,6 +247,8 @@ def test_it_is_one_transaction_and_comes_before_the_bridge_reads() -> None:
         # La oferta que suma el AE (20261210100000, instance-offer-additions-v1).
         "20261210100000_instance_offer_additions_v1.sql",
         "20261210200000_instance_offer_publish_v1.sql",
+        # El tope por persona cuenta el masivo y no frena el registro (20261211100000, G1-16).
+        "20261211100000_person_cap_bulk_and_registration_v1.sql",
     ]
     later = (MIGRATIONS / names[position + 1]).read_text(encoding="utf-8")
     assert "create or replace" not in later.lower()

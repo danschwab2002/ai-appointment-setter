@@ -88,7 +88,9 @@ const ONLY_CALLS = new Set(['20261108004100_flow_change_publish_native_version_g
     // Las listas para ir a buscar de la exportacion (20261203100000, contact-export-v1.1).
     '20261203100000_contact_export_recover_lists_v1.sql',
     // La oferta que suma el AE (20261210100000, instance-offer-additions-v1).
-    '20261210100000_instance_offer_additions_v1.sql', '20261210200000_instance_offer_publish_v1.sql']);
+    '20261210100000_instance_offer_additions_v1.sql', '20261210200000_instance_offer_publish_v1.sql',
+    // El tope por persona cuenta el masivo y no frena el registro (20261211100000, G1-16).
+    '20261211100000_person_cap_bulk_and_registration_v1.sql']);
 for (const name of names.slice(position + 1).filter((candidate) => !ONLY_CALLS.has(candidate))) {
   if (readFileSync(join(root, 'supabase/migrations', name), 'utf8').includes('_flow_engine_native_unsupported')) {
     fail(`${name} toca _flow_engine_native_unsupported: revisar esta prueba`);

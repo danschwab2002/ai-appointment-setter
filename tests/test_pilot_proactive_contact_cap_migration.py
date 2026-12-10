@@ -255,6 +255,8 @@ def test_migration_comes_right_after_the_sck_one_and_creates_no_function() -> No
         "20261210100000",
         # Aprobar la oferta desde la pagina (20261210200000, instance-offer-additions-v1 1.2.0).
         "20261210200000",
+        # El tope por persona cuenta el masivo y no frena el registro (20261211100000, G1-16).
+        "20261211100000",
     ]
 
     sql = _sql()
