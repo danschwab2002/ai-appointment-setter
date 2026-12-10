@@ -601,6 +601,8 @@ class BulkSend:
     clock: Callable[[], datetime]
     purge_every: timedelta = PURGE_EVERY
     warmup: BulkSendWarmup | None = None
+    # G1-16: el tope por persona que respeta el masivo (el del nativo), o None sin su flag.
+    person_cap: PersonCapLimits | None = None
     _purge_task: asyncio.Task[None] | None = None
     _warmup_task: asyncio.Task[None] | None = None
     _stopping: asyncio.Event | None = None
@@ -667,7 +669,11 @@ class BulkSend:
                 "bulk_send_instance_key": self.config.instance_key,
                 "bulk_send_purge": self.last_purge,
                 # F2: el tope de hoy del numero (``att1=1000``, ``att1=hoy_no:espaciado``) o ``disabled``.
-                "bulk_send_warmup": self.warmup.readiness() if self.warmup is not None else "disabled"}
+                "bulk_send_warmup": self.warmup.readiness() if self.warmup is not None else "disabled",
+                # G1-16: «4/120h» (cuantos mensajes por persona en cuantas horas) o ``disabled``.
+                "bulk_send_person_cap": (
+                    f"{self.person_cap.as_json()['max_sends']}/{self.person_cap.as_json()['window_hours']}h"
+                    if self.person_cap is not None else "disabled")}
 
 
 def person_cap_view(reader: PersonCapReader, cap: PersonCapLimits
@@ -812,7 +818,8 @@ def build_bulk_send(*, enabled: bool, environ: Mapping[str, str] | None, supabas
     logger.info("bulk_send_enabled instance=%s numbers=%s warmup=%s person_cap=%s", config.instance_key,
                 ",".join(sorted(numbers)), "on" if warmup is not None else "off",
                 "on" if person_cap is not None else "off")
-    return BulkSend(worker=worker, store=store, page=page, config=config, clock=now, warmup=warmup)
+    return BulkSend(worker=worker, store=store, page=page, config=config, clock=now, warmup=warmup,
+                    person_cap=person_cap)
 
 
 __all__ = [

@@ -36,6 +36,7 @@ from test_bulk_send_worker import (
 )
 
 import bridge.app as app_module
+from bridge.app import Settings
 from bridge.bulk_send_vetoes import (
     PERSON_CAP_REASON,
     BulkVetoesRejected,
@@ -255,3 +256,48 @@ def test_the_app_hands_the_native_cap_to_the_bulk_send_only_with_the_flag() -> N
     assert "person_cap=native_person_cap(settings)" in call
     off = type("S", (), {"flow_engine_native_person_cap_enabled": False})()
     assert app_module.native_person_cap(off) is None  # type: ignore[arg-type]
+
+
+def test_the_built_bulk_send_reports_the_cap_in_ready(tmp_path: Path) -> None:
+    from test_bulk_send_wiring import _build
+
+    on = _build(tmp_path, person_cap=NativePersonCap(max_sends=4, window_hours=120))
+    off = _build(tmp_path)
+    assert on is not None and off is not None
+    assert on.readiness()["bulk_send_person_cap"] == "4/120h"
+    assert off.readiness()["bulk_send_person_cap"] == "disabled"
+
+
+# --- la lectura del AE ---------------------------------------------------------------------------
+
+
+def _flows(**overrides: Any) -> dict[str, Any]:
+    from test_automation_expert_read import _INSTANCE, _settings
+
+    from bridge import automation_expert_read as reader
+
+    raw = json.loads((ROOT / "tests/fixtures/automation_expert/rpc_flows_att1.json").read_text("utf-8"))["result"]
+    data, _ = reader.build_flows(raw, instance=_INSTANCE, settings=_settings(**overrides))
+    return data["shared"]
+
+
+def test_the_ae_reads_the_native_cap_with_what_counts_and_what_does_not() -> None:
+    cap = _flows(native_person_cap_enabled=True, native_person_cap_max_sends=4,
+                 native_person_cap_window_hours=120)["native_person_cap"]
+    assert (cap["status"], cap["max_sends"], cap["window_hours"]) == ("on", 4, 120)
+    assert "el masivo (enviado o dudoso)" in cap["cuenta"]
+    assert "la confirmacion y los recordatorios de un registro a un evento" in cap["no_cuenta"]
+    assert cap["provenance"] == {"from": "env", "ref": "FLOW_ENGINE_NATIVE_PERSON_CAP_ENABLED"}
+    off = _flows()["native_person_cap"]
+    assert (off["status"], off["max_sends"], off["window_hours"]) == ("off", None, None)
+
+
+def test_the_ae_settings_come_from_the_bridge_settings() -> None:
+    from bridge.automation_expert_read import flow_settings_from
+
+    source = (ROOT / "src/bridge/automation_expert_read.py").read_text("utf-8")
+    body = source.split("def flow_settings_from(", 1)[1]
+    for name in ("flow_engine_native_person_cap_enabled", "flow_engine_native_person_cap_max_sends",
+                 "flow_engine_native_person_cap_window_hours"):
+        assert name in body and name in Settings.__dataclass_fields__  # type: ignore[attr-defined]
+    assert callable(flow_settings_from)

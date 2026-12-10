@@ -757,7 +757,7 @@ def _person_cap_html(cap: Mapping[str, Any]) -> str:
     at_cap, top, hours = _count(cap.get("at_cap")), _count(cap.get("max_sends")), _count(cap.get("window_hours"))
     if at_cap is None or top is None or hours is None:
         return ""
-    rule = (f"el tope por persona es {top} mensajes en {hours} horas, contando el masivo y los flujos, menos la "
+    rule = (f"el tope por persona es {top} {'mensaje' if top == 1 else 'mensajes'} en {hours} horas, contando el masivo y los flujos, menos la "
             "confirmación y los recordatorios de un registro")
     if not at_cap:
         return f"<p>Nadie de las que van está en el tope por persona ({_esc(rule)}).</p>"

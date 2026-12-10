@@ -377,6 +377,11 @@ class FlowSettings:
     payment_slip_enabled: bool = False
     payment_slip_scope: ScopeRef | None = None
     payment_failure_own_scope: ScopeRef | None = None
+    # G1-16: el tope por persona del nativo (FLOW_ENGINE_NATIVE_PERSON_CAP_*), que cuenta el masivo y no el
+    # registro (20261211100000).
+    native_person_cap_enabled: bool = False
+    native_person_cap_max_sends: int = 4
+    native_person_cap_window_hours: int = 120
 
 
 @dataclass(frozen=True)
@@ -961,6 +966,8 @@ def build_flows(
                 "window_seconds": _int(cap.get("request_window_seconds")) if cap_configured else None,
                 "provenance": {"from": "database", "ref": "pilot_proactive_contact_caps"},
             },
+            # G1-16: el tope de los flujos nativos y del masivo. El de arriba es el del legado (D-H5-6).
+            "native_person_cap": _native_person_cap(settings),
             "test_settings": {
                 "coupon_test_phone_set": settings.coupon_test_phone_set,
                 "precheckout_test_phone_set": settings.precheckout_test_phone_set,
@@ -970,6 +977,24 @@ def build_flows(
         "local_date": raw.get("local_date"),
     }
     return data, _dedupe(gaps)
+
+
+def _native_person_cap(settings: FlowSettings) -> dict[str, object]:
+    """El tope por persona del nativo y del masivo (G1-16, 20261211100000): que cuenta y que no."""
+    on = settings.native_person_cap_enabled
+    return {
+        "esquema": "puerta.tope_por_persona_nativo",
+        "status": "on" if on else "off",
+        "max_sends": settings.native_person_cap_max_sends if on else None,
+        "window_hours": settings.native_person_cap_window_hours if on else None,
+        "cuenta": ["los toques de los flujos nativos", "el masivo (enviado o dudoso)"],
+        "no_cuenta": ["la confirmacion y los recordatorios de un registro a un evento",
+                      "las respuestas del agente", "el seguimiento de una conversacion",
+                      "los flujos del legado (tienen su tope)"],
+        "al_pasarlo": ("el toque nativo cierra sin salir (tope_por_persona) y el masivo no le manda a esa "
+                       "persona (veto:tope_por_persona); la confirmacion y el recordatorio salen igual"),
+        "provenance": {"from": "env", "ref": "FLOW_ENGINE_NATIVE_PERSON_CAP_ENABLED"},
+    }
 
 
 def _observed(observed: Mapping[str, object], flow_key: str) -> dict[str, object]:
@@ -2283,6 +2308,9 @@ def flow_settings_from(
         resume_enabled=bool(settings.conversation_resume_enabled),
         precheckout_test_phone_set=settings.precheckout_test_phone_e164 is not None,
         allowed_jid_set=settings.allowed_jid is not None,
+        native_person_cap_enabled=bool(getattr(settings, "flow_engine_native_person_cap_enabled", False)),
+        native_person_cap_max_sends=int(getattr(settings, "flow_engine_native_person_cap_max_sends", 4)),
+        native_person_cap_window_hours=int(getattr(settings, "flow_engine_native_person_cap_window_hours", 120)),
         payment_slip_enabled=bool(settings.portable_hotmart_payment_slip_enabled),
         payment_slip_scope=(
             ScopeRef(settings.pilot_payment_slip_scope_key, settings.pilot_payment_slip_scope_version)
