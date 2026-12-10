@@ -331,7 +331,9 @@ expected_service_role(signature) as (
         -- de flow_change_approver.
         ('public.read_contact_export_recover_v1(jsonb, text, timestamp with time zone, timestamp with time zone, integer)'),
         -- 20261210100000: la lectura v2 del binding con las ofertas sumadas por el AE (instance-offer-additions-v1).
-        ('public.resolve_commercial_ally_runtime_binding_v2(text, text, integer)')
+        ('public.resolve_commercial_ally_runtime_binding_v2(text, text, integer)'),
+        -- 20261211100000: las personas de un masivo que ya estan en el tope por persona (G1-16).
+        ('public.read_bulk_send_person_cap_v1(jsonb, uuid, integer[], jsonb, timestamp with time zone)')
 ),
 functions as (
     select

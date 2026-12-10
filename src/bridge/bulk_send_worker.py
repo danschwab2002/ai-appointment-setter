@@ -115,7 +115,10 @@ from bridge.bulk_send_prepare import (
 )
 from bridge.bulk_send_vetoes import (
     DEFAULT_AUDIENCE,
+    PERSON_CAP_REASON,
     BaseVetoReader,
+    PersonCapLimits,
+    PersonCapReader,
     VetoMember,
     build_list_vetoes,
     ignored_reasons_for,
@@ -652,9 +655,17 @@ class ChatwootBatchVetoSource:
         return out
 
 
-def batch_vetoes(*, base: BaseVetoReader, chatwoot: Any) -> BatchVetoes:
+def batch_vetoes(*, base: BaseVetoReader, chatwoot: Any, person_cap_reader: PersonCapReader | None = None,
+                 person_cap: PersonCapLimits | None = None) -> BatchVetoes:
     """Los vetos de una tanda con ``build_list_vetoes`` del encargo 4: la base (baja y compra, por la lista)
-    y Chatwoot por contacto, solo para las personas sin preparar, con la audiencia del envio."""
+    y Chatwoot por contacto, solo para las personas sin preparar, con la audiencia del envio.
+
+    Con ``person_cap`` (el tope del nativo, ``FLOW_ENGINE_NATIVE_PERSON_CAP_ENABLED``; G1-16), las que
+    quedan sin veto se miran contra el tope (``read_bulk_send_person_cap_v1``, preparadas incluidas): la que
+    ya recibio el maximo en la ventana sale ``tope_por_persona``. Es el ultimo motivo: no tapa a los otros.
+    Si la lectura falla, sube como cualquier veto (se reintenta la tanda y a la tercera se frena)."""
+    if (person_cap is None) != (person_cap_reader is None):
+        raise ValueError("person_cap and person_cap_reader go together")
 
     class _OnlyUnprepared:
         def __init__(self, phones: frozenset[str]) -> None:
@@ -675,7 +686,17 @@ def batch_vetoes(*, base: BaseVetoReader, chatwoot: Any) -> BatchVetoes:
             list_id=send.list_id, members=[VetoMember(position=m.position, phone=m.phone) for m in members],
             product_refs=send.product_refs, base=base, chatwoot=_OnlyUnprepared(unprepared),
             audience=send.audience)
-        return {int(e["position"]): str(e["reason"]) for e in result.exclusions}  # type: ignore[call-overload]
+        vetoed = {int(e["position"]): str(e["reason"]) for e in result.exclusions}  # type: ignore[call-overload]
+        if person_cap is not None and person_cap_reader is not None:
+            free = sorted(m.position for m in members if m.position not in vetoed)
+            if free:
+                reading = await person_cap_reader.person_cap(send_id=send.send_id, positions=free, cap=person_cap)
+                for position in sorted(reading.at_cap):
+                    vetoed[position] = PERSON_CAP_REASON
+                if reading.at_cap:
+                    logger.info("bulk_send_person_cap send=%s checked=%s at_cap=%s", send.send_id,
+                                reading.checked, len(reading.at_cap))
+        return vetoed
 
     return run
 
