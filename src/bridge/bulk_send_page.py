@@ -174,6 +174,8 @@ _AUDIENCE_COMPRADORAS = "compradoras"
 _AUDIENCE_COMPRADORAS_TEXT = ("Envío a compradoras: no se saltean quienes ya compraron el producto ni las que "
                               "tienen la etiqueta cliente. Sí quedan afuera las bajas, los bloqueados, quien "
                               "está conversando con el equipo y quien escribió en las últimas 6 horas.")
+# G1-16: el tope por persona se muestra solo antes de salir (despues, lo dice el reporte del envio).
+_PERSON_CAP_STATES = frozenset({"borrador", "confirmado", "preparando"})
 _BRAKE = {"a_mano": "lo frenó una persona", "lista_purgada": "se borraron los teléfonos de la lista"}
 # F2: un masivo que el motor freno al arrancar porque no entraba en el calentamiento del numero.
 _WARMUP_BRAKE = "calentamiento:"
@@ -592,7 +594,8 @@ def _invalid_form(send_id: str, csrf: str) -> str:
 def render_send(view: Mapping[str, Any], *, csrf: str, done: Mapping[str, str], template: Mapping[str, Any] | None,
                 image: ImageCheck | None, readings: Mapping[str, Mapping[str, Any] | None], sending: str,
                 campaign: str | None, report: Mapping[str, Any] | None, has_reviewer: bool,
-                now: datetime, warmup: Mapping[str, Any] | None = None) -> str:
+                now: datetime, warmup: Mapping[str, Any] | None = None,
+                person_cap: Mapping[str, Any] | None = None) -> str:
     """La vista previa de un masivo. Sin telefonos enteros: los ejemplos vienen enmascarados de la base."""
     send_id = str(view.get("send_id") or "")
     state = str(view.get("state") or "")
@@ -638,6 +641,8 @@ def render_send(view: Mapping[str, Any], *, csrf: str, done: Mapping[str, str], 
             excluded = _counts_text(lst.get("excluded_by_reason"), _EXCLUDED)
             if excluded:
                 body.append(f"<p>Quedaron afuera {members - eligible}: {_esc('; '.join(excluded))}.</p>")
+            if person_cap is not None:
+                body.append(_person_cap_html(person_cap))
         elif lst.get("state") == "purgada":
             body.append("<p>Los teléfonos de esta lista ya se borraron; quedan los conteos.</p>")
         else:
@@ -742,6 +747,23 @@ def render_send(view: Mapping[str, Any], *, csrf: str, done: Mapping[str, str], 
                "que no recibieron (CSV)</a></p>" if report.get("undelivered_count") else "")
             + "</div></section>")
     return "".join(parts)
+
+
+def _person_cap_html(cap: Mapping[str, Any]) -> str:
+    """El tope por persona (G1-16): cuantas de las que van ya estan en el tope. Solo informa."""
+    if cap.get("error"):
+        return ('<div class="notice notice--warn"><p>No se pudo leer el tope por persona. Al mandar se mira igual: '
+                "a quien esté en el tope no le llega.</p></div>")
+    at_cap, top, hours = _count(cap.get("at_cap")), _count(cap.get("max_sends")), _count(cap.get("window_hours"))
+    if at_cap is None or top is None or hours is None:
+        return ""
+    rule = (f"el tope por persona es {top} mensajes en {hours} horas, contando el masivo y los flujos, menos la "
+            "confirmación y los recordatorios de un registro")
+    if not at_cap:
+        return f"<p>Nadie de las que van está en el tope por persona ({_esc(rule)}).</p>"
+    people = "persona ya está" if at_cap == 1 else "personas ya están"
+    return (f'<div class="notice notice--warn"><p><strong>{at_cap}</strong> {people} en el tope ({_esc(rule)}): '
+            "si siguen así cuando salga el masivo, no les llega. Se vuelve a mirar al mandar cada tanda.</p></div>")
 
 
 def _warmup_html(warmup: Mapping[str, Any]) -> str:
@@ -857,6 +879,7 @@ def routes(*, chatwoot: Any, inbox_id: int, country_code: str | None, sending_ke
            image_probe: Callable[[str], Awaitable[ImageCheck]] | None = probe_image,
            max_upload_bytes: int = DEFAULT_MAX_BYTES,
            warmup: Callable[[Mapping[str, Any]], Awaitable[Mapping[str, Any]]] | None = None,
+           person_cap: Callable[[Mapping[str, Any]], Awaitable[Mapping[str, Any]]] | None = None,
            ) -> Callable[[FastAPI, PageTools], None]:
     """Las rutas, para ``register_flow_approval_routes(extra_routes=...)``. Se registran solo con
     ``BULK_SEND_ENABLED``.
@@ -871,6 +894,9 @@ def routes(*, chatwoot: Any, inbox_id: int, country_code: str | None, sending_ke
     etiqueta esta vigente; sin el, no se dice. ``image_probe``: baja la imagen; ``None`` no la baja.
     ``warmup``: el calentamiento del numero (``BulkSendWarmup.view_for``, F2); sin el (flag apagado) la
     pagina no lo muestra ni lo mira al confirmar.
+    ``person_cap``: cuantas de las que van ya estan en el tope por persona (``person_cap_view`` del cableado,
+    G1-16); solo antes de salir y solo se muestra: no frena confirmar (el motor las veta al mandar). Sin el
+    (``FLOW_ENGINE_NATIVE_PERSON_CAP_ENABLED`` apagado), la pagina no lo dice.
     """
     keys = tuple(dict.fromkeys((sending_key, *portfolio_keys)))
     image_cache: dict[str, tuple[float, ImageCheck]] = {}
@@ -951,6 +977,17 @@ def routes(*, chatwoot: Any, inbox_id: int, country_code: str | None, sending_ke
                 logger.warning("bulk_send_page warmup=unavailable error=%s", type(error).__name__)
                 return {"error": "unavailable"}
 
+        async def person_cap_of(view: Mapping[str, Any]) -> Mapping[str, Any] | None:
+            lst = view.get("list") if isinstance(view.get("list"), Mapping) else None
+            if (person_cap is None or lst is None or lst.get("state") != "revisada"
+                    or view.get("state") not in _PERSON_CAP_STATES):
+                return None
+            try:
+                return await person_cap(view)
+            except Exception as error:  # noqa: BLE001 - la pagina dice que no pudo leerlo; el motor lo mira igual
+                logger.warning("bulk_send_page person_cap=unavailable error=%s", type(error).__name__)
+                return {"error": "unavailable"}
+
         def not_found(title: str) -> Response:
             return _page(title, "No existe ese masivo en esta instancia.", 404)
 
@@ -978,7 +1015,8 @@ def routes(*, chatwoot: Any, inbox_id: int, country_code: str | None, sending_ke
                 view, csrf=csrf, done=_done_from_query(request, tools.config, secret),
                 template=await template_of(view), image=await image_of(view), readings=readings(),
                 sending=sending_key, campaign=campaign_of(view), report=await report_of(view),
-                has_reviewer=reviewer is not None, now=tools.now(), warmup=await warmup_of(view))
+                has_reviewer=reviewer is not None, now=tools.now(), warmup=await warmup_of(view),
+                person_cap=await person_cap_of(view))
             return HTMLResponse(_shell(TITLE, body, user=user, csrf=csrf, show_user_id=False))
 
         async def upload_gate(request: Request, send_id: str, title: str

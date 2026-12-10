@@ -12013,6 +12013,8 @@ def create_app(
             if meta_enforcement_live is not None
             else None
         ),
+        # G1-16: el masivo cuenta para el tope por persona del nativo y lo respeta (solo con su flag).
+        person_cap=native_person_cap(settings),
     )
     app.state.bulk_send = bulk_send
 

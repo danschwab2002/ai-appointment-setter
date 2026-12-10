@@ -89,6 +89,8 @@ from bridge.bulk_send_vetoes import (
     AUDIENCES,
     DEFAULT_AUDIENCE,
     ChatwootVetoReader,
+    PersonCapLimits,
+    PersonCapReader,
     SupabaseBulkVetoStore,
     VetoMember,
     apply_list_vetoes,
@@ -668,6 +670,19 @@ class BulkSend:
                 "bulk_send_warmup": self.warmup.readiness() if self.warmup is not None else "disabled"}
 
 
+def person_cap_view(reader: PersonCapReader, cap: PersonCapLimits
+                    ) -> Callable[[Mapping[str, Any]], Awaitable[Mapping[str, Any]]]:
+    """Para la pagina (G1-16): de las personas que van en un envio, cuantas ya estan en el tope por persona.
+    Es una foto: el motor lo vuelve a mirar en cada tanda, al salir."""
+
+    async def view(send: Mapping[str, Any]) -> Mapping[str, Any]:
+        reading = await reader.person_cap(send_id=str(send["send_id"]), positions=None, cap=cap)
+        return {"max_sends": reading.max_sends, "window_hours": reading.window_hours,
+                "checked": reading.checked, "at_cap": len(reading.at_cap)}
+
+    return view
+
+
 def _environ() -> dict[str, str]:
     return {name: value for name in ENV_VARIABLES if (value := os.getenv(name)) is not None}
 
@@ -683,10 +698,15 @@ def build_bulk_send(*, enabled: bool, environ: Mapping[str, str] | None, supabas
                     supabase_transport: httpx.AsyncBaseTransport | None = None,
                     chatwoot_transport: httpx.AsyncBaseTransport | None = None,
                     clock: Callable[[], datetime] | None = None,
-                    meta_brake: Callable[[str, str], str | None] | None = None) -> BulkSend | None:
+                    meta_brake: Callable[[str, str], str | None] | None = None,
+                    person_cap: PersonCapLimits | None = None) -> BulkSend | None:
     """El masivo de la instancia, o None con ``BULK_SEND_ENABLED`` apagado.
 
     ``meta_brake``: los frenos ante Meta (meta-enforcement-brakes-v1), solo con su flag.
+
+    ``person_cap``: el tope por persona del nativo (``native_person_cap``, solo con
+    ``FLOW_ENGINE_NATIVE_PERSON_CAP_ENABLED``; G1-16). Con el, el motor veta por tanda a quien ya esta en el
+    tope (``tope_por_persona``) y la pagina dice cuantas son antes de confirmar. Sin el, como hasta hoy.
 
     ``environ`` None es el entorno del proceso (las variables de ``ENV_VARIABLES``). Prendido, todo lo que
     hace falta para mandar seguro tiene que estar; si no, ``BulkSendConfigError`` y el bridge no arranca
@@ -775,7 +795,9 @@ def build_bulk_send(*, enabled: bool, environ: Mapping[str, str] | None, supabas
 
     worker = BulkSendWorker(
         store=store, sender=sender, revalidate=revalidate,
-        vetoes=batch_vetoes(base=veto_store, chatwoot=ChatwootBatchVetoSource(worker_chatwoot, clock=now)),
+        vetoes=batch_vetoes(base=veto_store, chatwoot=ChatwootBatchVetoSource(worker_chatwoot, clock=now),
+                            person_cap_reader=veto_store if person_cap is not None else None,
+                            person_cap=person_cap),
         status_reader=ChatwootDeliveryStatusReader(control_client), health=health,
         lock=PortfolioLock(config.lock_dir), templates=MetaTemplateResolver(meta), config=config,
         notifier=SlackBulkBrakeNotifier(producer=producer) if producer is not None else None,
@@ -785,9 +807,11 @@ def build_bulk_send(*, enabled: bool, environ: Mapping[str, str] | None, supabas
         chatwoot=control_client, inbox_id=chatwoot_inbox_id, country_code=country_code_for_time_zone(time_zone),
         sending_key=config.instance_key, portfolio_keys=tuple(numbers), health=file_health_reader(Path(health_path)),
         reviewer=BulkListVetoReviewer(store=veto_store, chatwoot=control_client, inbox_id=chatwoot_inbox_id),
-        report=report, campaigns=campaigns, warmup=warmup.view_for if warmup is not None else None)
-    logger.info("bulk_send_enabled instance=%s numbers=%s warmup=%s", config.instance_key, ",".join(sorted(numbers)),
-                "on" if warmup is not None else "off")
+        report=report, campaigns=campaigns, warmup=warmup.view_for if warmup is not None else None,
+        person_cap=person_cap_view(veto_store, person_cap) if person_cap is not None else None)
+    logger.info("bulk_send_enabled instance=%s numbers=%s warmup=%s person_cap=%s", config.instance_key,
+                ",".join(sorted(numbers)), "on" if warmup is not None else "off",
+                "on" if person_cap is not None else "off")
     return BulkSend(worker=worker, store=store, page=page, config=config, clock=now, warmup=warmup)
 
 
@@ -795,5 +819,5 @@ __all__ = [
     "BulkListVetoReviewer", "BulkSend", "BulkSendRecipientsReport", "BulkSendStoreRejected", "BulkSendStoreUnavailable",
     "CampaignLabelSender", "ENV_VARIABLES", "HEALTH_PATH_VARIABLE", "SupabaseBulkSendStore",
     "SupabasePrepareStore", "base_vetoes_for_prepare", "build_bulk_send", "campaign_labels",
-    "conversation_labeler", "recipient_of",
+    "conversation_labeler", "person_cap_view", "recipient_of",
 ]

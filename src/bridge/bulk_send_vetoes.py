@@ -43,6 +43,14 @@ La parte de la base (``BaseVetoReader``) es ``read_bulk_list_base_vetoes_v1``
 (20261125000300): las bajas y las compras del producto del envio, que
 ``service_role`` no lee de las tablas. El producto sale de la columna del envio.
 
+El tope por persona (G1-16, ``20261211100000_person_cap_bulk_and_registration_v1.sql``): con
+``FLOW_ENGINE_NATIVE_PERSON_CAP_ENABLED`` el masivo cuenta para el tope del nativo y lo respeta. La lectura
+es ``read_bulk_send_person_cap_v1`` (``SupabaseBulkVetoStore.person_cap``): las posiciones del envio cuya
+persona ya recibio ``max_sends`` mensajes (nativos que no son de un registro, y masivos enviados o dudosos de
+otros envios) en las ultimas ``window_hours`` horas. El motor las veta por tanda con ``tope_por_persona``
+(``bulk_send_worker.batch_vetoes``), que no es un motivo de la revision de la lista: cambia con el tiempo y se
+mira al salir. La pagina muestra cuantas son antes de confirmar.
+
 Nada de esto imprime un telefono: los logs llevan ids de lista y conteos. Lo usan la
 pagina y el motor del masivo, solo con ``BULK_SEND_ENABLED`` (``bulk_send_wiring``).
 """
@@ -83,6 +91,11 @@ AUDIENCE_IGNORED_REASONS: Mapping[str, frozenset[str]] = {
 PAUSED_LABEL = "automation_paused"
 TEAM_STATUSES = frozenset({"open", "pending"})
 CHATWOOT_STATUSES: tuple[str, ...] = ("open", "pending", "snoozed", "resolved")
+
+# El veto por tanda del tope por persona (G1-16): no esta en REASON_PRECEDENCE porque no es de la revision.
+PERSON_CAP_REASON = "tope_por_persona"
+# El maximo de posiciones por lectura del tope (el de la base).
+PERSON_CAP_MAX_POSITIONS = 500
 
 RECENT_HOURS = 6
 # Cuanta historia de la bandeja se lee para etiquetas, equipo y bloqueados.
@@ -136,6 +149,29 @@ class VetoResult:
     excluded_by_reason: Mapping[str, int]
     eligible: int
     sources: Mapping[str, int]
+
+
+class PersonCapLimits(Protocol):
+    """El tope por persona (``bridge.supabase.NativePersonCap``): ``as_json`` da max_sends y window_hours."""
+
+    def as_json(self) -> Mapping[str, int]: ...
+
+
+@dataclass(frozen=True)
+class PersonCapReading:
+    """Lo que contesta ``read_bulk_send_person_cap_v1``: cuantas personas miro y cuales estan en el tope."""
+
+    max_sends: int
+    window_hours: int
+    checked: int
+    at_cap: frozenset[int]
+
+
+class PersonCapReader(Protocol):
+    """Las posiciones de un envio cuya persona esta en el tope. ``positions`` None: todas las que van."""
+
+    async def person_cap(self, *, send_id: str, positions: Sequence[int] | None,
+                         cap: PersonCapLimits) -> PersonCapReading: ...
 
 
 class BaseVetoReader(Protocol):
@@ -397,6 +433,34 @@ class SupabaseBulkVetoStore:
                 raise BulkVetoesUnavailable("read_bulk_list_base_vetoes_v1_invalid_row")
             out[position] = _stronger(out.get(position), reason)
         return out
+
+
+    async def person_cap(self, *, send_id: str, positions: Sequence[int] | None,
+                         cap: PersonCapLimits) -> PersonCapReading:
+        """``read_bulk_send_person_cap_v1`` (20261211100000). Una respuesta que no cierra (una posicion que no
+        se pidio, conteos que no son enteros) es ``BulkVetoesUnavailable``: el motor no manda esa tanda."""
+        wanted: list[int] | None = None
+        if positions is not None:
+            wanted = list(positions)
+            if (len(wanted) > PERSON_CAP_MAX_POSITIONS or len(set(wanted)) != len(wanted)
+                    or not all(isinstance(p, int) and not isinstance(p, bool) and p >= 0 for p in wanted)):
+                raise ValueError("invalid person cap positions")
+        limits = dict(cap.as_json())
+        body = await self._rpc("read_bulk_send_person_cap_v1", {
+            "p_instance": self._instance, "p_send_id": send_id, "p_positions": wanted, "p_person_cap": limits})
+        if not isinstance(body, dict) or body.get("ok") is not True:
+            raise BulkVetoesUnavailable("read_bulk_send_person_cap_v1_invalid_shape")
+        at_cap = body.get("at_cap")
+        numbers = [body.get("max_sends"), body.get("window_hours"), body.get("checked")]
+        if (not all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in numbers)
+                or not isinstance(at_cap, list)
+                or not all(isinstance(p, int) and not isinstance(p, bool) and p >= 0 for p in at_cap)
+                or (wanted is not None and not set(at_cap) <= set(wanted))
+                or len(at_cap) > numbers[2]  # type: ignore[operator]
+                or numbers[0] != limits.get("max_sends") or numbers[1] != limits.get("window_hours")):
+            raise BulkVetoesUnavailable("read_bulk_send_person_cap_v1_invalid_shape")
+        return PersonCapReading(max_sends=numbers[0], window_hours=numbers[1],  # type: ignore[arg-type]
+                                checked=numbers[2], at_cap=frozenset(at_cap))  # type: ignore[arg-type]
 
 
 # ---------------------------------------------------------------------------
