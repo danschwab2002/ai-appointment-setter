@@ -110,6 +110,10 @@ from .tools import (  # noqa: E402
     propose_knowledge_change,
 )
 
+# instance-offer-additions-v1 (E-684, G1-06 E2): proponer y validar una oferta nueva. Sumarla es de la pagina.
+from .schemas import GET_OFFER, LIST_OFFERS, PROPOSE_OFFER, VALIDATE_OFFER  # noqa: E402
+from .tools import get_offer, list_offers, propose_offer, validate_offer  # noqa: E402
+
 _TEMPLATE_TOOLS = frozenset({"propose_template", "validate_template", "list_template_requests",
                              "get_template_request"})
 _TOOLS = frozenset({"get_flow_definitions", "propose_flow_change", "validate_flow_change", "get_flow_change",
@@ -140,7 +144,9 @@ _TOOLS = frozenset({"get_flow_definitions", "propose_flow_change", "validate_flo
                     "try_campaign_conversation", "get_campaign_conversation",
                     # live-knowledge-v1: el conocimiento, solo leer y proponer.
                     "get_knowledge", "preview_knowledge_change", "propose_knowledge_change",
-                    "get_knowledge_change", "list_knowledge_changes"})
+                    "get_knowledge_change", "list_knowledge_changes",
+                    # instance-offer-additions-v1: la oferta nueva, solo proponer, validar y leer.
+                    "propose_offer", "validate_offer", "get_offer", "list_offers"})
 
 
 def make_profile_guard(profile_name):
@@ -207,6 +213,10 @@ def register(ctx):
         ("propose_knowledge_change", PROPOSE_KNOWLEDGE_CHANGE, propose_knowledge_change),
         ("get_knowledge_change", GET_KNOWLEDGE_CHANGE, get_knowledge_change),
         ("list_knowledge_changes", LIST_KNOWLEDGE_CHANGES, list_knowledge_changes),
+        ("propose_offer", PROPOSE_OFFER, propose_offer),
+        ("validate_offer", VALIDATE_OFFER, validate_offer),
+        ("get_offer", GET_OFFER, get_offer),
+        ("list_offers", LIST_OFFERS, list_offers),
     ):
         ctx.register_tool(name=name, toolset="automation_expert_change", schema=schema, handler=handler)
     ctx.register_hook("pre_tool_call", make_profile_guard(getattr(ctx, "profile_name", None)))

@@ -60,7 +60,9 @@ const KNOWN_LATER = ['20261125000400_bulk_send_recipients_read_v1.sql', '2026112
   // sin tocar preparar ni los vetos de la base (validate_bulk_send_audience.mjs).
   '20261201000100_bulk_send_audience_v1.sql',
   // Las listas para ir a buscar de la exportacion (20261203100000, contact-export-v1.1).
-  '20261203100000_contact_export_recover_lists_v1.sql'];
+  '20261203100000_contact_export_recover_lists_v1.sql',
+  // La oferta que suma el AE (20261210100000, instance-offer-additions-v1).
+  '20261210100000_instance_offer_additions_v1.sql'];
 for (const name of names.slice(position + 1)) {
   if (!KNOWN_LATER.includes(name) && readFileSync(join(root, 'supabase/migrations', name), 'utf8').includes('bulk_')) {
     fail(`${name} toca el masivo: revisar esta prueba`);

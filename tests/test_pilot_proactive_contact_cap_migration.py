@@ -251,6 +251,8 @@ def test_migration_comes_right_after_the_sck_one_and_creates_no_function() -> No
         "20261201000100",
         # Las listas para ir a buscar de la exportacion (20261203100000, contact-export-v1.1).
         "20261203100000",
+        # La oferta que suma el AE (20261210100000, instance-offer-additions-v1).
+        "20261210100000",
     ]
 
     sql = _sql()

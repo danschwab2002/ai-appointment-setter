@@ -78,6 +78,12 @@ Desde la 0.18.0 (contact-export-v1.1, P2 / R5) ``export_contacts`` pide tambien 
 (``filtros.lista`` = ``carrito_sin_contacto`` o ``pago_rechazado``, con ``desde`` y ``hasta``), y las fechas de los
 filtros con la forma exacta de una fecha ya no se confunden con un telefono.
 
+Desde la 0.19.0 (instance-offer-additions-v1, E-684, G1-06 E2) suma las ofertas nuevas de un producto que la
+instancia ya tiene: proponerla (``propose_offer``, el bridge relee Hotmart: precio y moneda nunca los manda el
+modelo), validarla (``validate_offer``, deja el boton que abre ``/flow-approval/o/<id>``) y leerlas
+(``get_offer``, ``list_offers``). Sumarla, descartarla y retirarla lo hace un aprobador en la pagina. Sin
+``AGENT_OFFER_ADDITIONS_ENABLED`` el bridge no tiene esas rutas: ``offers_not_enabled``.
+
 Con el canal del link prendido (ciclo 1.9.0), una validacion que deja la
 propuesta ``validada`` postea el boton «Revisar y aprobar» en el mismo DM
 (``approval_button.py``). El boton es un link a la pagina del bridge: tampoco
@@ -110,7 +116,8 @@ _PHONE_SEPARATORS = frozenset(" \t\n\r -.()+")
 _DRAFT_BLOCKED = frozenset({"flow_change_draft_blocked", "template_request_draft_blocked", "campaign_draft_blocked",
                             "temporary_instruction_blocked",
                             "keyword_rule_draft_blocked",
-                            "knowledge_change_blocked"})
+                            "knowledge_change_blocked",
+                            "offer_addition_blocked"})
 _BRIDGE_ERRORS = frozenset({
     "automation_expert_change_authentication_required",
     "invalid_body",
@@ -256,6 +263,27 @@ _BRIDGE_ERRORS = frozenset({
     "keyword_rule_revision_mismatch",
     "keyword_rule_not_draft",
     "keyword_rule_key_is_immutable",
+    # Las ofertas sumadas por el AE (instance-offer-additions-v1, E-684).
+    "invalid_offer_addition_id",
+    "offer_invalid",
+    "offer_addition_blocked",
+    "instance_offer_not_found",
+    "instance_offer_open_limit",
+    "instance_offer_revision_limit",
+    "instance_offer_validation_limit",
+    "instance_offer_revision_mismatch",
+    "instance_offer_not_draft",
+    "instance_offer_expired",
+    "instance_offer_code_is_immutable",
+    "instance_offer_code_taken",
+    "instance_offer_landing_taken",
+    "instance_offer_page_taken",
+    "instance_offer_reading_changed",
+    "producto_invalid",
+    "producto_desconocido",
+    "hotmart_product_not_found",
+    "hotmart_read_rejected",
+    "hotmart_read_unavailable",
 })
 
 
@@ -421,6 +449,9 @@ def _request(method: str, path: str, body: dict[str, object] | None = None) -> d
         if exc.code in (404, 405) and detail in ("Not Found", "Method Not Allowed") \
                 and path.startswith(TEMPORARY_INSTRUCTIONS):
             return {"error": "temporary_instruction_not_enabled"}
+        # Y con las ofertas sumadas: sin AGENT_OFFER_ADDITIONS_ENABLED sus rutas no existen.
+        if exc.code in (404, 405) and detail in ("Not Found", "Method Not Allowed") and path.startswith(OFFERS):
+            return {"error": "offers_not_enabled"}
         # Y con las reglas de palabra clave: sin KEYWORD_RULES_ENABLED sus rutas no existen.
         if exc.code in (404, 405) and detail in ("Not Found", "Method Not Allowed") \
                 and path.startswith(KEYWORD_RULES):
@@ -1195,3 +1226,61 @@ def list_knowledge_changes(params: dict[str, object], **kwargs: object) -> str:
     if estado not in ("abiertas", "todas"):
         return _dumps({"error": "invalid_query", "reason": {"field": "estado"}})
     return _dumps(_request("GET", f"{KNOWLEDGE}/versions?estado={estado}"))
+
+
+# instance-offer-additions-v1 (E-684, G1-06 E2): proponer y validar una oferta nueva. No hay herramienta para
+# sumarla, descartarla ni retirarla: eso lo hace un aprobador en la pagina. Precio y moneda no se mandan.
+OFFERS = f"{PREFIX}/offer-additions"
+
+
+def propose_offer(params: dict[str, object], **kwargs: object) -> str:
+    del kwargs
+    requested = _campaign_requester()
+    if isinstance(requested, str):
+        return requested
+    purpose = params.get("purpose")
+    if not isinstance(purpose, str) or not purpose.strip():
+        return _dumps({"error": "invalid_body"})
+    if looks_like_identifier(purpose):
+        return _dumps({"error": "identifier_not_allowed"})
+    body: dict[str, object] = {"offer": params.get("offer"), "purpose": purpose.strip(), "requested_by": requested}
+    for key in ("addition_id", "revision"):
+        if params.get(key) is not None:
+            body[key] = params[key]
+    return _dumps(_request("POST", OFFERS, body))
+
+
+def validate_offer(params: dict[str, object], **kwargs: object) -> str:
+    del kwargs
+    addition_id = _uuid(params.get("addition_id"))
+    if addition_id is None:
+        return _dumps({"error": "invalid_offer_addition_id"})
+    requested = _campaign_requester()
+    if isinstance(requested, str):
+        return requested
+    out = _request("POST", f"{OFFERS}/{addition_id}/validate",
+                   {"revision": params.get("revision"), "requested_by": requested})
+    data = out.get("data")
+    if ("error" not in out and isinstance(data, dict) and data.get("status") == "validada"
+            and data.get("addition_id") == addition_id and not data.get("blocks")):
+        button = approval_button.post_after_validation(addition_id, setting=_profile_setting, session=_session,
+                                                       page_prefix=approval_button.OFFER_PAGE_PREFIX)
+        if button is not None:
+            data["approval_button"] = button
+    return _dumps(out)
+
+
+def get_offer(params: dict[str, object], **kwargs: object) -> str:
+    del kwargs
+    addition_id = _uuid(params.get("addition_id"))
+    if addition_id is None:
+        return _dumps({"error": "invalid_offer_addition_id"})
+    return _dumps(_request("GET", f"{OFFERS}/{addition_id}"))
+
+
+def list_offers(params: dict[str, object], **kwargs: object) -> str:
+    del kwargs
+    estado = params.get("estado", "abiertas")
+    if estado not in ("abiertas", "todas"):
+        return _dumps({"error": "invalid_query", "reason": {"field": "estado"}})
+    return _dumps(_request("GET", f"{OFFERS}?estado={estado}"))

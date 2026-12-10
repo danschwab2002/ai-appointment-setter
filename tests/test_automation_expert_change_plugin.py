@@ -54,7 +54,8 @@ TOOLS = ["get_flow_definitions", "propose_flow_change", "validate_flow_change", 
          "judge_campaign", "get_campaign_judge", "try_campaign_conversation", "get_campaign_conversation",
          # live-knowledge-v1 (5.5): el conocimiento; publicarlo y volver al archivo son de la pagina.
          "get_knowledge", "preview_knowledge_change", "propose_knowledge_change",
-         "get_knowledge_change", "list_knowledge_changes"]
+         "get_knowledge_change", "list_knowledge_changes",
+         "propose_offer", "validate_offer", "get_offer", "list_offers"]
 
 
 def _load_plugin() -> ModuleType:
@@ -717,3 +718,26 @@ def test_the_knowledge_tools_go_to_their_routes_with_who_asks_from_the_session(b
                                                                 "warnings": []}})
     assert json.loads(tools.propose_knowledge_change({"cambios": cambios, "purpose": "x"})) == {
         "error": "knowledge_change_blocked", "blocks": [{"code": "knowledge_change_empty"}], "warnings": []}
+
+
+def test_the_offer_tools_never_send_a_price_and_say_when_they_are_off(bridge: type[_Bridge]) -> None:
+    # instance-offer-additions-v1 (E-684): el precio y la moneda los lee el bridge de Hotmart.
+    tools = _tools()
+    offer = {"codigo_oferta": "si2c5i2i", "url": "https://www.metodoraizana.com/att1/navidad/ads-a",
+             "origen": "pauta"}
+    bridge.routes[f"POST {PREFIX}/offer-additions"] = (201, {"contract": "instance-offer-additions-v1", "contract_version": "1.0.0",
+                                                            "data": {"addition_id": PROPOSAL, "revision": 1}})
+    saved = json.loads(tools.propose_offer({"offer": offer, "purpose": "La oferta de Navidad"}))
+    assert saved["data"]["addition_id"] == PROPOSAL
+    sent = json.loads(str(bridge.seen[-1]["body"]))
+    assert sent == {"offer": offer, "purpose": "La oferta de Navidad", "requested_by": {"slack_user": "U0123456789"}}
+    bridge.routes[f"POST {PREFIX}/offer-additions"] = (422, {"detail": "offer_addition_blocked", "data": {
+        "blocks": [{"code": "moneda_distinta_del_producto", "field": "codigo_oferta"}], "warnings": []}})
+    assert json.loads(tools.propose_offer({"offer": offer, "purpose": "x"})) == {
+        "error": "offer_addition_blocked",
+        "blocks": [{"code": "moneda_distinta_del_producto", "field": "codigo_oferta"}], "warnings": []}
+    assert json.loads(tools.validate_offer({"addition_id": "no", "revision": 1})) == {
+        "error": "invalid_offer_addition_id"}
+    # Sin AGENT_OFFER_ADDITIONS_ENABLED las rutas no existen: FastAPI contesta su 404 generico.
+    bridge.routes[f"GET {PREFIX}/offer-additions?estado=abiertas"] = (404, {"detail": "Not Found"})
+    assert json.loads(tools.list_offers({})) == {"error": "offers_not_enabled"}

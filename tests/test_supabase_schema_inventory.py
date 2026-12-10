@@ -504,7 +504,10 @@ def test_supabase_acl_inventory_is_exhaustive_and_allowlisted() -> None:
     # 20261128400000 (el recordatorio antes del evento de un registro, T6) suma su freno por salud.
     # 20261203100000 (las listas para ir a buscar, contact-export-v1.1) suma la lectura de los eventos (la de la
     # pagina es de flow_change_approver).
-    assert len(allowlisted) == 278
+    # 20261210100000 (la oferta que suma el AE, instance-offer-additions-v1) suma la lectura v2 del binding (las
+    # cuatro del AE son de automation_expert_change).
+    assert len(allowlisted) == 279
+    assert "resolve_commercial_ally_runtime_binding_v2(text, text, integer)" in allowlisted
     assert ("read_contact_export_recover_v1(jsonb, text, timestamp with time zone, timestamp with time zone, integer)"
             in allowlisted)
     assert "defer_registration_reminder_for_meta_health_v1(uuid, text, bigint, timestamp with time zone, text)" in allowlisted
@@ -2764,18 +2767,34 @@ def test_bulk_send_audience_fingerprint() -> None:
     assert "nothas_function_privilege('authenticated',oid,'EXECUTE')" in compact
 
 
-def test_contact_export_recover_lists_fingerprint_is_last() -> None:
+def test_contact_export_recover_lists_fingerprint() -> None:
     sql = INVENTORY.read_text(encoding="utf-8")
     # La fila de 20261203100000 (contact-export-v1.1): la restriccion con las columnas nuevas, el pedido que
     # acepta `lista` solo de service_role, los eventos de la ventana solo de service_role y la lectura de la
     # pagina sin execute para la API ni para service_role.
-    row = sql.split("'20261203100000'", 1)[1].split("select\n    version,", 1)[0]
+    row = sql.split("'20261203100000'", 1)[1].split("'20261210100000'", 1)[0].rsplit("union all", 1)[0]
     compact = re.sub(r"\s+", "", re.sub(r"--[^\n]*", "", row))
 
-    assert compact.endswith(",1,'contact_export_recover_lists')")
+    assert compact.endswith(",1,'contact_export_recover_lists'")
     assert "conname='contact_exports_columns_check'" in compact
     assert "to_regprocedure('public.create_contact_export_v1(jsonb,jsonb)')" in compact
     assert "read_contact_export_recover_v1(jsonb,text,timestamptz,timestamptz,integer)" in compact
     assert "approver_read_contact_export_recover_v1(jsonb,text,uuid,timestamptz,timestamptz,integer)" in compact
     assert "nothas_function_privilege('service_role',oid,'EXECUTE')" in compact
     assert "nothas_function_privilege('anon',oid,'EXECUTE')" in compact
+
+
+def test_instance_offer_additions_fingerprint_is_last() -> None:
+    sql = INVENTORY.read_text(encoding="utf-8")
+    # La fila de 20261210100000 (instance-offer-additions-v1): las dos tablas con RLS, las cuatro del AE sin
+    # execute para la API ni para service_role, y la lectura v2 del binding solo de service_role.
+    row = sql.split("'20261210100000'", 1)[1].split("select\n    version,", 1)[0]
+    compact = re.sub(r"\s+", "", re.sub(r"--[^\n]*", "", row))
+
+    assert compact.endswith(",1,'instance_offer_additions')")
+    assert "to_regclass('public.instance_offer_additions')" in compact
+    assert "to_regclass('public.instance_offer_addition_events')" in compact
+    assert "save_instance_offer_addition_draft_v1(jsonb,uuid,integer,jsonb,jsonb,text,text)" in compact
+    assert "record_instance_offer_addition_validation_v1(jsonb,uuid,integer,jsonb,jsonb,text,text)" in compact
+    assert "resolve_commercial_ally_runtime_binding_v2(text,text,integer)" in compact
+    assert "nothas_function_privilege('service_role',oid,'EXECUTE')" in compact

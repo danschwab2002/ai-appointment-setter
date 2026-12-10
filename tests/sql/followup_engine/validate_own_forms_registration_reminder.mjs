@@ -73,7 +73,9 @@ const results = {};
 const names = readdirSync(join(root, 'supabase/migrations')).filter((n) => n.endsWith('.sql')).sort();
 // Despues va solo a quien va un masivo (20261201000100, bulk-send-audience-v1): no toca nada de lo que se prueba aca.
 if (JSON.stringify(names.slice(names.indexOf(MIGRATION) + 1))
-    !== JSON.stringify(['20261201000100_bulk_send_audience_v1.sql', '20261203100000_contact_export_recover_lists_v1.sql'])) {
+    !== JSON.stringify(['20261201000100_bulk_send_audience_v1.sql', '20261203100000_contact_export_recover_lists_v1.sql',
+      // La oferta que suma el AE (20261210100000, instance-offer-additions-v1).
+      '20261210100000_instance_offer_additions_v1.sql'])) {
   fail(`despues de ${MIGRATION} va solo la de la audiencia del masivo`, names.slice(-3));
 }
 

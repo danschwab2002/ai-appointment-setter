@@ -8312,6 +8312,44 @@ fingerprints(version, filename, present_markers, total_markers, classification) 
         ), 0),
         1,
         'contact_export_recover_lists'
+    union all
+    select
+        '20261210100000',
+        '20261210100000_instance_offer_additions_v1.sql',
+        -- La oferta que suma el AE (instance-offer-additions-v1): las dos tablas con RLS, las cuatro del AE
+        -- security definer sin execute para la API ni para service_role, y la lectura v2 del binding solo de
+        -- service_role.
+        (
+            select count(*)::int
+            from pg_class
+            where oid in (to_regclass('public.instance_offer_additions'),
+                          to_regclass('public.instance_offer_addition_events'))
+              and relrowsecurity
+        ) / 2
+        * coalesce((
+            select bool_and(prosecdef
+                    and not has_function_privilege('anon', oid, 'EXECUTE')
+                    and not has_function_privilege('authenticated', oid, 'EXECUTE')
+                    and not has_function_privilege('service_role', oid, 'EXECUTE'))::int
+            from functions
+            where oid in (
+                to_regprocedure('public.save_instance_offer_addition_draft_v1(jsonb,uuid,integer,jsonb,jsonb,text,text)'),
+                to_regprocedure(
+                    'public.record_instance_offer_addition_validation_v1(jsonb,uuid,integer,jsonb,jsonb,text,text)'),
+                to_regprocedure('public.get_instance_offer_addition_v1(jsonb,uuid)'),
+                to_regprocedure('public.list_instance_offer_additions_v1(jsonb,boolean,integer)'))
+            having count(*) = 4
+        ), 0)
+        * coalesce((
+            select (prosecdef
+                    and has_function_privilege('service_role', oid, 'EXECUTE')
+                    and not has_function_privilege('anon', oid, 'EXECUTE')
+                    and not has_function_privilege('authenticated', oid, 'EXECUTE'))::int
+            from functions
+            where oid = to_regprocedure('public.resolve_commercial_ally_runtime_binding_v2(text,text,integer)')
+        ), 0),
+        1,
+        'instance_offer_additions'
 )
 select
     version,

@@ -329,7 +329,9 @@ expected_service_role(signature) as (
         ('public.defer_registration_reminder_for_meta_health_v1(uuid, text, bigint, timestamp with time zone, text)'),
         -- 20261203100000: las listas para ir a buscar de la exportacion (contact-export-v1.1); la de la pagina es
         -- de flow_change_approver.
-        ('public.read_contact_export_recover_v1(jsonb, text, timestamp with time zone, timestamp with time zone, integer)')
+        ('public.read_contact_export_recover_v1(jsonb, text, timestamp with time zone, timestamp with time zone, integer)'),
+        -- 20261210100000: la lectura v2 del binding con las ofertas sumadas por el AE (instance-offer-additions-v1).
+        ('public.resolve_commercial_ally_runtime_binding_v2(text, text, integer)')
 ),
 functions as (
     select

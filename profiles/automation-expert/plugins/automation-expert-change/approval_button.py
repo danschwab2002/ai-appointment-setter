@@ -51,6 +51,10 @@ POSTED = {"status": "posted",
 NOT_POSTED = {"status": "not_posted",
               "note": "El botón no salió. El sí lo da el equipo técnico, como hasta ahora."}
 
+# La pagina de una oferta sumada por el AE (instance-offer-additions-v1, E-684): mismo boton y mismo texto. La
+# pagina es de E4; hasta entonces el link da 404.
+OFFER_PAGE_PREFIX = "/flow-approval/o/"
+
 # La pagina de una solicitud de plantilla (template-request-v1, F-146 parte 3). Mismo boton de URL, mismo
 # DM: lo postea este codigo, nunca el modelo. El texto es fijo y no promete un aviso de Meta (parte 4).
 TEMPLATE_PAGE_PREFIX = "/flow-approval/t/"
@@ -178,12 +182,13 @@ def post_after_validation(
     setting: Callable[[str], str],
     session: Callable[[str], str],
     endpoint: str | None = None,
+    page_prefix: str = PAGE_PREFIX,
 ) -> dict[str, str] | None:
     """Postea el boton. None si el canal esta apagado: la herramienta contesta como antes."""
     if not enabled(setting):
         return None
     try:
-        url = approval_url(setting(BASE_URL_SETTING), proposal_id)
+        url = approval_url(setting(BASE_URL_SETTING), proposal_id, page_prefix=page_prefix)
     except ValueError:
         return dict(NOT_POSTED)
     channel = session("HERMES_SESSION_CHAT_ID").strip()

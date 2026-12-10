@@ -113,7 +113,9 @@ if (JSON.stringify(names.slice(position + 1)) !== JSON.stringify(['2026111500010
     // A quien va un masivo (20261201000100, bulk-send-audience-v1).
     '20261201000100_bulk_send_audience_v1.sql',
     // Las listas para ir a buscar de la exportacion (20261203100000, contact-export-v1.1).
-    '20261203100000_contact_export_recover_lists_v1.sql'])) fail(`despues de ${MIGRATION} van solo la de E-569, la de E-575 y la de E-622`, names.slice(position + 1));
+    '20261203100000_contact_export_recover_lists_v1.sql',
+    // La oferta que suma el AE (20261210100000, instance-offer-additions-v1).
+    '20261210100000_instance_offer_additions_v1.sql'])) fail(`despues de ${MIGRATION} van solo la de E-569, la de E-575 y la de E-622`, names.slice(position + 1));
 const apply = async (file) => db.exec(readFileSync(file, 'utf8').replace(
   /create extension if not exists pgcrypto;/gi,
   '-- pgcrypto is built into PGlite',
