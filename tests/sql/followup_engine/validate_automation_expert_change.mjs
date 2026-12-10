@@ -144,6 +144,8 @@ require(JSON.stringify(executable) === JSON.stringify([
   // Las tres de la instruccion temporal (20261126200000, 5.3 de Z1), en su orden alfabetico.
   'get_agent_temporary_instruction_v1(jsonb, uuid)',
   'get_flow_change_proposal_v1(jsonb, uuid)',
+  // Las cuatro de la oferta que suma el AE (20261210100000, E-684), en su orden alfabetico.
+  'get_instance_offer_addition_v1(jsonb, uuid)',
   // Las tres de las reglas de palabra clave (20261126400000, Z1 3.9), en su orden alfabetico.
   'get_keyword_rule_v1(jsonb, uuid)',
   // Las cuatro de las solicitudes de plantilla (20261102000200, E-268, template-request-v1).
@@ -155,6 +157,7 @@ require(JSON.stringify(executable) === JSON.stringify([
   'list_agent_products_v1(jsonb, boolean, integer)',
   'list_agent_temporary_instructions_v1(jsonb, integer)',
   'list_flow_changes_v1(jsonb, boolean, integer)',
+  'list_instance_offer_additions_v1(jsonb, boolean, integer)',
   'list_keyword_rules_v1(jsonb, boolean, integer)',
   'list_meta_template_requests_v1(jsonb, boolean, integer)',
   'pause_agent_globally_v1(jsonb, text, text, text, timestamp with time zone, text, text)',
@@ -168,12 +171,14 @@ require(JSON.stringify(executable) === JSON.stringify([
   'record_agent_campaign_validation_v1(jsonb, uuid, integer, jsonb, jsonb, jsonb, text)',
   'record_agent_product_validation_v1(jsonb, uuid, integer, jsonb, jsonb, jsonb, text)',
   'record_flow_change_validation_v1(jsonb, uuid, integer, jsonb, jsonb, jsonb, jsonb, text)',
+  'record_instance_offer_addition_validation_v1(jsonb, uuid, integer, jsonb, jsonb, text, text)',
   'record_meta_template_request_validation_v1(jsonb, uuid, integer, jsonb, jsonb, jsonb, jsonb, text)',
   'resume_agent_globally_v1(jsonb, uuid, text, text)',
   'save_agent_campaign_draft_v1(jsonb, uuid, integer, jsonb, text, text)',
   'save_agent_knowledge_version_v1(jsonb, integer, text, text, uuid, text, jsonb, jsonb, text, integer, jsonb, jsonb, text, text)',
   'save_agent_product_draft_v1(jsonb, uuid, integer, jsonb, text, jsonb, text, text)',
   'save_flow_change_draft_v1(jsonb, uuid, integer, jsonb, jsonb, text, text)',
+  'save_instance_offer_addition_draft_v1(jsonb, uuid, integer, jsonb, jsonb, text, text)',
   'save_keyword_rule_draft_v1(jsonb, uuid, integer, jsonb, text, text)',
   'save_meta_template_request_draft_v1(jsonb, uuid, integer, jsonb, text, uuid, text, text)',
   // El guardado con el hilo de Slack (20261109000100, E-361).

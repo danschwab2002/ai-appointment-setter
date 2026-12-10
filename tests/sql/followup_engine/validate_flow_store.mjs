@@ -721,6 +721,8 @@ check(sameJson([...lockTimeouts].sort(), [
   // Los frenos ante Meta: registrar, actuar a mano y los avisos toman el candado de la instancia (20261127100000).
   'act_on_meta_enforcement_v1', 'claim_meta_enforcement_notices_v1', 'finish_meta_enforcement_notice_v1',
   'record_meta_account_event_v1', 'record_meta_template_categories_v1', 'record_meta_template_category_webhook_v1',
+  // La oferta que suma el AE: registrar su validacion bloquea la fila (20261210100000, E-684).
+  'record_instance_offer_addition_validation_v1',
 ].sort()), '2: lock_timeout de 5 s en las que esperan locks', lockTimeouts);
 
 // ===========================================================================
