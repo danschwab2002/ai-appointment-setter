@@ -74,6 +74,8 @@ from .flow_definition import (
     is_iana_zone,
     is_personal_coupon,
     is_product_ref,
+    is_registration_dispara,
+    REGISTRATION_KEY,
     is_template_name,
     is_unresolved,
     json_equal,
@@ -516,14 +518,18 @@ _NATIVE_LIMIT = ("Un flujo nativo, hoy: lo dispara la compra, el carrito, el pag
                  "y manda una plantilla sin botón declarado; o lo dispara el silencio con lo último del agente "
                  "(permiso: conversacion, contesto_a: cualquier_plantilla), y manda una plantilla con el checkout "
                  "y su cupón")
+# Los disparadores de native_trigger_key (flow_engine): los de siempre, y los que la cuenta prende con un flag
+# (el registro con los cuatro del registro, la ficha impresa, la audiencia con los varios toques y la palabra
+# clave). El texto no sabe que flags tiene la cuenta: los nombra a todos y dice cuales dependen de ella.
 ENGINE_NOT_SUPPORTED_NATIVE_TRIGGER = _spec(
     NATIVE_UNSUPPORTED_TRIGGER, 14, KIND_NOT_YET,
-    "El motor nativo de esta versión solo arranca con la compra, con el carrito, con el pago rechazado, con "
-    "el formulario o con el silencio en que lo último lo dijo el agente.",
+    "El motor nativo arranca con la compra, el carrito, el pago rechazado, el formulario o el silencio en que "
+    "lo último lo dijo el agente; y, si la cuenta lo tiene prendido, con el registro a un evento, la ficha "
+    "impresa, una audiencia (una fecha, cada cierto tiempo o a mano) o una palabra clave.",
     limit=_NATIVE_LIMIT,
-    alternative=("Disparar con dispara: {evento: compra}, {evento: carrito}, {evento: pago_fallido}, "
-                 "{evento: intencion} o {silencio: {lo_ultimo: agente, ...}}. Otro disparador es de un flujo "
-                 "del legado."),
+    alternative=("Disparar con {evento: compra}, {evento: carrito}, {evento: pago_fallido}, {evento: intencion} "
+                 "o {silencio: {lo_ultimo: agente, ...}}; si la cuenta lo tiene prendido, {evento: intencion, "
+                 "registro: <clave>}, {evento: ficha_impresa}, {fecha|cada|manual: ...} o {palabra_clave: <clave>}."),
 )
 ENGINE_NOT_SUPPORTED_NATIVE_PERMISSION = _spec(
     NATIVE_UNSUPPORTED_PERMISSION, 14, KIND_NOT_YET,
@@ -961,6 +967,8 @@ SAME_TRIGGER_UNRELATED = _spec(
 # orden de flow_id (admit_flow_engine_event_v1, 20261024000200): gana el de
 # flow_id menor, que para un flujo nuevo es un UUID al azar, y el otro queda con
 # evento_con_otro_flujo. No mira prioridad para el mismo evento.
+# El registro es parte del evento (D-43.8, _native_event): dos registros a la misma clave chocan; un registro y
+# el primer contacto del formulario, o dos registros a eventos distintos, no.
 # Decision de Dan del 2026-10-27: es bloqueo tambien en la cohorte, porque ahi la
 # persona igual recibe uno solo, elegido al azar.
 SAME_EVENT_NATIVE_FLOWS = _spec(
@@ -2682,11 +2690,16 @@ def _trigger_identity(definition: Mapping[str, Any]) -> tuple[str, object] | Non
 
 
 def _trigger_signature(definition: Mapping[str, Any]) -> tuple[str, str] | None:
-    """El disparador para comparar flujos: el evento, o el silencio con su ``lo_ultimo``."""
+    """El disparador para comparar flujos: el evento, el registro con su clave, o el silencio con su ``lo_ultimo``.
+
+    El registro es otro disparador que el formulario comercial (D-43.8), como en ``_native_event``.
+    """
     trigger = trigger_of(definition)
     if trigger is None:
         return None
     if trigger.kind == "evento":
+        if is_registration_dispara(definition.get("dispara")):
+            return (REGISTRATION_KEY, definition["dispara"][REGISTRATION_KEY])
         return ("evento", trigger.event) if trigger.event is not None else None
     speaker = _get(definition, "dispara", "silencio", "lo_ultimo")
     if not isinstance(speaker, str) or is_unresolved(speaker):
@@ -2694,10 +2707,25 @@ def _trigger_signature(definition: Mapping[str, Any]) -> tuple[str, str] | None:
     return ("silencio", speaker)
 
 
-def _native_event(definition: Mapping[str, Any] | None) -> str | None:
-    """El evento con el que el motor admite un flujo nativo (``dispara.evento``), o ``None``."""
-    event = _get(definition, "dispara", "evento") if isinstance(definition, Mapping) else None
-    return event if isinstance(event, str) and not is_unresolved(event) else None
+def _native_event(definition: Mapping[str, Any] | None) -> tuple[str, str | None] | None:
+    """El evento con el que el motor admite un flujo nativo: ``(dispara.evento, dispara.registro)``, o ``None``.
+
+    El registro es parte del evento (own-forms-v1 D-43.8, 20261127500000): el formulario comercial no toma un
+    flujo de registro (la seleccion excluye ``dispara.registro``) y el envio de un registro prueba solo los flujos
+    con ``dispara = {evento: intencion, registro: <esa clave>}``. Asi un registro no comparte el evento con el
+    primer contacto (``("intencion", None)``) ni con el registro a otro evento, y dos registros a la misma clave
+    si. Es el mismo criterio que la simulacion (``uncounted_trigger``). Un ``registro`` sin la forma del esquema
+    no se compara: lo frenan la regla 1 y la 14.
+    """
+    trigger = definition.get("dispara") if isinstance(definition, Mapping) else None
+    if not isinstance(trigger, Mapping):
+        return None
+    event = trigger.get("evento")
+    if not isinstance(event, str) or is_unresolved(event):
+        return None
+    if REGISTRATION_KEY not in trigger:
+        return (event, None)
+    return (event, trigger[REGISTRATION_KEY]) if is_registration_dispara(trigger) else None
 
 
 def _relations(definition: Mapping[str, Any], own_product: str) -> set[tuple[str, str]]:
