@@ -264,8 +264,14 @@ ATT1_SIN = Path(__file__).parent / "fixtures/instances/att1-85a2d1f-20261203/ins
 ATT1_CON = Path(__file__).parent / "fixtures/instances/att1-523da17-20261210/instancia.toml"
 
 
+SI2_LANDING = {"offer_code": "si2c5i2i", "site": "metodoraizana", "landing_id": "prueba-lanzamiento",
+               "page_host": "www.metodoraizana.com", "page_path": "/att1/prueba/lanzamiento"}
+# Como la lee la base: cuarta adicional de la fila del binding, con su landing (ver el arnes de Postgres).
+SI2 = {"funnel_ref": "att1", "codigo": "si2c5i2i", "posicion": 4, "landing": SI2_LANDING}
+
+
 def test_published_offer_additions_the_new_version_would_lose_are_refused() -> None:
-    state = {**current(), "sumadas": [{"funnel_ref": "att1", "codigo": "si2c5i2i"}]}
+    state = {**current(), "sumadas": [SI2]}
     docker = FakeDocker(state=state)
     code, out = run(docker, *ARGS)
     assert code == script.EXIT_REFUSED and "ofertas sumadas desde la pagina" in out and "att1: si2c5i2i" in out
@@ -277,6 +283,24 @@ def test_published_offer_additions_the_new_version_would_lose_are_refused() -> N
     docker = FakeDocker(state=state)
     code, out = run(docker, *ARGS, "--manifiesto", str(ATT1_CON))
     assert code == script.EXIT_OK and "EN SECO" in out, out
+
+
+def test_a_manifest_that_declares_an_addition_otherwise_is_refused(tmp_path: Path) -> None:
+    """Con otra landing o en otro lugar que en la fila: el bridge daria 503 con la version nueva."""
+    for row, why in (({**SI2, "landing": {**SI2_LANDING, "page_path": "/att1/prueba/otra"}}, "con otra landing"),
+                     ({**SI2, "posicion": 1}, "en otro lugar de la lista"),
+                     ({**SI2, "landing": None}, "con otra landing")):
+        docker = FakeDocker(state={**current(), "sumadas": [row]})
+        code, out = run(docker, *ARGS, "--manifiesto", str(ATT1_CON))
+        assert code == script.EXIT_REFUSED and f"att1: si2c5i2i (el manifiesto la declara {why})" in out, out
+        assert docker.publishes() == []
+    # El manifiesto que la tiene como oferta por defecto tampoco sirve.
+    text = ATT1_CON.read_text(encoding="utf-8").replace("por_defecto = true\n", "", 1).replace(
+        'origen = "otro"\n', 'origen = "otro"\npor_defecto = true\n', 1)
+    default = tmp_path / "instancia.toml"
+    default.write_text(text, encoding="utf-8")
+    code, out = run(FakeDocker(state={**current(), "sumadas": [SI2]}), *ARGS, "--manifiesto", str(default))
+    assert code == script.EXIT_REFUSED and "si2c5i2i (el manifiesto la tiene como oferta por defecto)" in out, out
 
 
 def test_without_offer_additions_nothing_changes() -> None:

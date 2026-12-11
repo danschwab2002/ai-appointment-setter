@@ -35,10 +35,37 @@ What it proves, in order:
 7. going back with inbox 12 (the provisional Channel::Api, which had a binding)
    publishes v3 on inbox 12;
 8. every psql call carried its values in the COPY block, never in the SQL text.
+
+The base has the table of the offers added from the page (the whole chain is applied) and
+no row in it: the script reads no ``sumadas`` and goes on without ``--manifiesto``, as
+before G1-06 E5.
+
+Then ATT1 with an offer added from the page (G1-06 E5, instance-offer-additions-v1 1.3.0),
+in a second disposable database: the base is the one tests/sql/followup_engine/
+real_postgres_add_instance_offers.py builds (binding att1 v1 with gopi6lh7 and three
+additional offers on inbox 11 of account 2, its inbound scope, its catalog row and the
+four pilot scopes), the controls paused, and si2c5i2i proposed, validated and approved
+through approver_publish_instance_offer_v1 with the plan the page builds. The new inbox
+is 15, a WhatsApp inbox of account 2 built from the shape of inbox 11. The new manifest
+is tests/fixtures/instances/att1-523da17-20261210/instancia.toml (si2c5i2i at the end)
+with the inbox, the binding version and the inbound scope version of the change:
+
+9. without ``--manifiesto``, and with a manifest that does not declare si2c5i2i (the one of
+   2026-12-03), it refuses, in seco and with ``--aplicar``, and nothing changes;
+10. a manifest that declares si2c5i2i with another landing, or in another place of the
+    list, is refused too (the bridge compares the row with the manifest tuple by tuple and
+    in order: it would give 503), and nothing changes;
+11. with the manifest that declares it in the same place, it publishes: binding v2 on inbox
+    15 keeps si2c5i2i at the end with its landing, the catalog row of si2c5i2i is copied to
+    the inbound scope v2 and the four pilot scopes v2 keep it; the bridge with the new
+    manifest reads exactly that row (resolve_commercial_ally_runtime_binding_v2 gives no
+    ``sumadas`` for v2, and the manifest is the row), so /ready would be 200;
+12. after that, the script reads no ``sumadas`` (the addition is tied to the retired v1).
 """
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import io
 import json
@@ -47,6 +74,7 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -60,6 +88,16 @@ STORE_SPEC.loader.exec_module(store)
 script = importlib.util.module_from_spec(SCRIPT_SPEC)
 sys.modules[SCRIPT_SPEC.name] = script
 SCRIPT_SPEC.loader.exec_module(script)
+# La base con forma de ATT1 y la aprobacion de una sumada: las del arnes de add_instance_offers.
+OFFERS_SPEC = importlib.util.spec_from_file_location(
+    "real_postgres_add_instance_offers", ROOT / "tests/sql/followup_engine/real_postgres_add_instance_offers.py")
+assert OFFERS_SPEC and OFFERS_SPEC.loader
+offers = importlib.util.module_from_spec(OFFERS_SPEC)
+OFFERS_SPEC.loader.exec_module(offers)
+from bridge.commercial_ally import CommercialAllyConfig  # noqa: E402
+from bridge.instance_manifest import InstanceManifest  # noqa: E402
+from bridge.offer_approval import publish_plan  # noqa: E402
+from bridge.offer_overlay import expected_with_additions, parse_additions  # noqa: E402
 
 CAPTURE = json.loads((FIXTURES / "inbox_binding_version/chatwoot_inboxes_20261025.json").read_text(encoding="utf-8"))
 MANIFEST = tomllib.loads((FIXTURES / "instances/att1/instancia.toml").read_text(encoding="utf-8"))
@@ -72,6 +110,7 @@ NEW_INBOX = 13
 ENV = {"CONTENEDOR_DB": "maribel_db", "CONTENEDOR_CHATWOOT_DB": "chatwoot-db", "BASE_CHATWOOT_DB": "infra",
        "CONTENEDOR_BRIDGE": "maribel_appointment-bridge"}
 SCOPES = ("maribel-recuperacion", "maribel-primer-contacto")
+ATT1_NEW_INBOX = 15
 TABLES = ("commercial_ally_runtime_bindings", "commercial_ally_hotmart_purchase_policies",
           "inbound_commercial_scope_versions", "checkout_offer_catalog", "human_handoff_projection_policies",
           "pilot_scope_versions", "pilot_runtime_controls", "pilot_control_events")
@@ -185,6 +224,11 @@ def install() -> None:
     # empieza con flow_store (flow_store_inbox_binding_ci en la CI).
     store.install_schema()
     seed()
+    install_chatwoot()
+
+
+def install_chatwoot() -> None:
+    """La base de Chatwoot de la base de la instancia en uso (la de Maribel o la de ATT1)."""
     chatwoot = chatwoot_env()["PGDATABASE"]
     store.query(f'drop database if exists "{chatwoot}"')
     store.query(f'create database "{chatwoot}"')
@@ -192,14 +236,16 @@ def install() -> None:
     templates = json.dumps(whatsapp["message_templates"], ensure_ascii=True).replace("'", "''")
     inboxes = [*CAPTURE["inboxes"],
                {**CAPTURE["inboxes"][0], "id": NEW_INBOX, "account_id": ACCOUNT, "channel_id": 30},
-               {**CAPTURE["inboxes"][1], "id": 14, "channel_id": 31}]
+               {**CAPTURE["inboxes"][1], "id": 14, "channel_id": 31},
+               {**CAPTURE["inboxes"][0], "id": ATT1_NEW_INBOX, "account_id": 2, "channel_id": 32}]
     sql = ["create table inboxes (id integer primary key, account_id integer, channel_type text, "
            "channel_id integer, enable_auto_assignment boolean);",
            "create table channel_whatsapp (id integer primary key, account_id integer, phone_number text, "
            "provider text, message_templates jsonb);",
            f"insert into channel_whatsapp values ({whatsapp['id']}, {whatsapp['account_id']}, '+10000000000', "
            f"'{whatsapp['provider']}', '{templates}'::jsonb);",
-           f"insert into channel_whatsapp values (30, {ACCOUNT}, '+10000000001', 'whatsapp_cloud', '{templates}'::jsonb);"]
+           f"insert into channel_whatsapp values (30, {ACCOUNT}, '+10000000001', 'whatsapp_cloud', '{templates}'::jsonb);",
+           f"insert into channel_whatsapp values (32, 2, '+10000000002', 'whatsapp_cloud', '{templates}'::jsonb);"]
     for inbox in inboxes:
         sql.append(f"insert into inboxes values ({inbox['id']}, {inbox['account_id']}, '{inbox['channel_type']}', "
                    f"{inbox['channel_id']}, {str(inbox['enable_auto_assignment']).lower()});")
@@ -228,6 +274,11 @@ def main() -> None:
     docker, terminal = ShimDocker(), ShimTerminal()
     ops = script.Ops(script.Config.from_env(ENV, needs_bridge=False), docker=docker, terminal=terminal)
     before = snapshot()
+
+    # 0. la tabla de las sumadas existe y esta vacia: la lectura no trae ninguna y nada pide --manifiesto.
+    store.require(store.query("select to_regclass('public.instance_offer_additions') is not null") == "t",
+                  "the chain has the table of the added offers")
+    store.require(ops.read_current(TENANT).get("sumadas") == [], "no added offers in Maribel")
 
     # 1. lo que no sirve se frena sin escribir.
     for inbox, expected in ((OLD_INBOX, "ya tiene el binding"), (11, "es de la cuenta 2"),
@@ -306,7 +357,148 @@ def main() -> None:
         body = sql.split("\\.\n", 1)[1]
         for literal in ("'lancemos'", "llego el numero", "'dan'"):
             store.require(literal not in body, f"{literal} in the SQL text")
+
+    att1()
     print("inbox_binding_version_real_postgres=OK")
+
+
+# ---------------------------------------------------------------------------
+# ATT1 con una oferta sumada desde la pagina (G1-06 E5).
+# ---------------------------------------------------------------------------
+
+ATT1_TABLES = (*TABLES, "instance_offer_additions", "hotmart_purchase_intent_scopes")
+ATT1_SCOPES = ("att1-ficha", "att1-pago-rechazado", "att1-primer-contacto", "att1-recuperacion")
+
+
+def use_att1_database() -> None:
+    """Una base descartable aparte: el binding de un tenant se mueve entero, y el de Maribel ya esta."""
+    url = urlsplit(store.DATABASE_URL)
+    name = url.path.lstrip("/") + "_att1"
+    store.query(f'drop database if exists "{name}"')
+    store.query(f'create database "{name}"')
+    other = urlunsplit(url._replace(path="/" + name))
+    store.DATABASE_URL = other
+    offers.store.DATABASE_URL = other
+
+
+def att1_manifest(text: str | None = None, *, replace: tuple[tuple[str, str], ...] = ()) -> Path:
+    """El manifiesto nuevo de ATT1: el del 2026-12-10 (si2c5i2i al final) con lo que cambia el inbox."""
+    text = offers.ATT1_AFTER.read_text(encoding="utf-8") if text is None else text
+    for old, new in (("\ninbox_id = 11\n", f"\ninbox_id = {ATT1_NEW_INBOX}\n"), ("\nbinding_version = 1\n", "\nbinding_version = 2\n"),
+                     ("\nscope_version = 1\n", "\nscope_version = 2\n"), *replace):
+        store.require(text.count(old) == 1, f"{old!r} is not once in the manifest")
+        text = text.replace(old, new)
+    return offers.att1_text(text)
+
+
+def si2_elsewhere() -> str:
+    """El manifiesto del 2026-12-10 con el bloque de si2c5i2i antes de la primera oferta adicional."""
+    text = offers.ATT1_AFTER.read_text(encoding="utf-8")
+    start = text.index('[[hotmart.ofertas]]\ncodigo = "si2c5i2i"')
+    block = text[start:text.index("\n\n", start) + 2]
+    first = text.index('[[hotmart.ofertas]]\ncodigo = "bmaztyhg"')
+    return text[:first] + block + text[first:start] + text[start + len(block):]
+
+
+def att1_snapshot() -> dict[str, str]:
+    return {table: store.query(f"select count(*) || ':' || coalesce(md5(string_agg(t::text, '|' order by t::text)), '') "
+                               f"from public.{table} t") for table in ATT1_TABLES}
+
+
+def att1() -> None:
+    use_att1_database()
+    store.install_schema()
+    # La politica que nombran los scopes del piloto de la base de add_instance_offers (alli la siembra Maribel).
+    store.query("""
+      insert into public.followup_policy_versions
+        (policy_key, version, status, purpose, timezone, business_windows, grace_period, expires_after,
+         max_automatic_messages, steps, approved_by, approved_at, published_at)
+      values ('maribel-recuperacion-un-toque', 1, 'published', 'cart_recovery', 'America/Mexico_City',
+              '[{"days":[1,2,3,4,5,6,7],"start":"09:00","end":"21:00"}]'::jsonb, '0 seconds', '1 day', 1,
+              '[{"mode":"freeform","step_key":"first_contact"}]'::jsonb, 'aprovisionar', now(), now())""")
+    offers.seed_att1()
+    install_chatwoot()
+    for key in ATT1_SCOPES:  # la base las deja armadas, como en ATT1; el cambio de inbox pide pausarlas
+        version, generation = store.query(f"select scope_version || '|' || generation from public.pilot_runtime_controls "
+                                          f"where scope_key = '{key}'").split("|")
+        paused = store.query(f"select runtime_state from public.set_lancemos_pilot_runtime_state("
+                             f"'{key}', {version}, {generation}, 'paused', 'test', 'pausado para mover el inbox')")
+        store.require(paused == "paused", f"{key}: {paused}")
+    si2 = offers.validated_addition("si2c5i2i", "prueba-lanzamiento", "/att1/prueba/lanzamiento")
+    view = offers.approver("approver_get_instance_offer_v1", si2)
+    published = offers.approver("approver_publish_instance_offer_v1", si2, view["fingerprint"],
+                                publish_plan(offers.att1_config(), view))
+    store.require(published.get("ok") is True and published.get("status") == "publicada", published)
+
+    docker, terminal = ShimDocker(), ShimTerminal()
+    ops = script.Ops(script.Config.from_env(ENV, needs_bridge=False), docker=docker, terminal=terminal)
+    # Lo que lee el script: la sumada, su lugar en la fila del binding (cuarta adicional) y su landing.
+    landing = {"offer_code": "si2c5i2i", "site": "metodoraizana", "landing_id": "prueba-lanzamiento",
+               "page_host": "www.metodoraizana.com", "page_path": "/att1/prueba/lanzamiento"}
+    read_before = ops.read_current(TENANT).get("sumadas")
+    store.require(read_before == [{"funnel_ref": "att1", "codigo": "si2c5i2i", "posicion": 4, "landing": landing}],
+                  f"the added offer: {read_before}")
+    base_att1 = ["--tenant", TENANT, "--inbox-nuevo", str(ATT1_NEW_INBOX), "--quien", "dan", "--motivo", "otro numero"]
+    before = att1_snapshot()
+
+    # 9. sin --manifiesto, o con uno que no la declara: frena, en seco y con --aplicar, sin escribir.
+    old = offers.att1_text(offers.ATT1_BEFORE.read_text(encoding="utf-8").replace(
+        "\ninbox_id = 11\n", f"\ninbox_id = {ATT1_NEW_INBOX}\n", 1))
+    for extra, expected in (((), "hay ofertas sumadas desde la pagina publicadas (att1: si2c5i2i)"),
+                            (("--manifiesto", str(old)), "el manifiesto nuevo no declara ofertas sumadas desde la "
+                                                          "pagina que estan publicadas (att1: si2c5i2i)")):
+        for apply in ((), ("--aplicar",)):
+            code, out = run(ops, *base_att1, *extra, *apply)
+            store.require(code == 1 and expected in out, f"{extra} {apply}: {code} {out}")
+    store.require(att1_snapshot() == before, "a refused publish changed something")
+
+    # 10. declarada con otra landing o en otro lugar de la lista: el bridge daria 503, frena.
+    other_landing = att1_manifest(replace=(("/att1/prueba/lanzamiento", "/att1/prueba/choca"),))
+    other_place = att1_manifest(si2_elsewhere())
+    for manifest, expected in ((other_landing, "att1: si2c5i2i (el manifiesto la declara con otra landing)"),
+                               (other_place, "att1: si2c5i2i (el manifiesto la declara en otro lugar de la lista)")):
+        for apply in ((), ("--aplicar",)):
+            code, out = run(ops, *base_att1, "--manifiesto", str(manifest), *apply)
+            store.require(code == 1 and expected in out, f"{manifest} {apply}: {code} {out}")
+    store.require(att1_snapshot() == before, "a clashing manifest changed something")
+
+    # 11. declarada en el mismo lugar: publica.
+    manifest = att1_manifest()
+    code, out = run(ops, *base_att1, "--manifiesto", str(manifest))
+    store.require(code == 0 and "binding att1: v1 (retired) -> v2 (active)" in out and "EN SECO" in out, out)
+    store.require(att1_snapshot() == before, "the dry run changed something")
+    code, out = run(ops, *base_att1, "--manifiesto", str(manifest), "--aplicar")
+    store.require(code == 0 and "APLICADO" in out, out)
+    bindings = store.query("select string_agg(binding_version || ':' || status || ':' || chatwoot_inbox_id || ':' "
+                           "|| inbound_scope_version, ',' order by binding_version) "
+                           "from public.commercial_ally_runtime_bindings where funnel_ref = 'att1'")
+    store.require(bindings == f"1:retired:11:1,2:active:{ATT1_NEW_INBOX}:2", bindings)
+    read = json.loads(store.query("select public.resolve_commercial_ally_runtime_binding_v2('lancemos', 'att1', 2)::text"))
+    row = CommercialAllyConfig.from_binding_row(read["binding"])
+    store.require(row.additional_offer_codes == ("bmaztyhg", "2uafw5bg", "wmkq4ba9", "si2c5i2i"),
+                  f"binding v2: {row.additional_offer_codes}")
+    store.require(read.get("sumadas") == [], f"v2 has no added offers of its own: {read.get('sumadas')}")
+    config = InstanceManifest.from_toml_file(manifest).to_commercial_ally_config()
+    expected, layer = expected_with_additions(config, parse_additions(read["sumadas"]))
+    store.require(layer == () and expected == row,
+                  "the bridge with the new manifest would not read binding v2: "
+                  + ", ".join(f.name for f in dataclasses.fields(row) if getattr(row, f.name) != getattr(expected, f.name)))
+    store.require(store.query("select count(*) from public.checkout_offer_catalog where offer_code = 'si2c5i2i' "
+                              "and scope_key = 'att1-inbound' and scope_version = 2 and status = 'active'") == "1",
+                  "catalog row of si2c5i2i in the inbound scope v2")
+    for key in ATT1_SCOPES:
+        got = store.query(f"select c.scope_version || ':' || c.runtime_state || ':' || s.chatwoot_inbox_id || ':' || "
+                          f"('si2c5i2i' = any(s.additional_offer_codes)) from public.pilot_runtime_controls c "
+                          f"join public.pilot_scope_versions s on s.scope_key = c.scope_key and s.version = c.scope_version "
+                          f"where c.scope_key = '{key}'")
+        store.require(got.split(":", 1)[1] == f"inactive:{ATT1_NEW_INBOX}:true", f"{key}: {got}")
+
+    # 12. la sumada quedo atada a la v1 retirada: la lectura ya no la trae.
+    store.require(ops.read_current(TENANT).get("sumadas") == [], "the added offer still counts after the change")
+    for sql in docker.scripts:
+        body = sql.split("\\.\n", 1)[1]
+        for literal in ("'lancemos'", "otro numero", "'dan'"):
+            store.require(literal not in body, f"{literal} in the SQL text")
 
 
 if __name__ == "__main__":
