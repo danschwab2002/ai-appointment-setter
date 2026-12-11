@@ -89,6 +89,7 @@ from .flow_approval import (
 )
 from .flow_audience_sweeper import HEALTH_MAX_AGE
 from .flow_validator import FOLLOWUP_OPT_OUT_BUTTON
+from .header_media_probe import MediaCheck, download_bytes_estimate, probe_media
 from .lead_first_name import TEMPLATE_NEUTRAL_GREETING
 
 __all__ = [
@@ -96,8 +97,10 @@ __all__ = [
     "BulkListReviewer",
     "BulkSendReportSource",
     "ImageCheck",
+    "MediaCheck",
     "ListMember",
     "country_code_for_time_zone",
+    "probe_video",
     "routes",
     "send_window",
 ]
@@ -129,10 +132,7 @@ _COUNTRY_BY_ZONE_PREFIX = (
     ("America/Mexico_City", "52"),
     ("America/Argentina/", "54"),
 )
-# La imagen del encabezado: lo que acepta Meta (masivo.py, probar_imagen) y lo que conviene (el mapa).
-_IMAGE_TYPES = ("image/png", "image/jpeg")
-_IMAGE_MAX_BYTES = 5 * 1024 * 1024
-_IMAGE_LIGHT_BYTES = 300 * 1024
+# El medio del encabezado: los topes y el contenido los revisa ``header_media_probe`` (G1-17, E1).
 _IMAGE_CACHE_SECONDS = 600.0
 _SAFE_CSV_START = re.compile(r"^[=+\-@\t\r]")
 
@@ -257,39 +257,22 @@ class BulkSendReportSource(Protocol):
     async def report(self, send_id: str) -> BulkSendReport: ...
 
 
-@dataclass(frozen=True)
-class ImageCheck:
-    """Lo que se sabe de la imagen del encabezado: ``problem`` en castellano si no sirve."""
-
-    ok: bool
-    size: int | None = None
-    content_type: str | None = None
-    problem: str | None = None
+# Lo que se sabe del medio del encabezado (``header_media_probe.MediaCheck``). El nombre viejo queda: la
+# pagina y sus pruebas lo usan para la imagen.
+ImageCheck = MediaCheck
 
 
 async def probe_image(url: str, *, transport: httpx.AsyncBaseTransport | None = None) -> ImageCheck:
-    """Baja la imagen (hasta 5 MB + 1 byte) como ``probar_imagen`` de masivo.py: https, 200, png o jpeg."""
-    if not re.fullmatch(r"https://\S+", url or ""):
-        return ImageCheck(False, problem="la imagen tiene que ir con https://")
-    try:
-        async with httpx.AsyncClient(transport=transport, timeout=15.0, follow_redirects=True) as client:
-            async with client.stream("GET", url, headers={"User-Agent": "bulk-send-page/1"}) as response:
-                if response.status_code != 200:
-                    return ImageCheck(False, problem=f"no se pudo bajar (HTTP {response.status_code})")
-                kind = (response.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
-                size = 0
-                async for chunk in response.aiter_bytes():
-                    size += len(chunk)
-                    if size > _IMAGE_MAX_BYTES:
-                        break
-    except httpx.HTTPError as error:
-        return ImageCheck(False, problem=f"no se pudo bajar ({type(error).__name__})")
-    if kind not in _IMAGE_TYPES:
-        return ImageCheck(False, size=size, content_type=kind or None,
-                          problem=f"es {kind or 'de un tipo desconocido'}: Meta acepta png o jpeg")
-    if size > _IMAGE_MAX_BYTES:
-        return ImageCheck(False, size=size, content_type=kind, problem="pesa más de 5 MB")
-    return ImageCheck(True, size=size, content_type=kind)
+    """Baja la imagen (hasta 5 MB + 1 byte) y la revisa con ``header_media_probe`` (G1-17, E1): https, 200,
+    png o jpeg, hasta 5 MB (lo de siempre, mismo resultado y mismos textos) y, ademas, que el contenido sea
+    un PNG o JPEG de 8 bits a color, que es lo que Meta acepta."""
+    return await probe_media(url, "image", transport=transport, timeout=15.0)
+
+
+async def probe_video(url: str, *, transport: httpx.AsyncBaseTransport | None = None) -> MediaCheck:
+    """Baja el video (hasta 16 MB + 1 byte) y lo revisa con ``header_media_probe``: el link en la forma que
+    Chatwoot no cambia, video/mp4, hasta 16 MB, H.264 y AAC o sin audio."""
+    return await probe_media(url, "video", transport=transport)
 
 
 def country_code_for_time_zone(time_zone: str | None) -> str | None:
@@ -502,7 +485,21 @@ def _render_message(body: str, variables: Sequence[object], initial: str | None)
     return re.sub(r"\{\{\s*(\d+)\s*\}\}", lambda m: values.get(m.group(1), m.group(0)), body)
 
 
-def _template_html(template: Mapping[str, Any] | None, view: Mapping[str, Any], image: ImageCheck | None) -> str:
+def _weight_text(size: int) -> str:
+    return f"{size / 1024:.0f} KB" if size < 1024 * 1024 else f"{size / (1024 * 1024):.1f} MB".replace(".", ",")
+
+
+def _download_text(size: int | None, people: int | None) -> str:
+    """«Meta va a bajar este archivo N veces: ≈X GB» (peso × personas: Meta lo baja en cada mensaje)."""
+    total = download_bytes_estimate(size, people)
+    if total is None:
+        return ""
+    amount = (f"{total / 1024 ** 3:.1f} GB" if total >= 1024 ** 3 else f"{total / 1024 ** 2:.0f} MB").replace(".", ",")
+    return f"<p>Meta va a bajar este archivo {people} veces (una por mensaje): ≈{_esc(amount)}.</p>"
+
+
+def _template_html(template: Mapping[str, Any] | None, view: Mapping[str, Any], image: ImageCheck | None,
+                   people: int | None = None) -> str:
     name, language = view.get("template_name"), view.get("template_language")
     head = f"<p><strong>{_esc(name)}</strong> ({_esc(language)})"
     if template is None:
@@ -523,7 +520,21 @@ def _template_html(template: Mapping[str, Any] | None, view: Mapping[str, Any], 
         lines.append('<div class="notice notice--warn"><p>La plantilla no tiene la respuesta rápida «No más '
                      "mensajes»: un masivo no sale sin ella.</p></div>")
     url = view.get("header_image_url")
-    if header_format == "IMAGE" or url:
+    if header_format == "VIDEO":
+        if not url:
+            lines.append('<div class="notice notice--warn"><p>La plantilla lleva video y el masivo no tiene el link '
+                         "del video.</p></div>")
+        elif image is None:
+            lines.append(f"<p>Video: {_esc(url)} (no se comprobó).</p>")
+        elif image.ok:
+            note = (" Pesa más de 8 MB: conviene uno más liviano, Meta lo baja por cada persona."
+                    if image.heavy else "")
+            lines.append(f"<p>Video: {_esc(url)} · {_esc(image.content_type)} · {_weight_text(image.size or 0)} · "
+                         f"{_esc(image.codecs_text)}, se puede bajar.{_esc(note)}</p>")
+            lines.append(_download_text(image.size, people))
+        else:
+            lines.append(f'<div class="notice notice--warn"><p>Video: {_esc(url)}: {_esc(image.problem)}.</p></div>')
+    elif header_format == "IMAGE" or url:
         if not url:
             lines.append('<div class="notice notice--warn"><p>La plantilla lleva imagen y el masivo no tiene el link '
                          "de la imagen.</p></div>")
@@ -532,8 +543,9 @@ def _template_html(template: Mapping[str, Any] | None, view: Mapping[str, Any], 
         elif image.ok:
             weight = f"{(image.size or 0) / 1024:.0f} KB"
             note = (" Pesa más de 300 KB: conviene una más liviana, Meta la baja por cada persona."
-                    if (image.size or 0) > _IMAGE_LIGHT_BYTES else "")
+                    if image.heavy else "")
             lines.append(f"<p>Imagen: {_esc(url)} · {_esc(image.content_type)} · {weight}, se puede bajar.{_esc(note)}</p>")
+            lines.append(_download_text(image.size, people))
         else:
             lines.append(f'<div class="notice notice--warn"><p>Imagen: {_esc(url)}: {_esc(image.problem)}.</p></div>')
     return "".join(lines)
@@ -615,7 +627,8 @@ def render_send(view: Mapping[str, Any], *, csrf: str, done: Mapping[str, str], 
                      "</p></div>")
 
     parts.append('<section class="panel"><div class="panel-heading"><h2>La plantilla</h2></div>'
-                 f'<div class="panel-body">{_template_html(template, view, image)}</div></section>')
+                 f'<div class="panel-body">{_template_html(template, view, image, eligible if vetted else None)}'
+                 "</div></section>")
 
     # La lista.
     body = []
@@ -877,6 +890,7 @@ def routes(*, chatwoot: Any, inbox_id: int, country_code: str | None, sending_ke
            reviewer: BulkListReviewer | None = None, report: BulkSendReportSource | None = None,
            campaigns: Callable[[], Sequence[Any]] | None = None,
            image_probe: Callable[[str], Awaitable[ImageCheck]] | None = probe_image,
+           video_probe: Callable[[str], Awaitable[MediaCheck]] | None = probe_video,
            max_upload_bytes: int = DEFAULT_MAX_BYTES,
            warmup: Callable[[Mapping[str, Any]], Awaitable[Mapping[str, Any]]] | None = None,
            person_cap: Callable[[Mapping[str, Any]], Awaitable[Mapping[str, Any]]] | None = None,
@@ -892,6 +906,7 @@ def routes(*, chatwoot: Any, inbox_id: int, country_code: str | None, sending_ke
     ``report``: el reporte del envio (encargo 10); sin el, la pagina no lo muestra.
     ``campaigns``: los segmentos de campana del bridge (``LiveSegmentCatalog.segments``), para decir si la
     etiqueta esta vigente; sin el, no se dice. ``image_probe``: baja la imagen; ``None`` no la baja.
+    ``video_probe``: baja el video de una plantilla con encabezado ``VIDEO`` (G1-17); ``None`` no lo baja.
     ``warmup``: el calentamiento del numero (``BulkSendWarmup.view_for``, F2); sin el (flag apagado) la
     pagina no lo muestra ni lo mira al confirmar.
     ``person_cap``: cuantas de las que van ya estan en el tope por persona (``person_cap_view`` del cableado,
@@ -899,7 +914,7 @@ def routes(*, chatwoot: Any, inbox_id: int, country_code: str | None, sending_ke
     (``FLOW_ENGINE_NATIVE_PERSON_CAP_ENABLED`` apagado), la pagina no lo dice.
     """
     keys = tuple(dict.fromkeys((sending_key, *portfolio_keys)))
-    image_cache: dict[str, tuple[float, ImageCheck]] = {}
+    image_cache: dict[tuple[str, str], tuple[float, MediaCheck]] = {}
 
     def register(app: FastAPI, tools: PageTools) -> None:
         store, instance = tools.store, tools.instance
@@ -924,18 +939,24 @@ def routes(*, chatwoot: Any, inbox_id: int, country_code: str | None, sending_ke
                 return None
             return _template_of(catalog, str(view.get("template_name")), str(view.get("template_language")))
 
-        async def image_of(view: Mapping[str, Any]) -> ImageCheck | None:
+        async def image_of(view: Mapping[str, Any], template: Mapping[str, Any] | None) -> MediaCheck | None:
+            """El medio del encabezado: un video si la plantilla lleva ``VIDEO``; si no, una imagen (como
+            siempre, aunque no se haya podido leer la plantilla)."""
             url = view.get("header_image_url")
-            if image_probe is None or not isinstance(url, str) or not url:
+            headers = _components(template, "HEADER") if template is not None else []
+            media_type = "video" if headers and str(headers[0].get("format") or "") == "VIDEO" else "image"
+            probe = video_probe if media_type == "video" else image_probe
+            if probe is None or not isinstance(url, str) or not url:
                 return None
-            cached = image_cache.get(url)
+            cached = image_cache.get((media_type, url))
             if cached is not None and time.monotonic() - cached[0] < _IMAGE_CACHE_SECONDS:
                 return cached[1]
             try:
-                checked = await image_probe(url)
+                checked = await probe(url)
             except Exception as error:  # noqa: BLE001
-                checked = ImageCheck(False, problem=f"no se pudo comprobar ({type(error).__name__})")
-            image_cache[url] = (time.monotonic(), checked)
+                checked = MediaCheck(False, problem=f"no se pudo comprobar ({type(error).__name__})",
+                                     media_type=media_type)
+            image_cache[(media_type, url)] = (time.monotonic(), checked)
             return checked
 
         def campaign_of(view: Mapping[str, Any]) -> str | None:
@@ -1011,9 +1032,10 @@ def routes(*, chatwoot: Any, inbox_id: int, country_code: str | None, sending_ke
                 logger.info("flow_approval route=bulk_send status=503")
                 return _page(TITLE, "El almacén no contestó. Probá en un rato.", 503)
             csrf = tools.config.csrf_token(secret)
+            template = await template_of(view)
             body = render_send(
                 view, csrf=csrf, done=_done_from_query(request, tools.config, secret),
-                template=await template_of(view), image=await image_of(view), readings=readings(),
+                template=template, image=await image_of(view, template), readings=readings(),
                 sending=sending_key, campaign=campaign_of(view), report=await report_of(view),
                 has_reviewer=reviewer is not None, now=tools.now(), warmup=await warmup_of(view),
                 person_cap=await person_cap_of(view))
