@@ -278,7 +278,7 @@ Volver a sumar una oferta retirada es una propuesta nueva (otra fila), con el mi
 
 `--verificar` imprime el estado de cada una y da NO VERIFICADO si alguna choca. Sumar con un manifiesto que choca frena sin escribir.
 
-**`publish_inbox_binding_version.py`.** Lee las sumadas publicadas sobre los bindings activos del tenant (con `\if`, si existe la tabla). Si hay alguna, frena sin escribir salvo que `--manifiesto <instancia.toml nuevo>` las declare a todas: la versión nueva copia la fila con ellas, pero las sumadas quedan atadas a la versión vieja y el bridge con el manifiesto nuevo no las contaría.
+**`publish_inbox_binding_version.py`.** Lee las sumadas publicadas sobre los bindings activos del tenant (con `\if`, si existe la tabla). Si hay alguna, frena sin escribir salvo que `--manifiesto <instancia.toml nuevo>` las declare a todas **como las tiene la fila**: en el mismo lugar de la lista de ofertas adicionales y con la misma landing, y no como oferta por defecto. La versión nueva copia la fila con ellas, pero las sumadas quedan atadas a la versión vieja y el bridge con el manifiesto nuevo no las contaría; compara la fila con el manifiesto tupla por tupla y en orden, así que una sumada declarada con otra landing o en otro lugar también dejaría el `/ready` en 503. La lectura trae, de cada sumada, su `posicion` en `additional_offer_codes` de la fila y su `landing` de `additional_offer_landings`. Probado contra Postgres real en `tests/sql/followup_engine/real_postgres_inbox_binding_version.py` (ATT1 con `si2c5i2i` aprobada desde la página).
 
 ### La guía del AE
 
