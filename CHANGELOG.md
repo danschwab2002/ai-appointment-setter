@@ -12,6 +12,10 @@ Cada tag `vX.Y.Z` publica tres imágenes en GHCR con ese tag: `ghcr.io/danschwab
 
 Lo que ya está en `main` y todavía no tiene versión. El número se elige al publicar.
 
+### Corregido
+
+- **`publish_inbox_binding_version.py` frena también si el manifiesto nuevo declara una oferta sumada desde la página con otra landing, en otro lugar de la lista o como oferta por defecto ([instance-offer-additions-v1](docs/contracts/instance-offer-additions-v1.md) §10).** Hasta acá solo miraba que el código estuviera declarado: un manifiesto con la sumada en otro lugar pasaba la guarda, la versión nueva se publicaba y el bridge, al compararla con ese manifiesto, daba 503 hasta corregirlo. Ahora la lectura trae el lugar y la landing de cada sumada en la fila y el script frena sin escribir. El caso de ATT1 con `si2c5i2i` queda probado contra Postgres real (frena sin el manifiesto, con uno que no la declara y con uno que la declara distinto; publica con el que la declara igual, y el bridge leería la fila nueva tal cual). Sin migración.
+
 ## [1.51.0] - 2026-12-10
 
 Una menor sobre la 1.50.0, con cuatro PR (#565 a #567 y #569) y una migración. **Retirar desde la página una oferta que sumó el AE, los scripts conscientes de la capa y la guía del AE** (G1-06 E5 y E6, #565), **el tope por persona que cuenta el masivo y no frena el registro** (G1-16, #566), **el nombre nuevo de la app de Slack** (#567, solo documentación) y **el AE recuerda el tope por persona al arrancar a configurar envíos** (G1-16, #569). Todo apagado por defecto, detrás de `AGENT_OFFER_ADDITIONS_ENABLED` y `FLOW_ENGINE_NATIVE_PERSON_CAP_ENABLED`.

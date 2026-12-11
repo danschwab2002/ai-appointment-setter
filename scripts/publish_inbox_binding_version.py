@@ -250,7 +250,11 @@ SQL_CURRENT_ADDITIONS = (
     "select to_regclass('public.instance_offer_additions') is not null as offer_additions \\gset\n"
     "\\if :offer_additions\n"
     + SQL_CURRENT.replace("@SUMADAS@", f"""coalesce((select jsonb_agg(jsonb_build_object(
-        'funnel_ref', a.funnel_ref, 'codigo', a.offer_code) order by a.funnel_ref, a.approved_at, a.id)
+        'funnel_ref', a.funnel_ref, 'codigo', a.offer_code,
+        'posicion', array_position(b.additional_offer_codes, a.offer_code),
+        'landing', (select l from jsonb_array_elements(b.additional_offer_landings) l
+                     where l ->> 'offer_code' = a.offer_code limit 1))
+        order by a.funnel_ref, a.approved_at, a.id)
       from public.instance_offer_additions a
       join public.commercial_ally_runtime_bindings b
         on b.tenant_ref = a.tenant_ref and b.ally_ref = a.ally_ref and b.funnel_ref = a.funnel_ref
@@ -730,7 +734,12 @@ def show_plan(ops: Ops, plan: Mapping[str, Any], inbox_info: Mapping[str, Any], 
 
 
 def check_additions(current: Mapping[str, Any], manifest_path: Path | None) -> None:
-    """Frena si hay ofertas sumadas publicadas que el manifiesto nuevo no declara."""
+    """Frena si hay ofertas sumadas publicadas que el manifiesto nuevo no declara como las tiene la fila.
+
+    La version nueva copia la fila del binding con las sumadas adentro, y el bridge compara esa fila
+    con el manifiesto tupla por tupla y en orden: una sumada que el manifiesto no declara, o que
+    declara con otra landing o en otro lugar de la lista, deja el ``/ready`` en 503.
+    """
     added = [item for item in current.get("sumadas") or [] if isinstance(item, Mapping)]
     if not added:
         return
@@ -742,12 +751,14 @@ def check_additions(current: Mapping[str, Any], manifest_path: Path | None) -> N
     src = Path(__file__).resolve().parents[1] / "src"
     if str(src) not in sys.path:
         sys.path.insert(0, str(src))
+    from bridge.commercial_ally import OfferLanding
     from bridge.instance_manifest import InstanceManifest, ManifestError
 
     try:
         configs = InstanceManifest.from_toml_file(manifest_path).to_commercial_ally_configs()
     except (ManifestError, OSError) as error:
         raise Refused(f"el manifiesto no valida: {error}") from error
+    by_funnel = {config.funnel_ref: config for config in configs}
     accepted = {config.funnel_ref: set(config.accepted_offer_codes) for config in configs}
     lost = [item for item in added if item.get("codigo") not in accepted.get(str(item.get("funnel_ref")), set())]
     if lost:
@@ -755,6 +766,27 @@ def check_additions(current: Mapping[str, Any], manifest_path: Path | None) -> N
                       + ", ".join(f"{item.get('funnel_ref')}: {item.get('codigo')}" for item in lost)
                       + "): la version nueva del binding las perderia. Declaralas al final del manifiesto o "
                       "retiralas antes desde la pagina")
+    clashes = []
+    for item in added:
+        config, code = by_funnel[str(item.get("funnel_ref"))], item.get("codigo")
+        declared = {landing.offer_code: landing for landing in config.additional_offer_landings}
+        try:
+            in_row = OfferLanding.from_json(item.get("landing"))
+        except (TypeError, ValueError):
+            in_row = None
+        if code == config.offer_code:
+            why = "el manifiesto la tiene como oferta por defecto"
+        elif declared.get(code) != in_row:
+            why = "el manifiesto la declara con otra landing"
+        elif config.additional_offer_codes.index(code) + 1 != item.get("posicion"):
+            why = "el manifiesto la declara en otro lugar de la lista"
+        else:
+            continue
+        clashes.append(f"{item.get('funnel_ref')}: {code} ({why})")
+    if clashes:
+        raise Refused("el manifiesto nuevo choca con ofertas sumadas desde la pagina publicadas: "
+                      + ", ".join(clashes) + ". El bridge compara la fila del binding con el manifiesto en orden: "
+                      "una sumada se declara en el mismo lugar que tiene en la fila (al final) y con la misma landing")
 
 
 def cmd_publish(ops: Ops, args: argparse.Namespace) -> int:
