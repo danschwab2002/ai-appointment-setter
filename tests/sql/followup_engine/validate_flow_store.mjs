@@ -725,6 +725,10 @@ check(sameJson([...lockTimeouts].sort(), [
   'record_instance_offer_addition_validation_v1',
   // Sumar y retirar la oferta desde la pagina bloquean la fila (20261210200000, E-686).
   'approver_publish_instance_offer_v1', 'approver_retire_instance_offer_v1',
+  // El medio del encabezado de una plantilla: validar, aprobar, retirar y el recheo bloquean la fila
+  // (20261211200000, G1-17 E3).
+  'approver_publish_template_header_media_v1', 'approver_retire_template_header_media_v1',
+  'record_template_header_media_check_v1', 'record_template_header_media_validation_v1',
 ].sort()), '2: lock_timeout de 5 s en las que esperan locks', lockTimeouts);
 
 // ===========================================================================

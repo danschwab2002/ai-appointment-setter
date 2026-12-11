@@ -150,6 +150,8 @@ require(JSON.stringify(executable) === JSON.stringify([
   'get_keyword_rule_v1(jsonb, uuid)',
   // Las cuatro de las solicitudes de plantilla (20261102000200, E-268, template-request-v1).
   'get_meta_template_request_v1(jsonb, uuid)',
+  // El medio del encabezado de una plantilla (20261211200000, G1-17 E3, template-header-media-v1).
+  'get_template_header_media_v1(jsonb, uuid)',
   'list_agent_campaigns_v1(jsonb, boolean, integer)',
   // Las tres de la pausa del agente (20261126100000, 5.4), en su orden alfabetico.
   'list_agent_global_pauses_v1(jsonb, integer)',
@@ -160,6 +162,7 @@ require(JSON.stringify(executable) === JSON.stringify([
   'list_instance_offer_additions_v1(jsonb, boolean, integer)',
   'list_keyword_rules_v1(jsonb, boolean, integer)',
   'list_meta_template_requests_v1(jsonb, boolean, integer)',
+  'list_template_header_media_v1(jsonb, boolean, integer)',
   'pause_agent_globally_v1(jsonb, text, text, text, timestamp with time zone, text, text)',
   'propose_agent_temporary_instruction_v1(jsonb, text, timestamp with time zone, text, jsonb, text)',
   // La audiencia de hoy de un flujo de audiencia, para prender o apagarlo (20261116000100, E-622).
@@ -173,6 +176,7 @@ require(JSON.stringify(executable) === JSON.stringify([
   'record_flow_change_validation_v1(jsonb, uuid, integer, jsonb, jsonb, jsonb, jsonb, text)',
   'record_instance_offer_addition_validation_v1(jsonb, uuid, integer, jsonb, jsonb, text, text)',
   'record_meta_template_request_validation_v1(jsonb, uuid, integer, jsonb, jsonb, jsonb, jsonb, text)',
+  'record_template_header_media_validation_v1(jsonb, uuid, integer, jsonb, jsonb, text, text)',
   'resume_agent_globally_v1(jsonb, uuid, text, text)',
   'save_agent_campaign_draft_v1(jsonb, uuid, integer, jsonb, text, text)',
   'save_agent_knowledge_version_v1(jsonb, integer, text, text, uuid, text, jsonb, jsonb, text, integer, jsonb, jsonb, text, text)',
@@ -183,6 +187,7 @@ require(JSON.stringify(executable) === JSON.stringify([
   'save_meta_template_request_draft_v1(jsonb, uuid, integer, jsonb, text, uuid, text, text)',
   // El guardado con el hilo de Slack (20261109000100, E-361).
   'save_meta_template_request_draft_v2(jsonb, uuid, integer, jsonb, text, uuid, text, text, text, text)',
+  'save_template_header_media_draft_v1(jsonb, uuid, integer, jsonb, jsonb, text, text)',
 ]), `the role executes: ${JSON.stringify(executable)}`);
 for (const signature of WRAPPERS) {
   const row = await one(`select has_function_privilege('anon', $1::regprocedure, 'execute') a,

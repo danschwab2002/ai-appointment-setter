@@ -398,7 +398,11 @@ const rows = await db.query(`
       -- las cuatro del AE son de automation_expert_change.
       ('resolve_commercial_ally_runtime_binding_v2(text,text,integer)'),
       -- 20261211100000: las personas de un masivo que ya estan en el tope por persona (G1-16).
-      ('read_bulk_send_person_cap_v1(jsonb,uuid,integer[],jsonb,timestamp with time zone)')
+      ('read_bulk_send_person_cap_v1(jsonb,uuid,integer[],jsonb,timestamp with time zone)'),
+      -- 20261211200000: el medio del encabezado de una plantilla (template-header-media-v1, G1-17 E3); las cuatro
+      -- del AE son de automation_expert_change y las cuatro de la pagina, de flow_change_approver.
+      ('resolve_template_header_media_v1(jsonb,integer)'),
+      ('record_template_header_media_check_v1(jsonb,uuid,text,text)')
   ), functions as (
     select p.oid, p.prorettype::regtype::text result_type,
            p.oid::regprocedure::text signature,
@@ -455,6 +459,7 @@ const result = rows.rows[0];
 // 20261203100000 (las listas para ir a buscar, contact-export-v1.1) suma la lectura de los eventos: 278.
 // 20261210100000 (la oferta que suma el AE, instance-offer-additions-v1) suma la lectura v2 del binding: 279.
 // 20261211100000 (el tope que cuenta el masivo, G1-16) suma la lectura del masivo: 280.
+// 20261211200000 (el medio del encabezado de una plantilla, G1-17 E3) suma las dos del bridge: 282.
 // Historical baseline guard was `result.expected_count !== 63`; the current
 // baseline is 68 RPCs, daily feedback adds fourteen, payment links add three,
 // the one-shot operator disposition adds one, and correlation event context
@@ -506,7 +511,7 @@ const result = rows.rows[0];
 // claim, settle and block the retry, and mark the 131026 notice.
 // The personal coupon of a native step (20261112210500, E-483, C2) adds the read of the bridge.
 if (result.api_leaks !== 0 || result.trigger_leaks !== 0
-    || result.allowlist_mismatches !== 0 || result.expected_count !== 280) {
+    || result.allowlist_mismatches !== 0 || result.expected_count !== 282) {
   throw new Error(`ACL hardening failed: ${JSON.stringify(result)}`);
 }
 // 20260930000100: el criterio de intencion con consentimiento es un helper

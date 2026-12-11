@@ -65,7 +65,8 @@ const KNOWN_LATER = ['20261125000400_bulk_send_recipients_read_v1.sql', '2026112
   '20261210100000_instance_offer_additions_v1.sql',
   // G1-16 (20261211100000): suma read_bulk_send_person_cap_v1 y un indice por la huella; no cambia las tablas
   // ni las funciones que se prueban aca.
-  '20261211100000_person_cap_bulk_and_registration_v1.sql'];
+  '20261211100000_person_cap_bulk_and_registration_v1.sql',
+  '20261211200000_template_header_media_v1.sql'];
 for (const name of names.slice(position + 1)) {
   if (!KNOWN_LATER.includes(name) && readFileSync(join(root, 'supabase/migrations', name), 'utf8').includes('bulk_')) {
     fail(`${name} toca el masivo: revisar esta prueba`);

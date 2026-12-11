@@ -55,7 +55,8 @@ TOOLS = ["get_flow_definitions", "propose_flow_change", "validate_flow_change", 
          # live-knowledge-v1 (5.5): el conocimiento; publicarlo y volver al archivo son de la pagina.
          "get_knowledge", "preview_knowledge_change", "propose_knowledge_change",
          "get_knowledge_change", "list_knowledge_changes",
-         "propose_offer", "validate_offer", "get_offer", "list_offers"]
+         "propose_offer", "validate_offer", "get_offer", "list_offers",
+         "propose_template_media", "validate_template_media", "get_template_media", "list_template_media"]
 
 
 def _load_plugin() -> ModuleType:
@@ -741,3 +742,29 @@ def test_the_offer_tools_never_send_a_price_and_say_when_they_are_off(bridge: ty
     # Sin AGENT_OFFER_ADDITIONS_ENABLED las rutas no existen: FastAPI contesta su 404 generico.
     bridge.routes[f"GET {PREFIX}/offer-additions?estado=abiertas"] = (404, {"detail": "Not Found"})
     assert json.loads(tools.list_offers({})) == {"error": "offers_not_enabled"}
+
+
+def test_the_template_media_tools_send_only_template_and_link(bridge: type[_Bridge]) -> None:
+    # template-header-media-v1 (G1-17 E3): tipo, peso, codecs y huella los mide el bridge al bajar el archivo.
+    tools = _tools()
+    media = {"plantilla": "att1_entrevista_vouch_03",
+             "url": "https://files.leadconnectorhq.com/file/6b1b2f123f7f1446f6275c59/att1-vouch-nina-15mb.mp4"}
+    bridge.routes[f"POST {PREFIX}/template-media"] = (201, {"contract": "template-header-media-v1",
+                                                           "contract_version": "1.0.0",
+                                                           "data": {"media_id": PROPOSAL, "revision": 1}})
+    saved = json.loads(tools.propose_template_media({"media": media, "purpose": "El video de Nina"}))
+    assert saved["data"]["media_id"] == PROPOSAL
+    assert json.loads(str(bridge.seen[-1]["body"])) == {
+        "media": media, "purpose": "El video de Nina", "requested_by": {"slack_user": "U0123456789"}}
+    assert json.loads(tools.propose_template_media({"media": media, "purpose": "Mandale al 5512345678"})) == {
+        "error": "identifier_not_allowed"}
+    bridge.routes[f"POST {PREFIX}/template-media"] = (422, {"detail": "template_media_blocked", "data": {
+        "blocks": [{"code": "plantilla_sin_encabezado_de_medio", "field": "plantilla"}], "warnings": []}})
+    assert json.loads(tools.propose_template_media({"media": media, "purpose": "x"})) == {
+        "error": "template_media_blocked",
+        "blocks": [{"code": "plantilla_sin_encabezado_de_medio", "field": "plantilla"}], "warnings": []}
+    assert json.loads(tools.validate_template_media({"media_id": "no", "revision": 1})) == {
+        "error": "invalid_template_media_id"}
+    # Sin TEMPLATE_MEDIA_LAYER_ENABLED las rutas no existen: FastAPI contesta su 404 generico.
+    bridge.routes[f"GET {PREFIX}/template-media?estado=abiertas"] = (404, {"detail": "Not Found"})
+    assert json.loads(tools.list_template_media({})) == {"error": "template_media_not_enabled"}

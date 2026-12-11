@@ -55,6 +55,10 @@ NOT_POSTED = {"status": "not_posted",
 # pagina es de E4; hasta entonces el link da 404.
 OFFER_PAGE_PREFIX = "/flow-approval/o/"
 
+# La pagina del medio del encabezado de una plantilla (template-header-media-v1, G1-17 E3): mismo boton y mismo
+# texto.
+MEDIA_PAGE_PREFIX = "/flow-approval/m/"
+
 # La pagina de una solicitud de plantilla (template-request-v1, F-146 parte 3). Mismo boton de URL, mismo
 # DM: lo postea este codigo, nunca el modelo. El texto es fijo y no promete un aviso de Meta (parte 4).
 TEMPLATE_PAGE_PREFIX = "/flow-approval/t/"
