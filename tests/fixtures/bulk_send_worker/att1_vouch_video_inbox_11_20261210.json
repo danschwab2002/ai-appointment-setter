@@ -1,0 +1,21 @@
+{
+  "_capture": "G1-17 E2, capturado el 2026-12-10 ~22:00 ART de la base de Chatwoot (infra_chatwoot-db, base infra), en una sesion de solo lectura (default_transaction_read_only). template_params: additional_attributes->'template_params' del primer mensaje saliente de la bandeja 11 (ATT1) con la plantilla att1_entrevista_vouch_03, del envio a mano de vouch_envio.py (OS) a las compradoras de ATT1; el nombre de la persona y el codigo del boton se reemplazaron en el SQL antes de salir del servidor. catalog_template: la entrada de channel_whatsapp.message_templates de la bandeja 11 (sincronizada 2026-12-10 22:53:10 UTC); se reemplazaron el header_handle (un link firmado de Meta que vence) y el codigo del ejemplo del boton.",
+  "template_params": {
+    "name": "att1_entrevista_vouch_03",
+    "category": "MARKETING",
+    "language": "es_MX",
+    "processed_params": {
+      "body": {"1": "<nombre>"},
+      "header": {"media_url": "https://files.leadconnectorhq.com/file/6b1b2f123f7f1446f6275c59/att1-vouch-nina-15mb.mp4", "media_type": "video"},
+      "buttons": [{"type": "url", "parameter": "<codigo>"}]
+    }
+  },
+  "messages_with_this_template_inbox_11": {
+    "total": 91,
+    "first_created_at": "2026-12-10 23:02:03.761851",
+    "last_created_at": "2026-12-10 23:40:30.601116",
+    "by_status": {"0_sent": 4, "1_delivered": 45, "2_read": 34, "3_failed": 8},
+    "note": "incluye los envios de prueba al equipo; el resultado que reporto el envio a las compradoras fue: de 80, 18 leidas, 49 entregadas, 6 enviadas, 7 fallidas (4x131049, 2x131026, 1x130472), ninguna por el medio (131053)"
+  },
+  "catalog_template": {"id": "1449240433861350", "name": "att1_entrevista_vouch_03", "status": "APPROVED", "category": "MARKETING", "language": "es_MX", "components": [{"type": "HEADER", "format": "VIDEO", "example": {"header_handle": ["<link firmado de scontent.whatsapp.net, reemplazado>"]}}, {"text": "🎁 {{1}}, la Dra. Nina te regala su Programa Gut Raíz, valorado en USD 300.\n\nQueremos invitarte a contarnos cómo te fue con Alimenta Tu Tiroides. En el video, la Dra. Nina te cuenta cómo es.\n\nLo haces cuando quieras, desde tu celular. Son 5 minutos y no tienes que preparar nada.\n\nAl terminar, el programa te llega por email en 24 horas.\n\n👉 Toca el botón para empezar.", "type": "BODY", "example": {"body_text": [["María"]]}}, {"type": "BUTTONS", "buttons": [{"url": "https://app.vouchear.com/t/{{1}}", "text": "Hacer mi entrevista", "type": "URL", "example": ["https://app.vouchear.com/t/<codigo>"]}, {"text": "No más mensajes", "type": "QUICK_REPLY"}]}], "parameter_format": "POSITIONAL", "disable_ios_autofill": false, "is_primary_device_delivery_only": false}
+}

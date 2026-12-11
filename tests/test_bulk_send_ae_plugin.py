@@ -108,7 +108,8 @@ def test_the_schemas_ask_for_no_list_and_no_phone() -> None:
     assert propose["parameters"]["additionalProperties"] is False
     properties = set(propose["parameters"]["properties"])
     assert properties == {"template_name", "template_language", "template_variables", "header_image_url",
-                          "scheduled_at", "campaign_label", "product_refs", "window_mode", "audience"}
+                          "scheduled_at", "campaign_label", "product_refs", "window_mode", "audience",
+                          "header_media_url"}  # G1-17 E2: alias de header_image_url
     assert propose["parameters"]["properties"]["audience"]["enum"] == ["prospectos", "compradoras"]
     assert not any(word in name for name in properties for word in ("phone", "telefono", "list", "file", "csv"))
     text = propose["description"]

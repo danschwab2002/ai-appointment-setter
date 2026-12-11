@@ -972,6 +972,9 @@ def add_to_test_group(params: dict[str, object], **kwargs: object) -> str:
 BULK_SENDS = f"{PREFIX}/bulk-sends"
 _BULK_KEYS = ("template_name", "template_language", "template_variables", "header_image_url", "scheduled_at",
               "campaign_label", "product_refs", "window_mode", "audience")
+# G1-17 E2: el link del video (o de la imagen) del encabezado tambien puede venir como header_media_url;
+# al bridge va siempre como header_image_url (la columna es una sola).
+_BULK_MEDIA_ALIAS = "header_media_url"
 # bulk-send-audience-v1: a quien va el masivo (prospectos, el default, o compradoras).
 _BULK_AUDIENCES = ("prospectos", "compradoras")
 # Lo que el agente ofrece cuando la plantilla no tiene el boton de baja: es texto fijo, no del modelo.
@@ -990,6 +993,13 @@ def propose_bulk_send(params: dict[str, object], **kwargs: object) -> str:
         requested_by = _requested_by()
     except ValueError as exc:
         return _dumps({"error": str(exc)})
+    params = dict(params)
+    alias = params.pop(_BULK_MEDIA_ALIAS, None)
+    if alias is not None:
+        if params.get("header_image_url") not in (None, alias):
+            return _dumps({"error": "bulk_send_image_invalid", "reason": {"field": _BULK_MEDIA_ALIAS,
+                                                                          "problem": "two_different_links"}})
+        params["header_image_url"] = alias
     extra = set(params) - set(_BULK_KEYS)
     if extra or not isinstance(params.get("template_name"), str) or not isinstance(params.get("scheduled_at"), str):
         return _dumps({"error": "invalid_body"})

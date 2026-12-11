@@ -65,13 +65,13 @@ SCHEDULED = "2026-11-29T23:00:00+00:00"  # 17:00 de CDMX
 
 
 class FakeChatwoot:
-    def __init__(self, *, image: bool = False, failure: Exception | None = None) -> None:
+    def __init__(self, *, image: bool = False, video: bool = False, failure: Exception | None = None) -> None:
         self.catalog = copy.deepcopy(CATALOG)
         self.failure = failure
-        if image:
+        if image or video:
             for template in self.catalog["message_templates"]:
                 if template["name"] == "att1_carrito_abandonado_01":
-                    template["components"].insert(0, {"type": "HEADER", "format": "IMAGE"})
+                    template["components"].insert(0, {"type": "HEADER", "format": "VIDEO" if video else "IMAGE"})
 
     async def get_inbox(self, *, inbox_id: int) -> dict:
         assert inbox_id == 11
@@ -219,7 +219,7 @@ def _health(calidad: str = "GREEN", *, att1: str = "GREEN", hours_ago: float = 1
 
 
 class Harness:
-    def __init__(self, *, reviewer: bool = True, failures: int = 0, image: bool = False,
+    def __init__(self, *, reviewer: bool = True, failures: int = 0, image: bool = False, video: bool = False,
                  report: Any = None, max_upload_bytes: int = bp.DEFAULT_MAX_BYTES,
                  with_audience: bool = False, campaigns: Any = None, warmup: Any = None,
                  person_cap: Any = None) -> None:
@@ -232,12 +232,19 @@ class Harness:
             self.images.append(url)
             return bp.ImageCheck(True, size=180_000, content_type="image/jpeg")
 
+        async def probe_video(url: str) -> bp.MediaCheck:
+            self.images.append(f"video:{url}")
+            # Lo que da header_media_probe con el video real del 10/12 (test_header_media_probe).
+            return bp.MediaCheck(True, size=15_062_393, content_type="video/mp4", media_type="video",
+                                 video_codec="avc1", audio_codec="mp4a")
+
         config = flow_approval.check_settings(_settings())
         assert config is not None
-        bulk = bp.routes(chatwoot=FakeChatwoot(image=image), inbox_id=11, country_code="57",
+        bulk = bp.routes(chatwoot=FakeChatwoot(image=image, video=video), inbox_id=11, country_code="57",
                          sending_key="maribel", portfolio_keys=("maribel", "att1", "johanna"),
                          health=lambda: self.health, reviewer=self.reviewer, report=report,
-                         campaigns=campaigns, image_probe=probe, max_upload_bytes=max_upload_bytes,
+                         campaigns=campaigns, image_probe=probe, video_probe=probe_video,
+                         max_upload_bytes=max_upload_bytes,
                          warmup=warmup, person_cap=person_cap)
         extra = bulk
         if with_audience:
@@ -437,21 +444,50 @@ def test_an_image_template_without_the_link_says_it() -> None:
     assert "La plantilla lleva imagen y el masivo no tiene el link" in page
 
 
+def test_a_video_template_probes_the_video_and_says_codecs_and_download() -> None:
+    harness = Harness(video=True).sign_in()
+    harness.db.send["header_image_url"] = "https://files.example.org/file/abc/v.mp4"
+    page = harness.page()
+    assert "Video: https://files.example.org/file/abc/v.mp4 · video/mp4 · 14,4 MB · H.264 + AAC" in page
+    assert "Pesa más de 8 MB" in page
+    assert harness.images == ["video:https://files.example.org/file/abc/v.mp4"]
+
+
+def test_a_video_template_without_the_link_says_it() -> None:
+    page = Harness(video=True).sign_in().page()
+    assert "La plantilla lleva video y el masivo no tiene el link del video" in page
+
+
+def test_the_download_total_is_weight_times_the_people_that_go() -> None:
+    view = {"template_name": "t", "template_language": "es_MX", "header_image_url": "https://cdn.example.org/v.mp4"}
+    template = {"status": "APPROVED", "category": "MARKETING",
+                "components": [{"type": "HEADER", "format": "VIDEO"}, {"type": "BODY", "text": "hola"}]}
+    video = bp.MediaCheck(True, size=15_062_393, content_type="video/mp4", media_type="video",
+                          video_codec="avc1", audio_codec="mp4a")
+    html = bp._template_html(template, view, video, 80)
+    assert "Meta va a bajar este archivo 80 veces (una por mensaje): ≈1,1 GB." in html
+    assert "Meta va a bajar" not in bp._template_html(template, view, video, None)
+
+
 def test_probe_image_reads_type_and_weight_without_trusting_the_link() -> None:
     asyncio.run(_probe_image_cases())
 
 
 async def _probe_image_cases() -> None:
+    # La cabecera real del PNG de 1,9 MB del 22/11 (tests/fixtures/header_media/ORIGEN.json), con su peso.
+    png = (Path(__file__).parent / "fixtures" / "header_media"
+           / "plantilla_en_vivo_encabezado_png_head_20261122.bin").read_bytes()
+
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/ok.png":
-            return httpx.Response(200, headers={"content-type": "image/png"}, content=b"x" * 2048)
+            return httpx.Response(200, headers={"content-type": "image/png"}, content=png + bytes(2048 - len(png)))
         if request.url.path == "/gif":
             return httpx.Response(200, headers={"content-type": "image/gif"}, content=b"x")
         return httpx.Response(404)
 
     transport = httpx.MockTransport(handler)
-    assert await bp.probe_image("https://cdn.example.org/ok.png", transport=transport) == bp.ImageCheck(
-        True, size=2048, content_type="image/png")
+    checked = await bp.probe_image("https://cdn.example.org/ok.png", transport=transport)
+    assert (checked.ok, checked.size, checked.content_type, checked.problem) == (True, 2048, "image/png", None)
     assert "png o jpeg" in (await bp.probe_image("https://cdn.example.org/gif", transport=transport)).problem
     assert "HTTP 404" in (await bp.probe_image("https://cdn.example.org/no", transport=transport)).problem
     assert "https://" in (await bp.probe_image("http://cdn.example.org/ok.png", transport=transport)).problem

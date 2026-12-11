@@ -1,0 +1,52 @@
+{
+  "_capture": "G1-17 E1, 2026-12-10. Las cabeceras de tres archivos reales que salieron en plantillas de Lancemos, cortadas para no subir el archivo entero, y dos MP4 sinteticos de 1 s para los casos que tienen que fallar. Los .bin son los primeros bytes del archivo real, sin tocar.",
+  "att1_vouch_nina_mp4_head_20261210.bin": {
+    "origen": "att1-vouch-nina-15mb.mp4, el video del encabezado de att1_entrevista_vouch_03, mandado a mano por vouch_envio.py (OS) a las compradoras de ATT1 el 2026-12-10",
+    "link": "https://files.leadconnectorhq.com/file/6b1b2f123f7f1446f6275c59/att1-vouch-nina-15mb.mp4",
+    "head_del_link_20261210": {
+      "status": 200,
+      "content-type": "video/mp4",
+      "content-length": 15062393,
+      "redirecciones": 0,
+      "server": "cloudflare",
+      "cache-control": "max-age=14400",
+      "etag": "\"7d0d6409794dbfd6\""
+    },
+    "bytes_del_archivo": 15062393,
+    "sha256_del_archivo": "8b3275a7e2342936c33cdc89df79397ba11920313051f92176de6e1b7e231a8f",
+    "sha256_del_link_bajado_20261210": "8b3275a7e2342936c33cdc89df79397ba11920313051f92176de6e1b7e231a8f",
+    "corte": "los primeros 77294 bytes: ftyp (32) + moov (77246) + free (8) + la cabecera de 8 bytes de mdat, que declara 14985107 bytes (el contenido de mdat no esta)",
+    "cajas": [["ftyp", 0, 32], ["moov", 32, 77246], ["free", 77278, 8], ["mdat", 77286, 14985107]],
+    "ffprobe_20261210": {
+      "format": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2", "duration": "70.032000", "size": "15062393"},
+      "streams": [
+        {"index": 0, "codec_type": "video", "codec_name": "h264", "profile": "High", "codec_tag_string": "avc1", "width": 1080, "height": 1920, "pix_fmt": "yuv420p"},
+        {"index": 1, "codec_type": "audio", "codec_name": "aac", "profile": "LC", "codec_tag_string": "mp4a", "sample_rate": "44100", "channels": 2}
+      ]
+    },
+    "resultado_del_envio_20261210": {
+      "plantilla": "att1_entrevista_vouch_03",
+      "processed_params_header": {"media_url": "<el link de arriba>", "media_type": "video"},
+      "de": 80, "leidas": 18, "entregadas": 49, "enviadas": 6, "fallidas": 7,
+      "codigos_de_las_fallidas": {"131049": 4, "131026": 2, "130472": 1},
+      "nota": "ninguna fallida por 131053 (el medio): Meta bajo el video y lo acepto"
+    }
+  },
+  "imagen_en_vivo_800_q70_jpg_head_20261129.bin": {
+    "origen": "imagen-en-vivo-800-q70.jpg (OS, scripts-2026-11-21/black-domingo/masivo/), la imagen liviana del masivo del 29/11 de Maribel, subida a GHL",
+    "bytes_del_archivo": 82270,
+    "sha256_del_archivo": "713bc7107ee4287699b44539832a06e3e970fc5ad6a437a1e71eed5590f143d1",
+    "file": "JPEG image data, JFIF 1.01, Exif, baseline, precision 8, 800x450, components 3",
+    "corte": "los primeros 512 bytes (el SOF0 esta en el byte 156)"
+  },
+  "plantilla_en_vivo_encabezado_png_head_20261122.bin": {
+    "origen": "plantilla-en-vivo-encabezado.png (OS, scripts-2026-11-21/black-domingo/), el PNG de 1,9 MB del encabezado de los masivos del 22/11 de Maribel",
+    "bytes_del_archivo": 1915071,
+    "sha256_del_archivo": "edc958a40f3561f6119551fecf3cd1052ba3fff171a6c82e1c7e0e30e9cb0832",
+    "file": "PNG image data, 1672 x 941, 8-bit/color RGB, non-interlaced",
+    "corte": "los primeros 64 bytes (firma + IHDR)"
+  },
+  "h264_sin_audio_1s_sintetico_20261210.mp4": "sintetico: ffmpeg -f lavfi -i testsrc=size=64x64:rate=10 -t 1 -c:v libx264 -pix_fmt yuv420p -movflags +faststart",
+  "hevc_sin_audio_1s_sintetico_20261210.mp4": "sintetico: ffmpeg -f lavfi -i testsrc=size=64x64:rate=10 -t 1 -c:v libx265 -tag:v hvc1 -pix_fmt yuv420p -movflags +faststart",
+  "h264_mp3_1s_sintetico_20261210.mp4": "sintetico: ffmpeg testsrc + sine, -c:v libx264 -profile:v high -c:a libmp3lame (MP3 en una pista mp4a, objectTypeIndication 0x6B)"
+}
