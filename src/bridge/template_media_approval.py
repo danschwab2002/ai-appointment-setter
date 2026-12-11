@@ -14,8 +14,8 @@ Rutas, solo con ``TEMPLATE_MEDIA_LAYER_ENABLED`` (apagado no existen y dan 404),
 * ``POST .../retire``: «Retirar» una publicada (OPS-003 ``medio_retirado``). No baja nada: retirar tiene que
   poder hacerse siempre.
 
-**Hoy nada que factura lee la capa** (eso es E4): aprobar o retirar no cambia ningun envio todavia, y la
-pagina lo dice. El log lleva la ruta, el id y el codigo; nunca el link ni IDs de Slack.
+**Desde E4 lo que manda lee la capa** (``header_media_layer``): aprobar o retirar cambia el envio en el
+acto (``refresh``), y la pagina lo dice. El log lleva la ruta, el id y el codigo; nunca el link ni IDs de Slack.
 """
 
 from __future__ import annotations
@@ -211,8 +211,9 @@ def render_media(found: Mapping[str, Any], media_id: str, *, csrf: str = "", don
             '<div class="panel-body"><ul>'
             f"<li>Queda como {_esc(word)} del encabezado de la plantilla <strong>"
             f"{_esc(found.get('plantilla'))}</strong>.</li>"
-            "<li><strong>Por ahora no cambia ningún envío:</strong> los flujos y los masivos todavía no leen los "
-            "medios aprobados acá. Cuando lo hagan, esta plantilla va a salir con este archivo.</li>"
+            "<li><strong>Cambia los envíos en el acto:</strong> los flujos y los masivos que usan esta plantilla "
+            "salen con este archivo (un masivo, si no trae otro link). Un video sale solo si la instancia tiene "
+            "prendido el video en plantillas.</li>"
             "<li>Solo archivos públicos: nada con datos de personas (capturas de chats, comprobantes).</li>"
             "</ul></div></section>")
     return (f'<header class="page-header"><p class="meta"><a href="{PREFIX}/">Aprobación de flujos</a></p>'
@@ -237,10 +238,13 @@ def render_media(found: Mapping[str, Any], media_id: str, *, csrf: str = "", don
 
 
 def routes(*, probe: Callable[[str, str], Awaitable[MediaCheck]] | None = None,
-           probe_timeout: float = PROBE_TIMEOUT_SECONDS) -> Callable[[FastAPI, PageTools], None]:
+           probe_timeout: float = PROBE_TIMEOUT_SECONDS,
+           refresh: Callable[[], Awaitable[bool]] | None = None) -> Callable[[FastAPI, PageTools], None]:
     """Las rutas, para ``register_flow_approval_routes(extra_routes=...)``.
 
     ``probe``: la revision del archivo (``header_media_probe.probe_media``), inyectable para las pruebas.
+    ``refresh`` (G1-17 E4): el de la capa viva (``HeaderMediaLayerRefresher.refresh``), para que publicar o
+    retirar se note en el envio en el acto y no a los 60 s. Sin el, nada cambia.
     """
     measure = probe or (lambda url, media_type: probe_media(url, media_type))
 
@@ -333,6 +337,8 @@ def routes(*, probe: Callable[[str, str], Awaitable[MediaCheck]] | None = None,
                 return tools.back(secret, page, hecho=code)
             if result.get("replayed") is True:
                 return tools.back(secret, page, hecho="ya_publicada")
+            if refresh is not None:
+                await refresh()
             notice = "sin_conector"
             if tools.notify is not None:
                 notice = await tools.notify(NOTICE_PUBLISHED, "medio_aprobado", _key_ref(found), user, media_id)
@@ -397,6 +403,8 @@ def routes(*, probe: Callable[[str, str], Awaitable[MediaCheck]] | None = None,
                 return tools.back(secret, page, hecho=code)
             if result.get("replayed") is True:
                 return tools.back(secret, page, hecho="ya_retirada")
+            if refresh is not None:
+                await refresh()
             notice = "sin_conector"
             if tools.notify is not None:
                 notice = await tools.notify(NOTICE_PAUSED, "medio_retirado", _key_ref(found), user, media_id)

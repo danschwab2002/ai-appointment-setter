@@ -219,6 +219,7 @@ from bridge import knowledge_approval, live_knowledge, live_knowledge_api
 from bridge import knowledge_harness
 from bridge import agent_offer_api, offer_approval
 from bridge import template_media_api, template_media_approval, template_media_recheck
+from bridge import header_media_layer
 from bridge import agent_product_api
 from bridge import contact_export
 from bridge.flow_audience_store import ChatwootLabelIndex
@@ -6475,6 +6476,43 @@ def create_app(
         portable_dynamic_recipient=portable_dynamic_recipient,
         portable_runtime=portable_runtime,
     )
+    # G1-17 E4 (template-header-media-v1): la capa viva de medios por plantilla.
+    # Los medios publicados de la bandeja, con la clave de service_role, quedan en
+    # memoria y los lee header_media_for despues del manifiesto (que manda). Un
+    # video cuenta solo con TEMPLATE_VIDEO_HEADER_ENABLED. Apagado, None: el
+    # WhatsAppTemplateConfig es el de siempre y nadie llama a la base.
+    header_media_refresher: header_media_layer.HeaderMediaLayerRefresher | None = None
+    if (settings.template_media_layer_enabled and settings.instance_manifest is not None
+            and settings.supabase_base_url and settings.supabase_service_role_key):
+        layer_manifest = settings.instance_manifest
+        layer_store = template_media_recheck_store or flow_change_api.FlowChangeStore(
+            base_url=settings.supabase_base_url,
+            db_key=settings.supabase_service_role_key,
+        )
+
+        async def _resolve_template_media() -> object:
+            return await layer_store._rpc("resolve_template_header_media_v1", {
+                "p_instance": {"tenant_ref": layer_manifest.tenant_ref, "ally_ref": layer_manifest.ally_ref},
+                "p_inbox_id": layer_manifest.chatwoot_inbox_id,
+            })
+
+        header_media_refresher = header_media_layer.HeaderMediaLayerRefresher(
+            layer=header_media_layer.HeaderMediaLayer(),
+            resolve=_resolve_template_media,
+            allow_video=settings.template_video_header_enabled,
+        )
+        if waba_template is not None:
+            waba_template = dataclass_replace(waba_template, media_layer=header_media_refresher.layer)
+    template_media_formats: frozenset[str] = (
+        frozenset({"IMAGE", *(("VIDEO",) if settings.template_video_header_enabled else ())})
+        if header_media_refresher is not None else frozenset()
+    )
+
+    def _template_media_names() -> tuple[frozenset[str], frozenset[str]]:
+        manifest_images = (settings.instance_manifest.template_image_names
+                           if settings.instance_manifest is not None else frozenset())
+        return header_media_layer.names_by_format(
+            header_media_refresher.layer if header_media_refresher is not None else None, manifest_images)
     pilot_boundary = (
         PilotBoundaryConfig(
             scope_key=settings.pilot_scope_key,  # type: ignore[arg-type]
@@ -8266,6 +8304,11 @@ def create_app(
                 # G1-17 E3: la revision diaria del link; la primera vuelta corre
                 # en el lazo, sin frenar el arranque.
                 await template_media_rechecker.start()
+            if header_media_refresher is not None:
+                # G1-17 E4: la primera lectura de la capa antes de los workers que
+                # mandan. Si la base no contesta, queda vacia (solo el manifiesto)
+                # y reintenta a los 60 s.
+                await header_media_refresher.start()
             if meta_enforcement_live is not None:
                 # F1: la primera lectura de los frenos, antes de los workers que
                 # mandan. Sin lectura no hay freno conocido (D-F1.6).
@@ -8387,6 +8430,7 @@ def create_app(
                 ("agent_global_pause", agent_pause_live),
                 ("offer_overlay", offer_overlay_refresher),
                 ("template_media_recheck", template_media_rechecker),
+                ("header_media_layer", header_media_refresher),
                 ("temporary_instruction", temporary_instruction_live),
                 ("keyword_rules", keyword_rule_live),
                 ("live_knowledge", live_knowledge_source),
@@ -8421,6 +8465,7 @@ def create_app(
     # publicar o retirar). None con el flag apagado.
     app.state.offer_overlay_refresher = offer_overlay_refresher
     app.state.template_media_rechecker = template_media_rechecker
+    app.state.header_media_refresher = header_media_refresher
     app.state.flow_engine_divergence_notifier = flow_engine_divergence_notifier
     app.state.flow_engine_rejection_notifier = flow_engine_rejection_notifier
     app.state.hotmart_abandonment_timer_worker = hotmart_abandonment_timer_worker
@@ -12397,6 +12442,9 @@ def create_app(
             inbox_id=change_manifest.chatwoot_inbox_id,
             segment_labels=lambda: segment_labels_setup.validator_labels(datetime.now(UTC)),
             template_images=change_manifest.template_image_names,
+            # G1-17 E4: con la capa, las imagenes y los videos de ahora en cada validacion.
+            template_media=_template_media_names if header_media_refresher is not None else None,
+            template_media_formats=template_media_formats,
             # E-353: lo que este bridge corre de verdad, para que el AE no publique sin efecto.
             runtime=instance_runtime,
             # F4: el texto fijo en las variables de un paso.
@@ -12628,6 +12676,9 @@ def create_app(
                 # G1-17 E2 (TEMPLATE_VIDEO_HEADER_ENABLED): una plantilla con
                 # video entra al masivo. Apagado, como hasta hoy.
                 video_header=settings.template_video_header_enabled,
+                # G1-17 E4: sin link del AE, el medio aprobado en la capa.
+                layer_media=(header_media_refresher.layer.entry
+                             if header_media_refresher is not None else None),
             )
         if settings.contact_export_enabled:
             # 1.3 (contact-export-v1): el agente pide la exportacion y recibe el
@@ -12796,6 +12847,9 @@ def create_app(
             producer=slack_runtime.producer if slack_runtime is not None else None,
             segment_labels=lambda: segment_labels_setup.validator_labels(datetime.now(UTC)),
             template_images=settings.instance_manifest.template_image_names,
+            # G1-17 E4: con la capa, las imagenes y los videos de ahora al revalidar.
+            template_media=_template_media_names if header_media_refresher is not None else None,
+            template_media_formats=template_media_formats,
             runtime=instance_runtime,
             # F4: el texto fijo en las variables de un paso, para revalidar al publicar.
             literal_variables=settings.flow_literal_variables_enabled,
@@ -12846,7 +12900,12 @@ def create_app(
                     and shared_supabase is not None) else None,
                 # G1-17 E3 (template-header-media-v1): la pagina del medio de una
                 # plantilla: aprobar (vuelve a bajar el archivo), descartar o retirar.
-                template_media_approval.routes(probe=template_media_probe)
+                template_media_approval.routes(
+                    probe=template_media_probe,
+                    # G1-17 E4: publicar o retirar se nota en el envio en el acto.
+                    refresh=(header_media_refresher.refresh
+                             if header_media_refresher is not None else None),
+                )
                 if settings.template_media_layer_enabled else None,
                 # E-484: ver cuantos van a salir y confirmar un envio manual.
                 flow_audience_page.routes(sweeper=flow_audience.sweeper)
@@ -13642,6 +13701,16 @@ def create_app(
             **commercial_ally_readiness,
             **instance_readiness,
         }
+        if header_media_refresher is not None:
+            # G1-17 E4: lo que dejo la ultima lectura del lazo (cada 60 s); /ready
+            # no relee la base ni da 503: un medio no tumba al bridge. Solo con el flag.
+            commercial_ally_readiness = {
+                **commercial_ally_readiness,
+                "template_header_media": (
+                    f"publicados:{len(header_media_refresher.layer)}"
+                    if header_media_refresher.failures == 0 else "sin_lectura"
+                ),
+            }
         if identity_link_worker is not None:
             # E-536: el modo del correlador que decide solo, si pregunta y si
             # avisa al canal. Apagado, /ready no cambia.

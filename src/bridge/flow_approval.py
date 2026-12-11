@@ -2135,7 +2135,9 @@ def register_flow_approval_routes(app: FastAPI, *, config: FlowApprovalConfig, s
                                   template_images: frozenset[str] = frozenset(),
                                   literal_variables: bool = False,
                                   extra_routes: Callable[[FastAPI, PageTools], None] | None = None,
-                                  keyword_rules: Callable[[], frozenset[str]] | None = None) -> None:
+                                  keyword_rules: Callable[[], frozenset[str]] | None = None,
+                                  template_media: Callable[[], tuple[frozenset[str], frozenset[str]]] | None = None,
+                                  template_media_formats: frozenset[str] = frozenset()) -> None:
     """Las rutas de la pagina. Solo se llama con el flag prendido.
 
     ``segment_labels`` (E-316, segment-labels-v1): las etiquetas de segmento que acepta etiquetar,
@@ -2145,6 +2147,8 @@ def register_flow_approval_routes(app: FastAPI, *, config: FlowApprovalConfig, s
     validar no publique sin efecto. Sin el, no se bloquea por eso.
 
     ``template_images`` (E-370): las plantillas con imagen de encabezado declarada, para revalidar.
+    ``template_media`` (G1-17 E4): (imagenes, videos) de ahora, con la capa de medios; si esta, reemplaza a
+    ``template_images`` en cada revalidacion. ``template_media_formats``: los que se cargan con el AE.
 
     ``literal_variables`` (F4): FLOW_LITERAL_VARIABLES_ENABLED, para revalidar un paso con un texto fijo.
 
@@ -2568,13 +2572,17 @@ def register_flow_approval_routes(app: FastAPI, *, config: FlowApprovalConfig, s
         products = snapshot.get("products")
         if not isinstance(products, list) or not products or not all(isinstance(p, str) for p in products):
             raise StoreUnavailable()
+        images, videos = (template_media() if template_media is not None else (template_images, frozenset()))
         return validate_proposal({
             "simulation_unavailable": "publish_revalidation",
             "instance": {**instance, "products": sorted(products), "time_zone": time_zone,
                          # E-316: las etiquetas de segmento que acepta etiquetar, con su estado de ahora.
                          "segment_labels": segment_labels() if segment_labels is not None else [],
                          **({"runtime": runtime.to_json()} if runtime is not None else {}),
-                         **({"template_images": sorted(template_images)} if template_images else {}),
+                         **({"template_images": sorted(images)} if images else {}),
+                         **({"template_videos": sorted(videos)} if videos else {}),
+                         **({"template_media_formats": sorted(template_media_formats)}
+                            if template_media_formats else {}),
                          **({"literal_variables": True} if literal_variables else {}),
                          # Z2 3.9: las reglas de palabra clave servidas ahora (keyword_rule_unknown).
                          **({"keyword_rules": sorted(keyword_rules())} if keyword_rules is not None else {})},
