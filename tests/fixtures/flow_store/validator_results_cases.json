@@ -4340,8 +4340,8 @@
       "code": "trigger_change_is_another_flow",
       "kind": "ciclo",
       "path": "/0/definicion/dispara",
-      "reason": "Un disparador distinto es otro flujo: otro evento, o un silencio con otro lo_ultimo.",
-      "alternative": "Dejar el evento, o el lo_ultimo del silencio, de la versión publicada; o armar otro flujo."
+      "reason": "Un disparador distinto es otro flujo: la versión publicada arranca con el evento carrito y esta, con el evento pago_fallido.",
+      "alternative": "Dejar el evento (con la clave del registro, si la tiene), o el lo_ultimo del silencio, de la versión publicada; o armar otro flujo."
      }
     ],
     "warnings": []
