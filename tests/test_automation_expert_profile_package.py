@@ -149,6 +149,7 @@ SKILLS = ("flujos/armar-una-campana", "flujos/instruccion-temporal", "flujos/cre
           "flujos/link-con-palabra-clave",
           "flujos/editar-el-conocimiento",
           "ofertas/sumar-una-oferta",
+          "medios/poner-imagen-o-video",
           "plataformas/hotmart", "plataformas/ghl-formularios", "plataformas/chatwoot-whatsapp")
 
 
@@ -163,11 +164,12 @@ def test_the_skills_are_listable_and_only_ours() -> None:
         assert front["name"] == path.split("/")[1], path
         assert 0 < len(front["description"]) <= 60, path
         assert f"`{front['name']}`" in soul, path
-    for category in ("flujos", "ofertas", "plataformas"):
+    for category in ("flujos", "ofertas", "medios", "plataformas"):
         description = yaml.safe_load((PROFILE / "skills" / category / "DESCRIPTION.md").read_text(encoding="utf-8").split("---\n", 2)[1])
         assert len(description["description"]) > 100
     examples = {"flujos": ("les llegue algo a los que compran", "cambiá la espera"),
                 "ofertas": ("sumá la oferta", "sacá la oferta de prueba"),
+                "medios": ("poné este video en la bienvenida", "plantilla nueva con el video"),
                 "plataformas": ("reembolso", "ventana de 24 horas")}
     for category, needed in examples.items():
         text = (PROFILE / "skills" / category / "DESCRIPTION.md").read_text(encoding="utf-8")
@@ -927,3 +929,19 @@ def test_the_offer_skill_proposes_and_never_adds_or_retires() -> None:
     assert "sumala con `propose_offer`" in campaign and "`sumar-una-oferta`" in campaign
     soul = (PROFILE / "SOUL.md").read_text(encoding="utf-8")
     assert "cargá `sumar-una-oferta` antes de tu primera respuesta" in soul
+
+
+def test_the_media_skill_says_what_changes_and_the_two_paths() -> None:
+    # G1-17 E6 (template-header-media-v1 §9 y §10): aprobado, el medio sale en el acto en flujos y masivos; el
+    # manifiesto manda; la plantilla nueva va con para_crear y encabezado_medio, solo con la instancia prendida.
+    text = _skill("medios/poner-imagen-o-video")
+    soul = (PROFILE / "SOUL.md").read_text(encoding="utf-8")
+    assert "cada flujo y cada masivo que usa esa plantilla manda ese archivo" in text
+    assert "esa manda y no se cambia desde acá" in text
+    gate = text.index("`template_media_not_enabled`")
+    assert gate < text.index("## Una plantilla que ya existe")
+    assert "`para_crear`" in text and "`encabezado_medio`" in text and "`plantilla_nueva_con_medio_apagado`" in text
+    assert "nunca los pongas vos" in text and "no vos" in text
+    assert "Por ahora ningún envío usa el medio aprobado" not in soul
+    assert "`poner-imagen-o-video`" in _skill("flujos/pedir-plantilla-a-meta")
+    assert "`bulk_send_media_con_problema`" in _skill("flujos/envio-masivo")
