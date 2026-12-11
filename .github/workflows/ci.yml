@@ -129,6 +129,16 @@ jobs:
         run: >-
           createdb -h 127.0.0.1 -p 5432 flow_store_add_offers_ci
           && uv run python tests/sql/followup_engine/real_postgres_add_instance_offers.py
+      - name: Verify the template header media on PostgreSQL
+        env:
+          PGUSER: postgres
+          PGPASSWORD: postgres
+          DATABASE_URL: postgresql://postgres@127.0.0.1:5432/flow_store_template_media_ci
+          PSQL: /usr/bin/psql
+          ALLOW_DISPOSABLE_DATABASE: flow-store
+        run: >-
+          createdb -h 127.0.0.1 -p 5432 flow_store_template_media_ci
+          && uv run python tests/sql/followup_engine/real_postgres_template_header_media.py
       - name: Verify flow engine route races on PostgreSQL
         env:
           PGUSER: postgres

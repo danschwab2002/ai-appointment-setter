@@ -1,6 +1,6 @@
 name: automation-expert-change
-version: "0.19.0"
-description: Proponer y validar un cambio de flujo (flow-change-cycle-v1), dejar el link para aprobarlo en la pagina del bridge, pasar el link de esa pagina sin propuesta, sumar a alguien al grupo de prueba de un flujo en cohorte (solo un aprobador), leer el catalogo de plantillas y las propuestas con su estado, leer y crear etiquetas de Chatwoot (sumarle una a una conversacion) y leer sus macros, armar el borrador de un masivo y leer su estado (la lista se sube y el envio se confirma en la pagina), y pausar y reanudar al agente comercial para todas, por etiqueta o por producto (solo a pedido de un aprobador; frenar no manda nada), y proponer y leer la instruccion temporal para todas las conversaciones (se aprueba y se retira en la pagina), y pedir una exportacion de contactos o la lista de carritos y pagos rechazados para ir a buscar (el CSV lo baja un aprobador en la pagina), y pedir el control de calidad de una campana validada y leer su resultado, y probarla con una conversacion de ensayo que no le llega a nadie, y proponer una version del conocimiento del agente comercial (se aprueba en la pagina), y proponer y validar una oferta nueva de Hotmart de un producto que la instancia ya tiene (precio y moneda los lee el bridge; la suma un aprobador en la pagina). Nunca aprueba, publica, confirma, arranca, retira ni borra, y no frena flujos, campanas ni masivos.
+version: "0.20.0"
+description: Proponer y validar un cambio de flujo (flow-change-cycle-v1), dejar el link para aprobarlo en la pagina del bridge, pasar el link de esa pagina sin propuesta, sumar a alguien al grupo de prueba de un flujo en cohorte (solo un aprobador), leer el catalogo de plantillas y las propuestas con su estado, leer y crear etiquetas de Chatwoot (sumarle una a una conversacion) y leer sus macros, armar el borrador de un masivo y leer su estado (la lista se sube y el envio se confirma en la pagina), y pausar y reanudar al agente comercial para todas, por etiqueta o por producto (solo a pedido de un aprobador; frenar no manda nada), y proponer y leer la instruccion temporal para todas las conversaciones (se aprueba y se retira en la pagina), y pedir una exportacion de contactos o la lista de carritos y pagos rechazados para ir a buscar (el CSV lo baja un aprobador en la pagina), y pedir el control de calidad de una campana validada y leer su resultado, y probarla con una conversacion de ensayo que no le llega a nadie, y proponer una version del conocimiento del agente comercial (se aprueba en la pagina), y proponer y validar una oferta nueva de Hotmart de un producto que la instancia ya tiene (precio y moneda los lee el bridge; la suma un aprobador en la pagina), y proponer y validar la imagen o el video del encabezado de una plantilla aprobada (el bridge baja el archivo; lo aprueba un aprobador en la pagina). Nunca aprueba, publica, confirma, arranca, retira ni borra, y no frena flujos, campanas ni masivos.
 author: ai-appointment-setter
 provides_tools:
   - get_flow_definitions
@@ -54,6 +54,10 @@ provides_tools:
   - validate_offer
   - get_offer
   - list_offers
+  - propose_template_media
+  - validate_template_media
+  - get_template_media
+  - list_template_media
 provides_hooks:
   - pre_tool_call
 requires_env:

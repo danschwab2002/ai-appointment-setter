@@ -84,6 +84,13 @@ modelo), validarla (``validate_offer``, deja el boton que abre ``/flow-approval/
 (``get_offer``, ``list_offers``). Sumarla, descartarla y retirarla lo hace un aprobador en la pagina. Sin
 ``AGENT_OFFER_ADDITIONS_ENABLED`` el bridge no tiene esas rutas: ``offers_not_enabled``.
 
+Desde la 0.20.0 (template-header-media-v1, G1-17 E3) propone el medio del encabezado de una plantilla aprobada (la
+imagen o el video de un link): proponerlo (``propose_template_media``, el bridge baja el archivo: tipo, peso y
+codecs nunca los manda el modelo), validarlo (``validate_template_media``, deja el boton que abre
+``/flow-approval/m/<id>``) y leerlos (``get_template_media``, ``list_template_media``). Aprobarlo, descartarlo y
+retirarlo lo hace un aprobador en la pagina. Sin ``TEMPLATE_MEDIA_LAYER_ENABLED`` el bridge no tiene esas rutas:
+``template_media_not_enabled``.
+
 Con el canal del link prendido (ciclo 1.9.0), una validacion que deja la
 propuesta ``validada`` postea el boton «Revisar y aprobar» en el mismo DM
 (``approval_button.py``). El boton es un link a la pagina del bridge: tampoco
@@ -117,7 +124,8 @@ _DRAFT_BLOCKED = frozenset({"flow_change_draft_blocked", "template_request_draft
                             "temporary_instruction_blocked",
                             "keyword_rule_draft_blocked",
                             "knowledge_change_blocked",
-                            "offer_addition_blocked"})
+                            "offer_addition_blocked",
+                            "template_media_blocked"})
 _BRIDGE_ERRORS = frozenset({
     "automation_expert_change_authentication_required",
     "invalid_body",
@@ -284,6 +292,21 @@ _BRIDGE_ERRORS = frozenset({
     "hotmart_product_not_found",
     "hotmart_read_rejected",
     "hotmart_read_unavailable",
+    # El medio del encabezado de una plantilla (template-header-media-v1, G1-17 E3).
+    "invalid_template_media_id",
+    "template_media_invalid",
+    "template_media_blocked",
+    "template_media_not_found",
+    "template_media_open_limit",
+    "template_media_revision_limit",
+    "template_media_validation_limit",
+    "template_media_revision_mismatch",
+    "template_media_not_draft",
+    "template_media_expired",
+    "template_media_template_is_immutable",
+    "template_media_template_taken",
+    "template_media_file_changed",
+    "template_catalog_unavailable",
 })
 
 
@@ -452,6 +475,10 @@ def _request(method: str, path: str, body: dict[str, object] | None = None) -> d
         # Y con las ofertas sumadas: sin AGENT_OFFER_ADDITIONS_ENABLED sus rutas no existen.
         if exc.code in (404, 405) and detail in ("Not Found", "Method Not Allowed") and path.startswith(OFFERS):
             return {"error": "offers_not_enabled"}
+        # Y con el medio por plantilla: sin TEMPLATE_MEDIA_LAYER_ENABLED sus rutas no existen.
+        if exc.code in (404, 405) and detail in ("Not Found", "Method Not Allowed") \
+                and path.startswith(TEMPLATE_MEDIA):
+            return {"error": "template_media_not_enabled"}
         # Y con las reglas de palabra clave: sin KEYWORD_RULES_ENABLED sus rutas no existen.
         if exc.code in (404, 405) and detail in ("Not Found", "Method Not Allowed") \
                 and path.startswith(KEYWORD_RULES):
@@ -1294,3 +1321,62 @@ def list_offers(params: dict[str, object], **kwargs: object) -> str:
     if estado not in ("abiertas", "todas"):
         return _dumps({"error": "invalid_query", "reason": {"field": "estado"}})
     return _dumps(_request("GET", f"{OFFERS}?estado={estado}"))
+
+
+# template-header-media-v1 (G1-17 E3): proponer y validar el medio del encabezado de una plantilla. No hay
+# herramienta para aprobarlo, descartarlo ni retirarlo: eso lo hace un aprobador en la pagina. Tipo, peso,
+# codecs y huella los mide el bridge al bajar el archivo; el modelo no los manda.
+TEMPLATE_MEDIA = f"{PREFIX}/template-media"
+
+
+def propose_template_media(params: dict[str, object], **kwargs: object) -> str:
+    del kwargs
+    requested = _campaign_requester()
+    if isinstance(requested, str):
+        return requested
+    purpose = params.get("purpose")
+    if not isinstance(purpose, str) or not purpose.strip():
+        return _dumps({"error": "invalid_body"})
+    if looks_like_identifier(purpose):
+        return _dumps({"error": "identifier_not_allowed"})
+    body: dict[str, object] = {"media": params.get("media"), "purpose": purpose.strip(), "requested_by": requested}
+    for key in ("media_id", "revision"):
+        if params.get(key) is not None:
+            body[key] = params[key]
+    return _dumps(_request("POST", TEMPLATE_MEDIA, body))
+
+
+def validate_template_media(params: dict[str, object], **kwargs: object) -> str:
+    del kwargs
+    media_id = _uuid(params.get("media_id"))
+    if media_id is None:
+        return _dumps({"error": "invalid_template_media_id"})
+    requested = _campaign_requester()
+    if isinstance(requested, str):
+        return requested
+    out = _request("POST", f"{TEMPLATE_MEDIA}/{media_id}/validate",
+                   {"revision": params.get("revision"), "requested_by": requested})
+    data = out.get("data")
+    if ("error" not in out and isinstance(data, dict) and data.get("status") == "validada"
+            and data.get("media_id") == media_id and not data.get("blocks")):
+        button = approval_button.post_after_validation(media_id, setting=_profile_setting, session=_session,
+                                                       page_prefix=approval_button.MEDIA_PAGE_PREFIX)
+        if button is not None:
+            data["approval_button"] = button
+    return _dumps(out)
+
+
+def get_template_media(params: dict[str, object], **kwargs: object) -> str:
+    del kwargs
+    media_id = _uuid(params.get("media_id"))
+    if media_id is None:
+        return _dumps({"error": "invalid_template_media_id"})
+    return _dumps(_request("GET", f"{TEMPLATE_MEDIA}/{media_id}"))
+
+
+def list_template_media(params: dict[str, object], **kwargs: object) -> str:
+    del kwargs
+    estado = params.get("estado", "abiertas")
+    if estado not in ("abiertas", "todas"):
+        return _dumps({"error": "invalid_query", "reason": {"field": "estado"}})
+    return _dumps(_request("GET", f"{TEMPLATE_MEDIA}?estado={estado}"))

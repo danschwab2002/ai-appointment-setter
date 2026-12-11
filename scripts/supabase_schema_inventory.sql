@@ -8412,6 +8412,51 @@ fingerprints(version, filename, present_markers, total_markers, classification) 
         ), 0),
         1,
         'person_cap_bulk_and_registration'
+    union all
+    select
+        '20261211200000',
+        '20261211200000_template_header_media_v1.sql',
+        -- El medio del encabezado de una plantilla (template-header-media-v1, G1-17 E3): las dos tablas con RLS,
+        -- las cuatro del AE y las cuatro de la pagina security definer sin execute para la API ni para
+        -- service_role, y la resolucion y el recheo solo de service_role.
+        (
+            select count(*)::int
+            from pg_class
+            where oid in (to_regclass('public.template_header_media'),
+                          to_regclass('public.template_header_media_events'))
+              and relrowsecurity
+        ) / 2
+        * coalesce((
+            select bool_and(prosecdef
+                    and not has_function_privilege('anon', oid, 'EXECUTE')
+                    and not has_function_privilege('authenticated', oid, 'EXECUTE')
+                    and not has_function_privilege('service_role', oid, 'EXECUTE'))::int
+            from functions
+            where oid in (
+                to_regprocedure('public.save_template_header_media_draft_v1(jsonb,uuid,integer,jsonb,jsonb,text,text)'),
+                to_regprocedure(
+                    'public.record_template_header_media_validation_v1(jsonb,uuid,integer,jsonb,jsonb,text,text)'),
+                to_regprocedure('public.get_template_header_media_v1(jsonb,uuid)'),
+                to_regprocedure('public.list_template_header_media_v1(jsonb,boolean,integer)'),
+                to_regprocedure('public.approver_get_template_header_media_v1(jsonb,text,uuid)'),
+                to_regprocedure('public.approver_publish_template_header_media_v1(jsonb,text,uuid,text,text)'),
+                to_regprocedure('public.approver_discard_template_header_media_v1(jsonb,text,uuid,text)'),
+                to_regprocedure('public.approver_retire_template_header_media_v1(jsonb,text,uuid,text)'))
+            having count(*) = 8
+        ), 0)
+        * coalesce((
+            select bool_and(prosecdef
+                    and has_function_privilege('service_role', oid, 'EXECUTE')
+                    and not has_function_privilege('anon', oid, 'EXECUTE')
+                    and not has_function_privilege('authenticated', oid, 'EXECUTE'))::int
+            from functions
+            where oid in (
+                to_regprocedure('public.resolve_template_header_media_v1(jsonb,integer)'),
+                to_regprocedure('public.record_template_header_media_check_v1(jsonb,uuid,text,text)'))
+            having count(*) = 2
+        ), 0),
+        1,
+        'template_header_media'
 )
 select
     version,

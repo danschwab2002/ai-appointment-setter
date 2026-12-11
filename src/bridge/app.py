@@ -218,6 +218,7 @@ from bridge import temporary_instruction, temporary_instruction_api, temporary_i
 from bridge import knowledge_approval, live_knowledge, live_knowledge_api
 from bridge import knowledge_harness
 from bridge import agent_offer_api, offer_approval
+from bridge import template_media_api, template_media_approval, template_media_recheck
 from bridge import agent_product_api
 from bridge import contact_export
 from bridge.flow_audience_store import ChatwootLabelIndex
@@ -542,6 +543,10 @@ PORTABLE_RUNTIME_BOOLEAN_CAPABILITIES = frozenset({
     # oferta nueva de un producto que la instancia ya tiene. Portable: por
     # instancia, solo prenderlo; apagado no existen las rutas ni se llama a la base.
     "agent_offer_additions_enabled",
+    # G1-17 E3 (template-header-media-v1): el medio del encabezado de una
+    # plantilla, propuesto por el AE y aprobado en la pagina. Portable: por
+    # instancia, solo prenderlo; apagado no existen las rutas ni se llama a la base.
+    "template_media_layer_enabled",
     # 4.9 (agent-campaign-judge-v1): el AE pide el juez de una campana y el
     # bridge lo corre. Portable: por instancia, prenderlo con el SOUL comun.
     "automation_expert_judge_enabled",
@@ -1288,6 +1293,13 @@ class Settings:
     # ninguna RPC de ofertas. Exige HOTMART_CATALOG_READ_ENABLED, la pagina y el
     # manifiesto.
     agent_offer_additions_enabled: bool = False
+    # G1-17 E3 (bridge/template_media_api.py, contrato template-header-media-v1):
+    # TEMPLATE_MEDIA_LAYER_ENABLED. Con el flag existen las rutas del AE para
+    # proponer, validar, obtener y listar el medio del encabezado de una
+    # plantilla, la pagina /flow-approval/m/ y la revision diaria del link.
+    # Apagado (el default) no existen y el bridge no llama a ninguna RPC de
+    # medios. Nada de lo que manda lee la capa todavia (eso es E4).
+    template_media_layer_enabled: bool = False
     # 4.9 (F-163, contrato agent-campaign-judge-v1): AUTOMATION_EXPERT_JUDGE_ENABLED.
     # Con el flag el AE pide el juez de una campana validada y el bridge lo
     # corre en segundo plano (3 por campana por dia, de 09:00 a 21:00 de la
@@ -2978,6 +2990,10 @@ class Settings:
             ),
             agent_offer_additions_enabled=(
                 os.getenv(agent_offer_api.AGENT_OFFER_ADDITIONS_ENV, "false").strip().lower()
+                == "true"
+            ),
+            template_media_layer_enabled=(
+                os.getenv(template_media_api.TEMPLATE_MEDIA_LAYER_ENV, "false").strip().lower()
                 == "true"
             ),
             automation_expert_judge_enabled=(
@@ -5790,6 +5806,9 @@ def create_app(
     agent_product_store: agent_product_api.ProductStore | None = None,
     agent_offer_store: agent_offer_api.OfferAdditionStore | None = None,
     agent_offer_reader: agent_offer_api.HotmartCatalogReader | None = None,
+    template_media_store: template_media_api.TemplateMediaStore | None = None,
+    template_media_probe: template_media_api.MediaProbe | None = None,
+    template_media_recheck_store: flow_change_api.FlowChangeStore | None = None,
     live_knowledge_store: live_knowledge_api.KnowledgeStore | None = None,
     knowledge_harness_runner: knowledge_harness.HarnessRunner | None = None,
     bulk_send_store: flow_change_api.BulkSendStore | None = None,
@@ -6407,6 +6426,8 @@ def create_app(
     agent_product_api.check_settings(settings)
     # E-684: las ofertas sumadas por el AE exigen la lectura de Hotmart, sus rutas, la pagina y el manifiesto.
     agent_offer_api.check_settings(settings)
+    # G1-17 E3: el medio por plantilla exige las rutas del agente, la pagina y el manifiesto.
+    template_media_api.check_settings(settings)
     # 4.9: el juez por el AE exige las campanas, la base, el SOUL y la clave del modelo.
     campaign_judge_api.check_settings(settings)
     # 4.9 parte 2: probarla conversando exige el juez y el modelo del agente.
@@ -6938,6 +6959,41 @@ def create_app(
             overlay=offer_overlay,
             configs=lambda: tuple(route.config for route in commercial_ally_routes),
             resolve=overlay_supabase.resolve_commercial_ally_runtime_binding_v2,
+        )
+    # G1-17 E3 (template-header-media-v1, D-g): la revision diaria del link de
+    # cada medio aprobado, con la clave de service_role. Avisa al canal solo
+    # cuando el estado del recheo cambia. Apagado, None: nada baja ni se llama.
+    template_media_rechecker: template_media_recheck.TemplateMediaRechecker | None = None
+    if (settings.template_media_layer_enabled and settings.instance_manifest is not None
+            and settings.supabase_base_url and settings.supabase_service_role_key):
+        recheck_manifest = settings.instance_manifest
+
+        async def _announce_template_media(event_code: str, what: str, key_ref: str, key: str) -> None:
+            if slack_runtime is None:
+                return
+            await slack_runtime.producer.admit(
+                flow_approval.approval_notice(
+                    event_code=event_code,
+                    what=what,
+                    flow_key=key_ref,
+                    user_id="sistema",
+                    key=key,
+                    occurred_at=datetime.now(UTC),
+                )
+            )
+
+        template_media_rechecker = template_media_recheck.TemplateMediaRechecker(
+            store=template_media_recheck_store or flow_change_api.FlowChangeStore(
+                base_url=settings.supabase_base_url,
+                db_key=settings.supabase_service_role_key,
+            ),
+            instance={
+                "tenant_ref": recheck_manifest.tenant_ref,
+                "ally_ref": recheck_manifest.ally_ref,
+            },
+            inbox_id=recheck_manifest.chatwoot_inbox_id,
+            probe=template_media_probe,
+            notify=_announce_template_media,
         )
     # E-565 (hotmart-unknown-offers-v1): el registro de las ofertas huerfanas de
     # Hotmart, desde los tres puntos de entrada (contrato §2). Apagado, None:
@@ -8206,6 +8262,10 @@ def create_app(
                 # Si la base no contesta, la capa queda vacia (lo del manifiesto)
                 # y reintenta a los 60 s.
                 await offer_overlay_refresher.start()
+            if template_media_rechecker is not None:
+                # G1-17 E3: la revision diaria del link; la primera vuelta corre
+                # en el lazo, sin frenar el arranque.
+                await template_media_rechecker.start()
             if meta_enforcement_live is not None:
                 # F1: la primera lectura de los frenos, antes de los workers que
                 # mandan. Sin lectura no hay freno conocido (D-F1.6).
@@ -8326,6 +8386,7 @@ def create_app(
                 ("agent_campaigns", agent_campaign_live),
                 ("agent_global_pause", agent_pause_live),
                 ("offer_overlay", offer_overlay_refresher),
+                ("template_media_recheck", template_media_rechecker),
                 ("temporary_instruction", temporary_instruction_live),
                 ("keyword_rules", keyword_rule_live),
                 ("live_knowledge", live_knowledge_source),
@@ -8359,6 +8420,7 @@ def create_app(
     # G1-06 E3: el refresco inmediato de la capa (lo llama la pagina de E4 al
     # publicar o retirar). None con el flag apagado.
     app.state.offer_overlay_refresher = offer_overlay_refresher
+    app.state.template_media_rechecker = template_media_rechecker
     app.state.flow_engine_divergence_notifier = flow_engine_divergence_notifier
     app.state.flow_engine_rejection_notifier = flow_engine_rejection_notifier
     app.state.hotmart_abandonment_timer_worker = hotmart_abandonment_timer_worker
@@ -12511,6 +12573,26 @@ def create_app(
                 reader=offer_reader,
                 approval_origin=settings.flow_approval_base_url or "",
             )
+        if settings.template_media_layer_enabled:
+            # G1-17 E3 (template-header-media-v1): el agente propone y valida el
+            # medio del encabezado de una plantilla; nunca lo publica (eso es de la
+            # pagina /flow-approval/m/). Tipo, peso y sha256 salen de lo que baja
+            # el bridge, nunca del modelo.
+            template_media_api.register_template_media_routes(
+                app,
+                token=settings.automation_expert_change_token,
+                store=template_media_store or template_media_api.TemplateMediaStore(
+                    base_url=settings.supabase_base_url or "",
+                    db_key=settings.automation_expert_change_db_key or "",
+                ),
+                chatwoot=control_client,
+                tenant_ref=change_manifest.tenant_ref,
+                ally_ref=change_manifest.ally_ref,
+                inbox_id=change_manifest.chatwoot_inbox_id,
+                manifest_images=change_manifest.template_image_names,
+                approval_origin=settings.flow_approval_base_url or "",
+                probe=template_media_probe,
+            )
         if settings.bulk_send_enabled:
             # Encargo 6 del masivo manejado por el AE: el agente arma el
             # borrador y lee el estado; nunca confirma, arranca ni frena. Con
@@ -12762,6 +12844,10 @@ def create_app(
                 )
                 if (settings.agent_offer_additions_enabled and offer_overlay_refresher is not None
                     and shared_supabase is not None) else None,
+                # G1-17 E3 (template-header-media-v1): la pagina del medio de una
+                # plantilla: aprobar (vuelve a bajar el archivo), descartar o retirar.
+                template_media_approval.routes(probe=template_media_probe)
+                if settings.template_media_layer_enabled else None,
                 # E-484: ver cuantos van a salir y confirmar un envio manual.
                 flow_audience_page.routes(sweeper=flow_audience.sweeper)
                 if flow_audience is not None else None,

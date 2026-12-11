@@ -114,6 +114,20 @@ from .tools import (  # noqa: E402
 from .schemas import GET_OFFER, LIST_OFFERS, PROPOSE_OFFER, VALIDATE_OFFER  # noqa: E402
 from .tools import get_offer, list_offers, propose_offer, validate_offer  # noqa: E402
 
+# template-header-media-v1 (G1-17 E3): proponer y validar el medio de una plantilla. Aprobarlo es de la pagina.
+from .schemas import (  # noqa: E402
+    GET_TEMPLATE_MEDIA,
+    LIST_TEMPLATE_MEDIA,
+    PROPOSE_TEMPLATE_MEDIA,
+    VALIDATE_TEMPLATE_MEDIA,
+)
+from .tools import (  # noqa: E402
+    get_template_media,
+    list_template_media,
+    propose_template_media,
+    validate_template_media,
+)
+
 _TEMPLATE_TOOLS = frozenset({"propose_template", "validate_template", "list_template_requests",
                              "get_template_request"})
 _TOOLS = frozenset({"get_flow_definitions", "propose_flow_change", "validate_flow_change", "get_flow_change",
@@ -146,7 +160,10 @@ _TOOLS = frozenset({"get_flow_definitions", "propose_flow_change", "validate_flo
                     "get_knowledge", "preview_knowledge_change", "propose_knowledge_change",
                     "get_knowledge_change", "list_knowledge_changes",
                     # instance-offer-additions-v1: la oferta nueva, solo proponer, validar y leer.
-                    "propose_offer", "validate_offer", "get_offer", "list_offers"})
+                    "propose_offer", "validate_offer", "get_offer", "list_offers",
+                    # template-header-media-v1: el medio de una plantilla, solo proponer, validar y leer.
+                    "propose_template_media", "validate_template_media", "get_template_media",
+                    "list_template_media"})
 
 
 def make_profile_guard(profile_name):
@@ -217,6 +234,10 @@ def register(ctx):
         ("validate_offer", VALIDATE_OFFER, validate_offer),
         ("get_offer", GET_OFFER, get_offer),
         ("list_offers", LIST_OFFERS, list_offers),
+        ("propose_template_media", PROPOSE_TEMPLATE_MEDIA, propose_template_media),
+        ("validate_template_media", VALIDATE_TEMPLATE_MEDIA, validate_template_media),
+        ("get_template_media", GET_TEMPLATE_MEDIA, get_template_media),
+        ("list_template_media", LIST_TEMPLATE_MEDIA, list_template_media),
     ):
         ctx.register_tool(name=name, toolset="automation_expert_change", schema=schema, handler=handler)
     ctx.register_hook("pre_tool_call", make_profile_guard(getattr(ctx, "profile_name", None)))

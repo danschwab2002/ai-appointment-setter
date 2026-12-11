@@ -333,7 +333,11 @@ expected_service_role(signature) as (
         -- 20261210100000: la lectura v2 del binding con las ofertas sumadas por el AE (instance-offer-additions-v1).
         ('public.resolve_commercial_ally_runtime_binding_v2(text, text, integer)'),
         -- 20261211100000: las personas de un masivo que ya estan en el tope por persona (G1-16).
-        ('public.read_bulk_send_person_cap_v1(jsonb, uuid, integer[], jsonb, timestamp with time zone)')
+        ('public.read_bulk_send_person_cap_v1(jsonb, uuid, integer[], jsonb, timestamp with time zone)'),
+        -- 20261211200000: el medio del encabezado de una plantilla (template-header-media-v1, G1-17 E3): las
+        -- publicadas de la bandeja y el recheo diario; las del AE y las de la pagina son de sus roles.
+        ('public.resolve_template_header_media_v1(jsonb, integer)'),
+        ('public.record_template_header_media_check_v1(jsonb, uuid, text, text)')
 ),
 functions as (
     select

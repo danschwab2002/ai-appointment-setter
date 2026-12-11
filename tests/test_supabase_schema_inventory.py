@@ -506,7 +506,11 @@ def test_supabase_acl_inventory_is_exhaustive_and_allowlisted() -> None:
     # pagina es de flow_change_approver).
     # 20261210100000 (la oferta que suma el AE, instance-offer-additions-v1) suma la lectura v2 del binding (las
     # cuatro del AE son de automation_expert_change).
-    assert len(allowlisted) == 280
+    # 20261211200000 (el medio del encabezado de una plantilla, template-header-media-v1) suma la resolucion y el
+    # recheo diario (las del AE y las de la pagina son de sus roles).
+    assert len(allowlisted) == 282
+    assert "resolve_template_header_media_v1(jsonb, integer)" in allowlisted
+    assert "record_template_header_media_check_v1(jsonb, uuid, text, text)" in allowlisted
     assert "read_bulk_send_person_cap_v1(jsonb, uuid, integer[], jsonb, timestamp with time zone)" in allowlisted
     assert "resolve_commercial_ally_runtime_binding_v2(text, text, integer)" in allowlisted
     assert ("read_contact_export_recover_v1(jsonb, text, timestamp with time zone, timestamp with time zone, integer)"
@@ -2816,16 +2820,33 @@ def test_instance_offer_publish_fingerprint() -> None:
     assert "nothas_function_privilege('service_role',oid,'EXECUTE')" in compact
 
 
-def test_person_cap_bulk_and_registration_fingerprint_is_last() -> None:
+def test_person_cap_bulk_and_registration_fingerprint() -> None:
     sql = INVENTORY.read_text(encoding="utf-8")
     # La fila de 20261211100000 (G1-16): la autorizacion nativa con la marca, las dos auxiliares de nadie y la
     # lectura del masivo solo de service_role.
-    row = sql.split("'20261211100000'", 1)[1].split("select\n    version,", 1)[0]
+    row = sql.split("'20261211100000'", 1)[1].split("'20261211200000'", 1)[0].rsplit("union all", 1)[0]
     compact = re.sub(r"\s+", "", re.sub(r"--[^\n]*", "", row))
 
-    assert compact.endswith(",1,'person_cap_bulk_and_registration')")
+    assert compact.endswith(",1,'person_cap_bulk_and_registration'")
     assert "position('person_cap_bulk_and_registration'inpg_get_functiondef(oid))>0" in compact
     assert "_person_cap_phone_fingerprints(text)" in compact
     assert "_person_cap_recent_v1(text,uuid,text,text,timestamptz,uuid)" in compact
     assert "read_bulk_send_person_cap_v1(jsonb,uuid,integer[],jsonb,timestamptz)" in compact
     assert "has_function_privilege('service_role',oid,'EXECUTE')" in compact
+
+
+def test_template_header_media_fingerprint_is_last() -> None:
+    sql = INVENTORY.read_text(encoding="utf-8")
+    # La fila de 20261211200000 (template-header-media-v1, G1-17 E3): las dos tablas con RLS, las ocho del AE y de
+    # la pagina sin execute para la API ni para service_role, y las dos de la revision solo de service_role.
+    row = sql.split("'20261211200000'", 1)[1].split("select\n    version,", 1)[0]
+    compact = re.sub(r"\s+", "", re.sub(r"--[^\n]*", "", row))
+
+    assert compact.endswith(",1,'template_header_media')")
+    assert "to_regclass('public.template_header_media')" in compact
+    assert "to_regclass('public.template_header_media_events')" in compact
+    assert "save_template_header_media_draft_v1(jsonb,uuid,integer,jsonb,jsonb,text,text)" in compact
+    assert "approver_publish_template_header_media_v1(jsonb,text,uuid,text,text)" in compact
+    assert "havingcount(*)=8" in compact
+    assert "resolve_template_header_media_v1(jsonb,integer)" in compact
+    assert "record_template_header_media_check_v1(jsonb,uuid,text,text)" in compact

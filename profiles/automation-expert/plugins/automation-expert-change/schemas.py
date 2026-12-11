@@ -1070,3 +1070,92 @@ LIST_OFFERS = {
         "additionalProperties": False,
     },
 }
+
+
+# template-header-media-v1 (G1-17 E3): el medio del encabezado de una plantilla aprobada. Tipo, peso y codecs los
+# mide el bridge al bajar el archivo; aprobarlo es de la pagina.
+_TEMPLATE_MEDIA = {
+    "type": "object",
+    "description": (
+        "El medio: plantilla (el nombre exacto, de list_templates, aprobada y con encabezado de imagen o video), "
+        "idioma (solo si la plantilla está en más de uno) y url (el link https directo al archivo, subido a los "
+        "archivos de GHL con un nombre simple: letras, números y guiones). No lleva tipo, peso ni codecs: los mide "
+        "el bridge al bajarlo. Solo archivos públicos: nada con datos de personas."
+    ),
+    "properties": {
+        "plantilla": {"type": "string"},
+        "idioma": {"type": "string"},
+        "url": {"type": "string"},
+    },
+    "required": ["plantilla", "url"],
+    "additionalProperties": False,
+}
+
+PROPOSE_TEMPLATE_MEDIA = {
+    "name": "propose_template_media",
+    "description": (
+        "Guarda o rehace el borrador del medio (la imagen o el video) del encabezado de una plantilla aprobada. El "
+        "bridge baja el archivo y lo revisa: con blocks no guarda nada (la plantilla no existe, no está aprobada, "
+        "su encabezado no es de imagen ni video, el manifiesto ya le declara una imagen, el link no es directo o el "
+        "archivo no sirve para Meta). warnings no frenan (el archivo es pesado; la plantilla ya tiene un medio "
+        "aprobado y este lo reemplaza). No lo aprueba: después va validate_template_media. Para rehacer, mandá "
+        "media_id y revision. Por ahora ningún envío usa el medio aprobado: avisale eso a la persona."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "media": _TEMPLATE_MEDIA,
+            "purpose": {"type": "string", "minLength": 1, "maxLength": 500,
+                        "description": "Para qué es, en una línea, como lo pidió la persona. Sin teléfonos ni mails."},
+            "media_id": {"type": "string", "format": "uuid"},
+            "revision": {"type": "integer", "minimum": 1},
+        },
+        "required": ["media", "purpose"],
+        "additionalProperties": False,
+    },
+}
+
+VALIDATE_TEMPLATE_MEDIA = {
+    "name": "validate_template_media",
+    "description": (
+        "Valida el borrador de un medio: vuelve a bajar el archivo y a leer la plantilla y, sin bloqueos, lo deja "
+        "congelado 24 horas con el botón «Revisar y aprobar». Si el archivo del link cambió desde que se propuso, "
+        "bloquea (medio_cambio): hay que proponerlo de nuevo. Lo aprueba un aprobador desde la página. Solo valida."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {"media_id": {"type": "string", "format": "uuid"},
+                       "revision": {"type": "integer", "minimum": 1}},
+        "required": ["media_id", "revision"],
+        "additionalProperties": False,
+    },
+}
+
+GET_TEMPLATE_MEDIA = {
+    "name": "get_template_media",
+    "description": (
+        "Relee un medio propuesto: estado (borrador, validada, publicada, retirada, vencida, descartada), lo que "
+        "midió el bridge del archivo, la revisión diaria del link (ok o con_problema) y el link de la página. Solo "
+        "lee."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {"media_id": {"type": "string", "format": "uuid"}},
+        "required": ["media_id"],
+        "additionalProperties": False,
+    },
+}
+
+LIST_TEMPLATE_MEDIA = {
+    "name": "list_template_media",
+    "description": (
+        "Los medios propuestos o aprobados de la instancia y su estado, qué plantillas ya tienen un medio aprobado "
+        "y cuáles tienen la imagen declarada en el manifiesto. estado: abiertas (por defecto) o todas. Solo lee. "
+        "Con template_media_not_enabled, el medio por plantilla no está prendido en esta instancia."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {"estado": {"type": "string", "enum": ["abiertas", "todas"]}},
+        "additionalProperties": False,
+    },
+}
