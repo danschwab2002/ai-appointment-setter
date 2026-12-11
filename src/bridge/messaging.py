@@ -14,11 +14,17 @@ import os
 import re
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Awaitable, Callable, Protocol
 
 from bridge.approved_templates import TemplateHeaderMedia
+
+
+class HeaderMediaLookup(Protocol):
+    """La capa viva de medios (``header_media_layer.HeaderMediaLayer``): nombre -> medio, o None."""
+
+    def get(self, template_name: str | None) -> TemplateHeaderMedia | None: ...
 from bridge.chatwoot import ChatwootClient, ChatwootProtocolError
 from bridge.hotmart import normalize_phone
 from bridge.lead_first_name import (
@@ -174,6 +180,12 @@ class WhatsAppTemplateConfig:
     goes by name: ``params`` puts it in ``processed_params.header`` for that
     template whatever the trigger, and the direct dispatcher hands it to
     ``parse_approved_template``. Empty (the default), nothing changes.
+
+    ``media_layer`` (G1-17 E4, ``TEMPLATE_MEDIA_LAYER_ENABLED``) is the live
+    layer of media approved by the team (``header_media_layer``). It is read
+    only for a name that ``header_media`` does not declare: the manifest
+    always wins. ``None`` (the default, and the flag off): exactly the
+    manifest, as before. It does not take part in equality.
     """
 
     first_touch_name: str
@@ -192,6 +204,7 @@ class WhatsAppTemplateConfig:
     payment_slip_category: str | None = None
     payment_slip_steps: tuple[PaymentSlipStepTemplate, ...] = ()
     header_media: tuple[tuple[str, TemplateHeaderMedia], ...] = ()
+    media_layer: HeaderMediaLookup | None = field(default=None, compare=False, repr=False)
     # E-664: lo que va en ``nombre`` cuando el nombre del caso no pasa
     # ``template_greeting_name_is_safe`` (``lead_first_name.TEMPLATE_NEUTRAL_GREETING``).
     # Por defecto, prendido (D1 de E-664). ``None`` deja el cierre de antes:
@@ -285,6 +298,9 @@ class WhatsAppTemplateConfig:
         for name, media in self.header_media:
             if name == template_name:
                 return media
+        if self.media_layer is not None:
+            # G1-17 E4: solo lo que el manifiesto no declara (D-c).
+            return self.media_layer.get(template_name)
         return None
 
     def payment_slip_step(self, step_key: str) -> PaymentSlipStepTemplate | None:

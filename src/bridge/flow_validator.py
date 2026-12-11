@@ -2336,20 +2336,34 @@ class _Run:
         buttons: list[object] = []
         groups = 0
         # E-370: solo un nativo que no sea el silencio manda la imagen que declara la instancia.
+        # G1-17 E4: y el video de la capa de medios (template_videos), con el mismo criterio.
         sends_image = native and not silence
-        image_declared = step.get("plantilla") in self.instance.template_images
+        name = step.get("plantilla")
+        declared_format = ("IMAGE" if name in self.instance.template_images
+                           else "VIDEO" if name in self.instance.template_videos else None)
+        loads_with_agent = self.instance.template_media_formats
         image_headers = 0
         for component in components:
             kind = component.get("type")
             if kind == "BODY":
                 continue
-            if kind == "HEADER" and component.get("format") == "IMAGE" and sends_image and image_headers == 0:
+            header_format = component.get("format")
+            if (kind == "HEADER" and sends_image and image_headers == 0
+                    and (header_format == "IMAGE" or (header_format == "VIDEO" and (
+                        declared_format == "VIDEO" or "VIDEO" in loads_with_agent)))):
                 image_headers += 1
-                if not image_declared:
-                    emitter.add(TEMPLATE_VARIABLE_COUNT_MISMATCH, at + ("plantilla",),
-                                reason="La plantilla pide una imagen en el encabezado y la instancia no tiene declarada cuál mandar.",
-                                alternative=("Usar una plantilla sin imagen, o decirle al dueño que el equipo técnico "
-                                             "tiene que declarar la imagen de esa plantilla en la instancia."))
+                if declared_format != header_format:
+                    if header_format in loads_with_agent:
+                        medium = "una imagen" if header_format == "IMAGE" else "un video"
+                        emitter.add(TEMPLATE_VARIABLE_COUNT_MISMATCH, at + ("plantilla",),
+                                    reason=f"La plantilla pide {medium} en el encabezado y no tiene uno aprobado para mandar.",
+                                    alternative=(f"Usar otra plantilla, o cargarle {medium} con el AE "
+                                                 "(propose_template_media) y que alguien de la lista lo apruebe."))
+                    else:
+                        emitter.add(TEMPLATE_VARIABLE_COUNT_MISMATCH, at + ("plantilla",),
+                                    reason="La plantilla pide una imagen en el encabezado y la instancia no tiene declarada cuál mandar.",
+                                    alternative=("Usar una plantilla sin imagen, o decirle al dueño que el equipo técnico "
+                                                 "tiene que declarar la imagen de esa plantilla en la instancia."))
                 continue
             if kind == "BUTTONS":
                 groups += 1
@@ -2366,11 +2380,15 @@ class _Run:
                 continue
             emitter.add(TEMPLATE_VARIABLE_COUNT_MISMATCH, at + ("plantilla",),
                         reason="La plantilla tiene un componente que el flujo no sabe llenar.")
-        if sends_image and image_declared and image_headers == 0:
+        if sends_image and declared_format == "IMAGE" and image_headers == 0:
             # El envio la frenaria siempre con header_media_missing.
             emitter.add(TEMPLATE_VARIABLE_COUNT_MISMATCH, at + ("plantilla",),
                         reason="La instancia declara una imagen para esta plantilla, pero en el catálogo no tiene encabezado de imagen.",
                         alternative="Usar la plantilla que tiene la imagen, o pedirle al equipo técnico que corrija la declaración.")
+        if sends_image and declared_format == "VIDEO" and image_headers == 0:
+            emitter.add(TEMPLATE_VARIABLE_COUNT_MISMATCH, at + ("plantilla",),
+                        reason="Hay un video aprobado para esta plantilla, pero en el catálogo no tiene encabezado de video.",
+                        alternative="Usar la plantilla que tiene el video, o retirar ese medio en la página.")
         button = _mapping(step.get("boton"))
         link = button.get("link") if button is not None else None
         if button is not None and (not isinstance(link, str) or is_unresolved(link)):

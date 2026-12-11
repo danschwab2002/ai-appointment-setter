@@ -417,6 +417,10 @@ class _Context:
     runtime: InstanceRuntime | None = None
     # E-370: las plantillas con imagen de encabezado declarada en el manifiesto.
     template_images: frozenset[str] = frozenset()
+    # G1-17 E4: (imagenes, videos) de ahora, con la capa de medios. None: solo template_images, como antes.
+    template_media: Callable[[], tuple[frozenset[str], frozenset[str]]] | None = None
+    # G1-17 E4: los formatos de encabezado que se cargan con el AE (para el texto del bloqueo).
+    template_media_formats: frozenset[str] = frozenset()
     # F4: FLOW_LITERAL_VARIABLES_ENABLED, el texto fijo en las variables de un paso.
     literal_variables: bool = False
     # Z2 3.9: las claves de las reglas de palabra clave servidas ahora. None: no se sabe.
@@ -427,11 +431,14 @@ def _instance_view(context: _Context, store: Mapping[str, Any]) -> InstanceView:
     products = store.get("products")
     if not isinstance(products, list) or not products:
         raise StoreUnavailable()
+    images, videos = (context.template_media() if context.template_media is not None
+                      else (context.template_images, frozenset()))
     return InstanceView(tenant_ref=context.instance["tenant_ref"], ally_ref=context.instance["ally_ref"],
                         products=frozenset(products), time_zone=context.time_zone,
                         segment_labels=tuple((entry["etiqueta"], entry["estado"])
                                              for entry in context.segment_labels()),
-                        runtime=context.runtime, template_images=context.template_images,
+                        runtime=context.runtime, template_images=images, template_videos=videos,
+                        template_media_formats=context.template_media_formats,
                         literal_variables=context.literal_variables,
                         keyword_rules=context.keyword_rules() if context.keyword_rules is not None else None)
 
@@ -530,7 +537,9 @@ def register_flow_change_routes(app: FastAPI, *, token: str, store: FlowChangeSt
                                 runtime: InstanceRuntime | None = None,
                                 template_images: frozenset[str] = frozenset(),
                                 literal_variables: bool = False,
-                                keyword_rules: Callable[[], frozenset[str]] | None = None) -> None:
+                                keyword_rules: Callable[[], frozenset[str]] | None = None,
+                                template_media: Callable[[], tuple[frozenset[str], frozenset[str]]] | None = None,
+                                template_media_formats: frozenset[str] = frozenset()) -> None:
     """Las rutas, detras del flag (lo mira quien llama: con el flag apagado no existen).
 
     ``keyword_rules`` (Z2 3.9): las claves de las reglas de palabra clave que el bridge sirve, para que un
@@ -546,10 +555,15 @@ def register_flow_change_routes(app: FastAPI, *, token: str, store: FlowChangeSt
 
     ``literal_variables`` (F4): FLOW_LITERAL_VARIABLES_ENABLED. Sin el, ``{"texto": …}`` en las variables
     de un paso es invalid_value, como antes.
+
+    ``template_media`` (G1-17 E4): (imagenes, videos) de ahora, el manifiesto mas la capa de medios, leidos
+    en cada validacion. Sin el, ``template_images`` y ningun video, como antes. ``template_media_formats``:
+    los formatos que se cargan con el AE, para el texto del bloqueo.
     """
     context = _Context(instance={"tenant_ref": tenant_ref, "ally_ref": ally_ref}, time_zone=time_zone,
                        inbox_id=inbox_id, git_sha=git_sha or os.getenv("GIT_SHA", "") or "unknown",
                        runtime=runtime, template_images=template_images, literal_variables=literal_variables,
+                       template_media=template_media, template_media_formats=template_media_formats,
                        keyword_rules=keyword_rules,
                        **({"segment_labels": segment_labels} if segment_labels is not None else {}))
     slots = asyncio.Semaphore(2)
@@ -735,6 +749,10 @@ def register_flow_change_routes(app: FastAPI, *, token: str, store: FlowChangeSt
                                  **({"runtime": view.runtime.to_json()} if view.runtime is not None else {}),
                                  **({"template_images": sorted(view.template_images)}
                                     if view.template_images else {}),
+                                 **({"template_videos": sorted(view.template_videos)}
+                                    if view.template_videos else {}),
+                                 **({"template_media_formats": sorted(view.template_media_formats)}
+                                    if view.template_media_formats else {}),
                                  "segment_labels": [{"etiqueta": label, "estado": state}
                                                     for label, state in view.segment_labels]},
                     "store": snapshot,
@@ -1105,8 +1123,14 @@ def register_bulk_send_routes(app: FastAPI, *, token: str, store: BulkSendStore,
                               git_sha: str | None = None, clock: Callable[[], datetime] | None = None,
                               warmup: Callable[[Mapping[str, Any]], Awaitable[Mapping[str, Any]]] | None = None,
                               person_cap: Callable[[Mapping[str, Any]], Awaitable[Mapping[str, Any]]] | None = None,
-                              video_header: bool = False) -> None:
+                              video_header: bool = False,
+                              layer_media: Callable[[str], Any] | None = None) -> None:
     """Las tres rutas del masivo, detras del flag (lo mira quien llama: apagado no existen).
+
+    ``layer_media`` (G1-17 E4, ``TEMPLATE_MEDIA_LAYER_ENABLED``): el medio publicado de una plantilla en la
+    capa (``HeaderMediaLayer.entry``). Si la plantilla pide imagen o video y el AE no manda link, va el de la
+    capa; si el medio de la capa quedo ``con_problema`` en el recheo diario, el masivo no se arma
+    (``bulk_send_media_con_problema``, D-g). Sin el, como antes.
 
     ``video_header`` (G1-17 E2, ``TEMPLATE_VIDEO_HEADER_ENABLED``): una plantilla con encabezado ``VIDEO``
     entra como una de imagen, con el link del video en ``header_image_url`` (la columna sirve; el nombre
@@ -1230,6 +1254,14 @@ def register_bulk_send_routes(app: FastAPI, *, token: str, store: BulkSendStore,
             if shape["header_markers"] or shape["dynamic_url"]:
                 raise _bulk_refused("bulk_send_template_per_person_parts", "template_name",
                                     "header_or_link_changes_per_person")
+            entry = (layer_media(name) if layer_media is not None and shape["header_format"] in media_formats
+                     else None)
+            if entry is not None and entry.media.header_format == shape["header_format"] and (
+                    image is None or image == entry.media.url):
+                # G1-17 E4: el medio aprobado en la capa; con el recheo en problema no se arma (D-g).
+                if entry.has_problem:
+                    raise _bulk_refused("bulk_send_media_con_problema", "header_image_url", "recheo")
+                image = entry.media.url
             if shape["header_format"] == "IMAGE" and image is None:
                 raise _bulk_refused("bulk_send_image_required", "header_image_url")
             if shape["header_format"] == "VIDEO" and image is None:

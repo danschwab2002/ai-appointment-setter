@@ -942,6 +942,13 @@ class InstanceView:
     runtime: InstanceRuntime | None = None
     # E-370: las plantillas con su imagen de encabezado declarada en el manifiesto. Vacio: ninguna.
     template_images: frozenset[str] = frozenset()
+    # G1-17 E4 (template-header-media-v1): las plantillas con un video de encabezado publicado en la capa
+    # (solo con TEMPLATE_MEDIA_LAYER_ENABLED y TEMPLATE_VIDEO_HEADER_ENABLED). Vacio: ninguna, como antes.
+    template_videos: frozenset[str] = frozenset()
+    # G1-17 E4: los formatos de encabezado que el equipo puede cargar con el AE (``IMAGE`` con
+    # TEMPLATE_MEDIA_LAYER_ENABLED; ``VIDEO`` ademas con TEMPLATE_VIDEO_HEADER_ENABLED). Para ellos, el bloqueo de un
+    # medio sin declarar dice que se carga con el AE. Vacio (el default): el texto de antes.
+    template_media_formats: frozenset[str] = frozenset()
     # F4 (D-F4.1): FLOW_LITERAL_VARIABLES_ENABLED del bridge. False (el default, y el comando del operador sin
     # la clave): un ``{"texto": …}`` en variables es invalid_value, como antes de F4.
     literal_variables: bool = False
@@ -960,6 +967,14 @@ class InstanceView:
             isinstance(name, str) for name in self.template_images
         ):
             raise ValueError("instance_template_images_invalid")
+        if not isinstance(self.template_videos, frozenset) or not all(
+            isinstance(name, str) for name in self.template_videos
+        ) or self.template_videos & self.template_images:
+            raise ValueError("instance_template_videos_invalid")
+        if not isinstance(self.template_media_formats, frozenset) or not self.template_media_formats <= {
+            "IMAGE", "VIDEO"
+        }:
+            raise ValueError("instance_template_media_formats_invalid")
         if not isinstance(self.tenant_ref, str) or not _REF.fullmatch(self.tenant_ref):
             raise ValueError("instance_tenant_ref_invalid")
         if not isinstance(self.ally_ref, str) or not _REF.fullmatch(self.ally_ref):

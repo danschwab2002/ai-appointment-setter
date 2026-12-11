@@ -492,7 +492,7 @@ def test_the_page_shows_the_file_without_embedding_it() -> None:
     text = _visible(page.text)
     assert "El video de la plantilla att1_entrevista_vouch_03" in text
     assert "video/mp4 , 14.4 MB, H.264 + AAC" in text
-    assert "Por ahora no cambia ningún envío" in text and "El archivo es pesado" in text
+    assert "Cambia los envíos en el acto" in text and "El archivo es pesado" in text
     assert "<video" not in page.text and "<img" not in page.text  # D-h: un link, nada incrustado
     assert SHA not in page.text
     assert served["count"] == 0  # mirar no baja nada

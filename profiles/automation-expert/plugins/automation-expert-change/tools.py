@@ -228,6 +228,8 @@ _BRIDGE_ERRORS = frozenset({
     "bulk_send_image_required",
     "bulk_send_image_not_allowed",
     "bulk_send_image_invalid",
+    # G1-17 E4: el medio aprobado de la plantilla no paso el recheo diario.
+    "bulk_send_media_con_problema",
     "bulk_send_schedule_invalid",
     "bulk_send_product_required",
     "bulk_send_product_invalid",

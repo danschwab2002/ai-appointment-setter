@@ -30,6 +30,7 @@ La entrada de ``validar``::
                               "native_multitouch_enabled"?, "native_personal_coupon_enabled"?,
                               "native_payment_slip_enabled"?}?,
                   "template_images": [<nombre de plantilla>]?,
+                  "template_videos": [<nombre de plantilla>]?, "template_media_formats": ["IMAGE"|"VIDEO"]?,
                   "literal_variables": true | false?},
      "store": {"flows": [{"flow_id", "product_ref", "flow_key", "state",
                           "active_version", "generation", "route_executor"?,
@@ -144,6 +145,13 @@ def instance_from_input(value: object) -> InstanceView:
     raw_images = data.get("template_images", [])
     if not isinstance(raw_images, list) or not all(isinstance(name, str) for name in raw_images):
         raise OperatorInputError("operator_instance_invalid")
+    # G1-17 E4: los videos de la capa y los formatos que se cargan con el AE. Opcionales: sin la clave, ninguno.
+    raw_videos = data.get("template_videos", [])
+    if not isinstance(raw_videos, list) or not all(isinstance(name, str) for name in raw_videos):
+        raise OperatorInputError("operator_instance_invalid")
+    media_formats = data.get("template_media_formats", [])
+    if not isinstance(media_formats, list) or not all(isinstance(kind, str) for kind in media_formats):
+        raise OperatorInputError("operator_instance_invalid")
     # F4: FLOW_LITERAL_VARIABLES_ENABLED del bridge. Opcional: sin la clave (el comando del operador), apagado.
     literal_variables = data.get("literal_variables", False)
     if not isinstance(literal_variables, bool):
@@ -162,6 +170,8 @@ def instance_from_input(value: object) -> InstanceView:
             segment_labels=tuple((entry["etiqueta"], entry["estado"]) for entry in raw_segments),
             runtime=runtime,
             template_images=frozenset(raw_images),
+            template_videos=frozenset(raw_videos),
+            template_media_formats=frozenset(media_formats),
             literal_variables=literal_variables,
             keyword_rules=None if raw_keywords is None else frozenset(raw_keywords),
         )

@@ -1,6 +1,6 @@
 # template-header-media-v1
 
-Versión 1.0.0. G1-17 E3 del plan de imagen y video en las plantillas: el almacén del **medio del encabezado** de una plantilla aprobada, la propuesta del Automation Expert, la página de aprobación y la revisión diaria del link.
+Versión 1.1.0 (1.0.0: G1-17 E3; 1.1.0: E4, lo que manda lee la capa). G1-17 E3 del plan de imagen y video en las plantillas: el almacén del **medio del encabezado** de una plantilla aprobada, la propuesta del Automation Expert, la página de aprobación y la revisión diaria del link.
 
 Escrito al construirlo, el 2026-12-10, antes del merge: no afirma nada desplegado ni activado.
 
@@ -14,7 +14,7 @@ Este contrato guarda ese link por plantilla, como dato:
 - un aprobador lo **aprueba**, lo **descarta** o lo **retira** en `/flow-approval/m/<media_id>`;
 - el bridge **vuelve a bajar** el archivo una vez por día y avisa si dejó de servir.
 
-**Nada de lo que manda lee esta capa todavía.** Que los flujos y los masivos usen el medio aprobado es E4. Aprobar o retirar un medio hoy no cambia ningún envío, y la página lo dice.
+**Desde la 1.1.0 (E4) lo que manda lee esta capa** (§9): el paso nativo de los flujos, el modo directo y el masivo. Aprobar o retirar un medio cambia el envío en el acto, y la página lo dice.
 
 ## 2. El flag
 
@@ -122,7 +122,7 @@ La base dice si el estado cambió. Solo entonces el bridge avisa al canal, una v
 - OPS-006 `medio_con_problema`;
 - OPS-005 `medio_volvio_a_bajar` al volver.
 
-Qué hace un masivo con un medio `con_problema` es de E4.
+Un masivo que usaría un medio `con_problema` no se arma (§9).
 
 ## 7. Las herramientas del AE
 
@@ -130,6 +130,23 @@ Plugin `automation-expert-change` 0.20.0: `propose_template_media`, `validate_te
 
 ## 8. Lo que queda para después
 
-- **E4:** que el paso nativo, el modo directo y el masivo lean la capa; que la página diga en qué flujos y masivos vivos aparece el medio; que un masivo no arranque con un medio `con_problema`.
+- Que la página diga en qué flujos y masivos vivos aparece el medio antes de retirarlo (quedó afuera de E4).
 - **E5 (D-i):** el medio de una plantilla que el AE pide crear a Meta. Hoy la tabla exige el nombre de una plantilla que ya existe en el catálogo.
 - `list_templates` todavía no dice el formato del encabezado. `list_template_media` dice cuáles tienen un medio aprobado y cuáles tienen la imagen en el manifiesto.
+
+## 9. Lo que manda lee la capa (1.1.0, E4)
+
+Con `TEMPLATE_MEDIA_LAYER_ENABLED` (y la clave de `service_role`), el bridge lee los medios `publicada` de su bandeja con `resolve_template_header_media_v1` y los deja en memoria (`bridge/header_media_layer.py`):
+
+- al arrancar, antes de los workers que mandan; cada 60 s; en el acto después de que la página publica o retira; y en cada `/ready` (`template_header_media: publicados:<n>`, o `sin_lectura` si la última lectura falló);
+- si una lectura falla, queda la última buena: un medio no desaparece de un envío porque la base tardó una vuelta, y `/ready` no da 503 por esto;
+- por nombre de plantilla: si un nombre tiene publicado más de un idioma, la capa no usa ninguno (ambiguo) y lo dice en el log;
+- un **video** de la capa cuenta solo con `TEMPLATE_VIDEO_HEADER_ENABLED`; sin ese flag, la capa sirve solo sus imágenes.
+
+**El manifiesto manda (D-c):** `WhatsAppTemplateConfig.header_media_for(nombre)` mira primero `[plantillas.imagenes]` y solo si no declara ese nombre, la capa. Así lo leen el modo directo y el paso nativo (con y sin botón de checkout): no hay otro camino. Los envíos que arman sus propios parámetros (A1 con cupón, B1, seguimientos del carrito, ficha, reactivación, descuento) siguen sin medio.
+
+**El validador de flujos** recibe en cada validación (la del AE y la revalidación de la página al publicar) las imágenes del manifiesto más las de la capa, y los videos de la capa (`template_videos`). Un paso nativo con una plantilla de encabezado `VIDEO` y su video publicado pasa; sin el medio, el bloqueo dice que se carga con el AE (`template_media_formats`: los formatos que se cargan con el AE en esta instancia). Sin la capa, los textos y las decisiones son los de antes.
+
+**El masivo:** si la plantilla pide imagen o video y el AE no manda link (o manda el mismo de la capa), va el medio publicado; si ese medio quedó `con_problema` en la revisión diaria, el masivo no se arma (`bulk_send_media_con_problema`, D-g). Con un link distinto del de la capa, manda el link del AE, como antes.
+
+**Vuelta atrás:** retirar los medios en la página y después apagar el flag. Apagar con medios publicados deja bloqueados por el validador a los flujos que los usan, y su envío falla con `approved_template_header_media_not_declared` en vez de salir sin el medio.
