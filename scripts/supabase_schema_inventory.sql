@@ -8457,6 +8457,22 @@ fingerprints(version, filename, present_markers, total_markers, classification) 
         ), 0),
         1,
         'template_header_media'
+    union all
+    select
+        '20261211300000',
+        '20261211300000_meta_template_request_media_header_v1.sql',
+        -- El borrador de una solicitud de plantilla acepta encabezado_medio (template-header-media-v1 §10,
+        -- G1-17 E5): el reemplazo de la funcion interna que usa el CHECK, sin execute para nadie de la API.
+        coalesce((
+            select (not prosecdef
+                    and position('encabezado_medio' in pg_get_functiondef(oid)) > 0
+                    and not has_function_privilege('anon', oid, 'EXECUTE')
+                    and not has_function_privilege('authenticated', oid, 'EXECUTE'))::int
+            from functions
+            where oid = to_regprocedure('public._meta_template_draft_is_valid(jsonb)')
+        ), 0),
+        1,
+        'meta_template_request_media_header'
 )
 select
     version,

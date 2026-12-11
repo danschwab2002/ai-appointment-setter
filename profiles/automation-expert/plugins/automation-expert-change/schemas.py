@@ -144,7 +144,9 @@ PROPOSE_TEMPLATE = {
                 "description": "nombre (<prefijo de la instancia>_<para qué>_01), idioma (el de las plantillas de "
                                "la instancia), categoria (UTILITY o MARKETING), cuerpo (con los datos entre "
                                "llaves y con nombre: {{nombre}}, {{producto}}), encabezado y pie (opcionales, "
-                               "texto fijo) y botones: lista de {tipo: checkout, texto}, {tipo: ficha, texto}, "
+                               "texto fijo), encabezado_medio (opcional, en lugar de encabezado: el media_id de "
+                               "la imagen o el video que propusiste con propose_template_media y para_crear, "
+                               "ya validado) y botones: lista de {tipo: checkout, texto}, {tipo: ficha, texto}, "
                                "{tipo: url_fija, texto, url} o {tipo: respuesta, texto}. El de link va primero.",
             },
             "purpose": {
@@ -1080,12 +1082,15 @@ _TEMPLATE_MEDIA = {
         "El medio: plantilla (el nombre exacto, de list_templates, aprobada y con encabezado de imagen o video), "
         "idioma (solo si la plantilla está en más de uno) y url (el link https directo al archivo, subido a los "
         "archivos de GHL con un nombre simple: letras, números y guiones). No lleva tipo, peso ni codecs: los mide "
-        "el bridge al bajarlo. Solo archivos públicos: nada con datos de personas."
+        "el bridge al bajarlo. Solo archivos públicos: nada con datos de personas. Para una plantilla que todavía "
+        "no existe y vas a pedir a Meta con imagen o video: para_crear (IMAGE o VIDEO) e idioma, con el nombre "
+        "que va a llevar; después su media_id va en encabezado_medio de propose_template."
     ),
     "properties": {
         "plantilla": {"type": "string"},
         "idioma": {"type": "string"},
         "url": {"type": "string"},
+        "para_crear": {"type": "string", "enum": ["IMAGE", "VIDEO"]},
     },
     "required": ["plantilla", "url"],
     "additionalProperties": False,
@@ -1099,7 +1104,7 @@ PROPOSE_TEMPLATE_MEDIA = {
         "su encabezado no es de imagen ni video, el manifiesto ya le declara una imagen, el link no es directo o el "
         "archivo no sirve para Meta). warnings no frenan (el archivo es pesado; la plantilla ya tiene un medio "
         "aprobado y este lo reemplaza). No lo aprueba: después va validate_template_media. Para rehacer, mandá "
-        "media_id y revision. Por ahora ningún envío usa el medio aprobado: avisale eso a la persona."
+        "media_id y revision. Aprobado, lo usan los flujos y los masivos de esa plantilla en el acto: avisale eso a la persona."
     ),
     "parameters": {
         "type": "object",

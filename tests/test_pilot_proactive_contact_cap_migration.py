@@ -259,6 +259,7 @@ def test_migration_comes_right_after_the_sck_one_and_creates_no_function() -> No
         "20261211100000",
         # El medio del encabezado de una plantilla (20261211200000, G1-17 E3).
         "20261211200000",
+        "20261211300000",
     ]
 
     sql = _sql()

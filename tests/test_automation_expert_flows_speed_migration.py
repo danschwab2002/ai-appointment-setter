@@ -246,6 +246,7 @@ def test_it_is_one_transaction_and_comes_before_the_motor() -> None:
         # El tope por persona cuenta el masivo y no frena el registro (20261211100000, G1-16).
         "20261211100000_person_cap_bulk_and_registration_v1.sql",
         "20261211200000_template_header_media_v1.sql",
+        "20261211300000_meta_template_request_media_header_v1.sql",
     ]
     for later in names[position + 1:]:
         if later != reads:

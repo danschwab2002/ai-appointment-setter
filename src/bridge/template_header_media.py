@@ -54,7 +54,7 @@ RULES_VERSION = 1
 HEADER_TYPES = {"IMAGE": "image", "VIDEO": "video"}
 _NAME = re.compile(r"^[a-z0-9_]{1,512}$")
 _LANGUAGE = re.compile(r"^[A-Za-z]{2,3}(?:[_-][A-Za-z0-9]{2,8})?$")
-_PROPOSAL_KEYS = {"plantilla", "idioma", "url"}
+_PROPOSAL_KEYS = {"plantilla", "idioma", "url", "para_crear"}
 
 
 class MediaProposalInvalid(Exception):
@@ -73,6 +73,9 @@ class MediaProposal:
     plantilla: str
     idioma: str | None
     url: str
+    # G1-17 E5: ``IMAGE`` o ``VIDEO`` para una plantilla que el AE va a pedir a Meta (todavia no esta en el
+    # catalogo). None: una plantilla que ya existe, como en E3.
+    para_crear: str | None = None
 
 
 @dataclass(frozen=True)
@@ -113,13 +116,16 @@ def parse_proposal(raw: object) -> MediaProposal:
     if extra or "plantilla" not in raw or "url" not in raw:
         raise MediaProposalInvalid("template_media_invalid", {"field": "media", "problem": "keys"})
     name, language, url = raw.get("plantilla"), raw.get("idioma"), raw.get("url")
+    to_create = raw.get("para_crear")
+    if to_create is not None and to_create not in HEADER_TYPES:
+        raise MediaProposalInvalid("template_media_invalid", {"field": "para_crear", "problem": "image_or_video"})
     if not isinstance(name, str) or not _NAME.fullmatch(name):
         raise MediaProposalInvalid("template_media_invalid", {"field": "plantilla", "problem": "template_name"})
     if language is not None and (not isinstance(language, str) or not _LANGUAGE.fullmatch(language)):
         raise MediaProposalInvalid("template_media_invalid", {"field": "idioma", "problem": "language"})
     if not isinstance(url, str) or not url.startswith("https://") or len(url) > 2048:
         raise MediaProposalInvalid("template_media_invalid", {"field": "url", "problem": "https"})
-    return MediaProposal(plantilla=name, idioma=language, url=url)
+    return MediaProposal(plantilla=name, idioma=language, url=url, para_crear=to_create)
 
 
 def header_format_of(template: Mapping[str, Any]) -> str | None:
@@ -139,8 +145,13 @@ def _block(code: str, field: str, detail: str | None = None) -> dict[str, str]:
 
 
 def target(proposal: MediaProposal, templates: Iterable[Mapping[str, Any]], *,
-           manifest_images: frozenset[str]) -> Target:
-    """La plantilla del catalogo (nombre e idioma) y su formato de encabezado, o por que no."""
+           manifest_images: frozenset[str], allow_new: bool = False) -> Target:
+    """La plantilla del catalogo (nombre e idioma) y su formato de encabezado, o por que no.
+
+    ``allow_new`` (G1-17 E5, ``META_TEMPLATES_MEDIA_ENABLED``): con ``para_crear``, una plantilla que todavia
+    no esta en el catalogo con ese idioma es el destino, con el formato que dice ``para_crear`` (la plantilla
+    que el AE va a pedir a Meta con este medio). Si ya esta, se elige como siempre.
+    """
     name = proposal.plantilla
     if name in manifest_images:
         return Target(name, blocks=(_block(
@@ -148,6 +159,16 @@ def target(proposal: MediaProposal, templates: Iterable[Mapping[str, Any]], *,
             "Esta plantilla ya tiene su imagen declarada en la configuracion de la instancia (el repo): esa manda. "
             "Para cambiarla hace falta un cambio en el repo."),))
     named = [template for template in templates if template.get("name") == name]
+    if proposal.para_crear is not None:
+        if not allow_new:
+            return Target(name, blocks=(_block(
+                "plantilla_nueva_con_medio_apagado", "para_crear",
+                "Pedir a Meta una plantilla con imagen o video no esta prendido en esta instancia."),))
+        if proposal.idioma is None:
+            return Target(name, blocks=(_block("idioma_requerido", "idioma",
+                                               "Para una plantilla nueva hace falta el idioma."),))
+        if not any(str(template.get("language", "")).strip() == proposal.idioma for template in named):
+            return Target(name, language=proposal.idioma, header_format=proposal.para_crear)
     if not named:
         return Target(name, blocks=(_block("plantilla_no_existe", "plantilla",
                                            "No esta en el catalogo de plantillas de la bandeja."),))

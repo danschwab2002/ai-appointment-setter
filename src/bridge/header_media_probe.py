@@ -43,6 +43,7 @@ __all__ = [
     "Mp4Tracks",
     "check_media_bytes",
     "download_bytes_estimate",
+    "fetch_media",
     "inspect_image",
     "inspect_mp4",
     "probe_media",
@@ -380,11 +381,22 @@ async def probe_media(url: str, media_type: str, *, transport: httpx.AsyncBaseTr
     hoy pasa la revision del masivo y es un PNG o JPEG valido es el mismo). El de un video tiene que tener
     ademas la forma estrecha de ``TemplateHeaderMedia``.
     """
+    checked, _ = await fetch_media(url, media_type, transport=transport, timeout=timeout)
+    return checked
+
+
+async def fetch_media(url: str, media_type: str, *, transport: httpx.AsyncBaseTransport | None = None,
+                      timeout: float = 30.0) -> tuple[MediaCheck, bytes | None]:
+    """Lo mismo que ``probe_media``, y ademas el archivo: los bytes solo si sirve (G1-17 E5).
+
+    Lo usa la subida a Meta de una plantilla nueva con medio: el archivo que se sube es el que se acaba de
+    bajar y revisar, con su sha256, nunca uno guardado.
+    """
     if media_type not in _MAX:
         raise ValueError("header_media_type_invalid")
     problem = _link_problem(url, media_type)
     if problem is not None:
-        return MediaCheck(False, problem=problem, media_type=media_type)
+        return MediaCheck(False, problem=problem, media_type=media_type), None
     limit = _MAX[media_type]
     chunks: list[bytes] = []
     size = 0
@@ -394,7 +406,7 @@ async def probe_media(url: str, media_type: str, *, transport: httpx.AsyncBaseTr
             async with client.stream("GET", url, headers={"User-Agent": "header-media-probe/1"}) as response:
                 if response.status_code != 200:
                     return MediaCheck(False, problem=f"no se pudo bajar (HTTP {response.status_code})",
-                                      media_type=media_type)
+                                      media_type=media_type), None
                 content_type = response.headers.get("content-type")
                 kind = (content_type or "").split(";", 1)[0].strip().lower()
                 async for chunk in response.aiter_bytes():
@@ -405,14 +417,14 @@ async def probe_media(url: str, media_type: str, *, transport: httpx.AsyncBaseTr
                         truncated = True
                         break
     except httpx.HTTPError as error:
-        return MediaCheck(False, problem=f"no se pudo bajar ({type(error).__name__})", media_type=media_type)
+        return MediaCheck(False, problem=f"no se pudo bajar ({type(error).__name__})", media_type=media_type), None
     data = b"".join(chunks)
     if kind not in _TYPES[media_type]:
         # Lo que bajo no se guarda (no es del tipo): el peso es el que se conto.
         return MediaCheck(False, size=size, content_type=kind or None, media_type=media_type,
-                          problem=f"es {kind or 'de un tipo desconocido'}: Meta acepta {_TYPES_TEXT[media_type]}")
+                          problem=f"es {kind or 'de un tipo desconocido'}: Meta acepta {_TYPES_TEXT[media_type]}"), None
     checked = check_media_bytes(media_type, kind, data, truncated=truncated)
-    return checked
+    return checked, (data if checked.ok else None)
 
 
 def download_bytes_estimate(size: int | None, people: int | None) -> int | None:

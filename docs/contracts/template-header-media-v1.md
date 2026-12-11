@@ -1,6 +1,6 @@
 # template-header-media-v1
 
-Versión 1.1.0 (1.0.0: G1-17 E3; 1.1.0: E4, lo que manda lee la capa). G1-17 E3 del plan de imagen y video en las plantillas: el almacén del **medio del encabezado** de una plantilla aprobada, la propuesta del Automation Expert, la página de aprobación y la revisión diaria del link.
+Versión 1.2.0 (1.0.0: G1-17 E3; 1.1.0: E4, lo que manda lee la capa; 1.2.0: E5, la plantilla nueva con imagen o video). G1-17 E3 del plan de imagen y video en las plantillas: el almacén del **medio del encabezado** de una plantilla aprobada, la propuesta del Automation Expert, la página de aprobación y la revisión diaria del link.
 
 Escrito al construirlo, el 2026-12-10, antes del merge: no afirma nada desplegado ni activado.
 
@@ -126,19 +126,19 @@ Un masivo que usaría un medio `con_problema` no se arma (§9).
 
 ## 7. Las herramientas del AE
 
-Plugin `automation-expert-change` 0.20.0: `propose_template_media`, `validate_template_media` (deja el botón «Revisar y aprobar» con la página `/flow-approval/m/`), `get_template_media` y `list_template_media`. Ninguna aprueba, descarta ni retira.
+Plugin `automation-expert-change` 0.20.0 (0.21.0 con §10): `propose_template_media`, `validate_template_media` (deja el botón «Revisar y aprobar» con la página `/flow-approval/m/`), `get_template_media` y `list_template_media`. Ninguna aprueba, descarta ni retira.
 
 ## 8. Lo que queda para después
 
 - Que la página diga en qué flujos y masivos vivos aparece el medio antes de retirarlo (quedó afuera de E4).
-- **E5 (D-i):** el medio de una plantilla que el AE pide crear a Meta. Hoy la tabla exige el nombre de una plantilla que ya existe en el catálogo.
+- ~~E5 (D-i): el medio de una plantilla que el AE pide crear a Meta.~~ Hecho en la 1.2.0 (§10).
 - `list_templates` todavía no dice el formato del encabezado. `list_template_media` dice cuáles tienen un medio aprobado y cuáles tienen la imagen en el manifiesto.
 
 ## 9. Lo que manda lee la capa (1.1.0, E4)
 
 Con `TEMPLATE_MEDIA_LAYER_ENABLED` (y la clave de `service_role`), el bridge lee los medios `publicada` de su bandeja con `resolve_template_header_media_v1` y los deja en memoria (`bridge/header_media_layer.py`):
 
-- al arrancar, antes de los workers que mandan; cada 60 s; en el acto después de que la página publica o retira; y en cada `/ready` (`template_header_media: publicados:<n>`, o `sin_lectura` si la última lectura falló);
+- al arrancar, antes de los workers que mandan; cada 60 s; y en el acto después de que la página publica o retira. `/ready` dice lo que dejó la última lectura (`template_header_media: publicados:<n>`, o `sin_lectura` si falló) sin volver a leer la base;
 - si una lectura falla, queda la última buena: un medio no desaparece de un envío porque la base tardó una vuelta, y `/ready` no da 503 por esto;
 - por nombre de plantilla: si un nombre tiene publicado más de un idioma, la capa no usa ninguno (ambiguo) y lo dice en el log;
 - un **video** de la capa cuenta solo con `TEMPLATE_VIDEO_HEADER_ENABLED`; sin ese flag, la capa sirve solo sus imágenes.
@@ -150,3 +150,19 @@ Con `TEMPLATE_MEDIA_LAYER_ENABLED` (y la clave de `service_role`), el bridge lee
 **El masivo:** si la plantilla pide imagen o video y el AE no manda link (o manda el mismo de la capa), va el medio publicado; si ese medio quedó `con_problema` en la revisión diaria, el masivo no se arma (`bulk_send_media_con_problema`, D-g). Con un link distinto del de la capa, manda el link del AE, como antes.
 
 **Vuelta atrás:** retirar los medios en la página y después apagar el flag. Apagar con medios publicados deja bloqueados por el validador a los flujos que los usan, y su envío falla con `approved_template_header_media_not_declared` en vez de salir sin el medio.
+
+## 10. La plantilla nueva con imagen o video (1.2.0, E5)
+
+Con `META_TEMPLATES_MEDIA_ENABLED` (portable; exige `META_TEMPLATES_ENABLED`, `TEMPLATE_MEDIA_LAYER_ENABLED` y `META_APP_ID`, el id numérico de la app de Meta del token de plantillas), el AE pide a Meta una plantilla con encabezado de imagen o de video. La migración `20261211300000_meta_template_request_media_header_v1` solo reemplaza `_meta_template_draft_is_valid(jsonb)` para aceptar la clave nueva del borrador.
+
+1. **El medio, antes que la plantilla.** `propose_template_media` con `para_crear` (`IMAGE` o `VIDEO`), `idioma` y el nombre que va a llevar la plantilla. Si ese nombre e idioma todavía no están en el catálogo, el medio se guarda para él con el formato de `para_crear`; si ya están, se elige como siempre. Sin el flag, `plantilla_nueva_con_medio_apagado`; sin idioma, `idioma_requerido`. No hace falta columna nueva: al validar, la propuesta se rearma con el formato guardado. Después `validate_template_media`, como cualquier medio.
+2. **El borrador lo nombra.** `propose_template` con `encabezado_medio` (el `media_id`, un uuid) en lugar de `encabezado`; nunca los dos (`text_or_media_not_both`). El bridge lee el medio con la clave del AE y bloquea si el flag está apagado (`template_header_media_not_enabled`), si no existe (`template_header_media_not_found`), si es de otra plantilla o idioma (`template_header_media_other_template`) o si no está `validada` ni `publicada` (`template_header_media_not_ready`). La burbuja dice «[imagen]» o «[video]».
+3. **El pedido congelado** lleva `{"type": "HEADER", "format": "IMAGE"|"VIDEO", "example": {"header_handle": ["<pendiente>"]}}`. El marcador no sale nunca a Meta.
+4. **Mandar a Meta** (la página `/flow-approval/t/<id>`, con la sesión del aprobador): primero se busca la plantilla por nombre e idioma, como siempre, así un reintento no vuelve a subir nada. Si no está, el bridge lee el medio, vuelve a bajar el archivo, compara el sha256 con el validado, **publica** el medio si estaba `validada` (el sí a mandar la plantilla es el sí al medio que va en ella, D-i), lo sube con la Resumable Upload API (`POST /<version>/<META_APP_ID>/uploads?file_length&file_type` y `POST /<version>/<upload_id>` con `Authorization: OAuth` y `file_offset: 0`), reemplaza el marcador por el `h` en una copia del pedido y crea la plantilla. El pedido guardado no cambia.
+5. **Lo que frena el envío**, cada uno con su texto en la página y guardado como `last_send_error`: `meta_media_not_enabled`, `meta_media_not_ready`, `meta_media_link_failed`, `meta_media_changed` (el archivo cambió desde la validación), `meta_app_id_missing` y `meta_upload_invalid`. Ninguno llega a Meta.
+
+El medio queda publicado antes de que Meta apruebe la plantilla. Es inofensivo: el validador de flujos exige la plantilla aprobada en el catálogo, y apenas Meta la aprueba, la capa ya le sirve el medio (§9).
+
+**Sin captura real:** las respuestas de la subida (`{"id": "upload:…"}` y `{"h": "…"}`) siguen la documentación de Meta; se confirman en E7, con la primera plantilla real y el OK de Dan.
+
+**Vuelta atrás:** apagar el flag (un borrador con `encabezado_medio` se bloquea al validarlo y su envío da `meta_media_not_enabled`). La migración no se deshace mientras haya filas con `encabezado_medio`.
