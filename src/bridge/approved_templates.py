@@ -76,6 +76,10 @@ _URL_BUTTON_RE = re.compile(r"https://[^\s{}#]+\{\{1\}\}")
 # Meta downloads that link, so it must be public. A document header or a
 # location is not supported here.
 HEADER_MEDIA_FORMATS = {"image": "IMAGE", "video": "VIDEO"}
+# G1-17: el flag que deja mandar plantillas con encabezado de video desde el
+# masivo (E2) y, despues, desde los flujos (E4). Apagado, un ``VIDEO`` queda
+# como hasta hoy: el masivo lo rechaza al proponerlo.
+TEMPLATE_VIDEO_HEADER_ENV = "TEMPLATE_VIDEO_HEADER_ENABLED"
 # Chatwoot 4.13 cuts every parameter at 1000 characters (``sanitize_parameter``,
 # which also drops ``<``, ``>``, ``"`` and ``'``) and then rewrites the URL with
 # ``Addressable::URI.parse(url).normalize`` (addressable 2.8.7 in its

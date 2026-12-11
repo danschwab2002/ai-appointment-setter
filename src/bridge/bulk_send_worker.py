@@ -80,6 +80,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
+from bridge.approved_templates import TEMPLATE_VIDEO_HEADER_ENV
 from bridge.bulk_send_brakes import (
     DEFAULT_PILOT_POLICY,
     DEFAULT_RATE_POLICY,
@@ -250,6 +251,9 @@ class BulkSendWorkerConfig:
     thresholds: BrakeThresholds = DEFAULT_THRESHOLDS
     pilot_poll_seconds: float = PILOT_POLL_SECONDS
     veto_retry_seconds: float = VETO_RETRY_SECONDS
+    # G1-17 E2 (TEMPLATE_VIDEO_HEADER_ENABLED): una plantilla con encabezado VIDEO lleva el link del masivo
+    # como video. Apagado, como hasta hoy.
+    video_header: bool = False
 
     def __post_init__(self) -> None:
         if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", self.instance_key):
@@ -292,7 +296,8 @@ class BulkSendWorkerConfig:
         return cls(instance_key=environ[INSTANCE_KEY_VARIABLE].strip(),
                    lock_dir=Path(environ[LOCK_DIR_VARIABLE].strip()), retry_templates=retry,
                    timezone_name=environ.get(TIMEZONE_VARIABLE, "").strip() or DEFAULT_TIMEZONE,
-                   send_hours=hours)
+                   send_hours=hours,
+                   video_header=environ.get(TEMPLATE_VIDEO_HEADER_ENV, "false").strip().lower() == "true")
 
 
 # ---------------------------------------------------------------------------
@@ -481,14 +486,21 @@ def render_body(body: str, values: Mapping[str, str]) -> str:
     return re.sub(r"\{\{(\d+)\}\}", lambda m: values.get(m.group(1), m.group(0)), body)
 
 
-def template_params(template: BulkTemplate, values: Mapping[str, str], image_url: str | None) -> dict[str, object]:
+def template_params(template: BulkTemplate, values: Mapping[str, str], image_url: str | None, *,
+                    video_header: bool = False) -> dict[str, object]:
     """El formato de Chatwoot 4.13 (``template_params`` de masivo.py): el cuerpo por posicion y, con un
-    encabezado de imagen, ``header.media_url``."""
+    encabezado de imagen, ``header.media_url``.
+
+    ``video_header`` (G1-17 E2, ``TEMPLATE_VIDEO_HEADER_ENABLED``): con un encabezado de video, el link va
+    como ``{"media_url", "media_type": "video"}``, lo mismo que mando ``vouch_envio.py`` el 10/12 y acepto
+    Chatwoot 4.13. Apagado, un ``VIDEO`` sale como hasta hoy (sin encabezado: el masivo no lo deja
+    proponer)."""
     processed: dict[str, object] = {"body": dict(values)}
-    if template.header_format == "IMAGE":
+    media_type = {"IMAGE": "image", "VIDEO": "video" if video_header else None}.get(template.header_format or "")
+    if media_type is not None:
         if not image_url:
-            raise ValueError("image")
-        processed["header"] = {"media_url": image_url, "media_type": "image"}
+            raise ValueError(media_type)
+        processed["header"] = {"media_url": image_url, "media_type": media_type}
     return {"name": template.name, "category": template.category, "language": template.language,
             "processed_params": processed}
 
@@ -1051,6 +1063,10 @@ class BulkSendWorker:
             return "plantilla_no_aprobada"
         if template.header_format == "IMAGE" and not send.header_image_url:
             return "plantilla_sin_imagen"
+        # G1-17 E2: un video sin link frena igual que una imagen sin link (el mismo motivo; con la propuesta
+        # del AE no pasa, porque pide el link).
+        if template.header_format == "VIDEO" and self._config.video_header and not send.header_image_url:
+            return "plantilla_sin_imagen"
         try:
             template_values(send.template_variables, None)
         except ValueError:
@@ -1303,7 +1319,8 @@ class BulkSendWorker:
         started = self._now()
         values = template_values(run.send.template_variables, first_name)
         content = render_body(template.body, values)
-        params = template_params(template, values, run.send.header_image_url)
+        params = template_params(template, values, run.send.header_image_url,
+                                 video_header=self._config.video_header)
         delivery_id = f"bulk:{send_id}:{member.position}"
         result: FirstTouchResult | None = None
         how = "camino_de_siempre"
