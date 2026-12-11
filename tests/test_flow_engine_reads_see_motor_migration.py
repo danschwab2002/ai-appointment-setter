@@ -243,6 +243,7 @@ def test_it_is_one_transaction_and_is_the_last() -> None:
         # El tope por persona cuenta el masivo y no frena el registro (20261211100000, G1-16).
         "20261211100000_person_cap_bulk_and_registration_v1.sql",
         "20261211200000_template_header_media_v1.sql",
+        "20261211300000_meta_template_request_media_header_v1.sql",
     ]
     native = (MIGRATIONS / "20261024000200_flow_engine_native_v1.sql").read_text(encoding="utf-8")
     assert "read_automation_expert_flows_v1" not in native

@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -52,7 +52,10 @@ from .flow_approval import (
     _shell,
     _when,
 )
+from .header_media_probe import MediaCheck, fetch_media
 from .meta_templates import MetaTemplate, MetaTemplatesClient, MetaTemplatesError, content_of
+from .template_media_approval import _Calls as _MediaCalls
+from .template_request import HEADER_HANDLE_PENDING, HEADER_MEDIA_FORMATS
 
 __all__ = ["describe_send_error", "render_request", "routes"]
 
@@ -143,6 +146,16 @@ _SEND_ERROR = {
                                    "agente una versión nueva, con el número siguiente."),
     "meta_name_taken_unusable": ("Ya existe en Meta una plantilla con este nombre, pero está pausada o desactivada. "
                                  "Pedile al agente una versión nueva, con el número siguiente."),
+    # G1-17 E5: el medio del encabezado de una plantilla nueva.
+    "meta_media_not_enabled": ("Esta instancia todavía no manda plantillas con imagen o video a Meta. Avisale al "
+                               "técnico."),
+    "meta_media_not_ready": ("El medio del encabezado no está validado (o venció). Pedile al agente que lo valide de "
+                             "nuevo y volvé a mandar."),
+    "meta_media_link_failed": "El link del medio no bajó o el archivo ya no sirve para Meta. Pedile al agente otro link.",
+    "meta_media_changed": ("El archivo del link cambió desde que se validó. Pedile al agente que lo proponga de "
+                           "nuevo: Meta tiene que revisar el que va a salir."),
+    "meta_app_id_missing": "A esta instancia le falta META_APP_ID para subir el medio a Meta. Avisale al técnico.",
+    "meta_upload_invalid": "El archivo del medio no se puede subir a Meta (tipo o peso).",
 }
 _META_CODE = {
     "190": "La clave de Meta de esta instancia venció o la revocaron. Hay que generar una nueva.",
@@ -346,8 +359,36 @@ def render_request(found: Mapping[str, Any], request_id: str, *, proposal: Mappi
             f"</div>{side}</div>")
 
 
-def routes(*, meta: MetaTemplatesClient, daily_cap: int, product_name: str) -> Callable[[FastAPI, PageTools], None]:
-    """Las rutas, para ``register_flow_approval_routes(extra_routes=...)``."""
+def _pending_media_header(request_body: Mapping[str, Any]) -> bool:
+    """G1-17 E5: el pedido lleva un encabezado de imagen o video esperando el ``h`` de la subida."""
+    components = request_body.get("components")
+    return isinstance(components, list) and any(
+        isinstance(c, Mapping) and c.get("type") == "HEADER" and c.get("format") in HEADER_MEDIA_FORMATS
+        and c.get("example") == {"header_handle": [HEADER_HANDLE_PENDING]} for c in components)
+
+
+def _with_handle(request_body: Mapping[str, Any], handle: str) -> dict[str, Any]:
+    """El pedido con el ``h`` en lugar del marcador (una copia: el pedido guardado no cambia)."""
+    components = []
+    for component in request_body["components"]:
+        if (isinstance(component, Mapping) and component.get("type") == "HEADER"
+                and component.get("example") == {"header_handle": [HEADER_HANDLE_PENDING]}):
+            component = {**component, "example": {"header_handle": [handle]}}
+        components.append(component)
+    return {**request_body, "components": components}
+
+
+def routes(*, meta: MetaTemplatesClient, daily_cap: int, product_name: str, with_media: bool = False,
+           media_fetch: Callable[[str, str], Awaitable[tuple[MediaCheck, bytes | None]]] | None = None,
+           refresh_media: Callable[[], Awaitable[bool]] | None = None) -> Callable[[FastAPI, PageTools], None]:
+    """Las rutas, para ``register_flow_approval_routes(extra_routes=...)``.
+
+    ``with_media`` (G1-17 E5, ``META_TEMPLATES_MEDIA_ENABLED``): un pedido con encabezado de imagen o video
+    (``HEADER_HANDLE_PENDING``) sale asi: se lee el medio de ``encabezado_medio`` con la sesion de quien manda,
+    se vuelve a bajar el archivo, se compara el sha256 con el validado, se **publica** en la capa si estaba
+    ``validada`` (el si a mandar la plantilla es el si al medio que va en ella), se sube a Meta y se crea la
+    plantilla con el ``h``. Apagado, un pedido con medio no sale (``meta_media_not_enabled``).
+    """
 
     def register(app: FastAPI, tools: PageTools) -> None:
         store, instance = tools.store, tools.instance
@@ -389,7 +430,47 @@ def routes(*, meta: MetaTemplatesClient, daily_cap: int, product_name: str) -> C
                                   time_zone=tools.time_zone, product_name=product_name)
             return HTMLResponse(_shell("Plantilla", body, user=user, csrf=csrf, show_user_id=False))
 
-        async def _deliver(begun: Mapping[str, Any]) -> tuple[MetaTemplate | None, str | None]:
+        async def _media_handle(request_id: str, session: str) -> tuple[str | None, str | None]:
+            """G1-17 E5: el ``h`` del medio del encabezado subido a Meta, o el codigo de por que no."""
+            if not with_media:
+                return None, "meta_media_not_enabled"
+            found = await store.get_template_request(instance, session_hash=session, request_id=request_id)
+            draft = found.get("draft") if isinstance(found.get("draft"), Mapping) else {}
+            media_id = draft.get("encabezado_medio")
+            if not isinstance(media_id, str):
+                return None, "meta_request_missing"
+            calls = _MediaCalls(store)
+            try:
+                media = await calls.get(instance, session, media_id)
+            except StoreRejected:
+                return None, "meta_media_not_ready"
+            state = media.get("effective_status")
+            medio = media.get("medio") if isinstance(media.get("medio"), Mapping) else {}
+            url, sha, kind = medio.get("url"), medio.get("sha256"), medio.get("tipo")
+            if state not in ("validada", "publicada") or not all(isinstance(v, str) for v in (url, sha, kind)):
+                return None, "meta_media_not_ready"
+            fetch = media_fetch or (lambda link, media_type: fetch_media(link, media_type))
+            try:
+                checked, data = await fetch(str(url), str(kind))
+            except Exception:  # noqa: BLE001 - un link que no baja es un codigo, no un 500
+                return None, "meta_media_link_failed"
+            if not checked.ok or data is None:
+                return None, "meta_media_link_failed"
+            if checked.sha256 != sha:
+                return None, "meta_media_changed"
+            if state == "validada":
+                published = await calls.publish(instance, session, media_id, str(media.get("fingerprint")), sha)
+                if published.get("ok") is not True:
+                    return None, "meta_media_not_ready"
+                if refresh_media is not None:
+                    await refresh_media()
+            try:
+                return await meta.upload_media(data, str(checked.content_type)), None
+            except MetaTemplatesError as error:
+                return None, error.code
+
+        async def _deliver(begun: Mapping[str, Any], *, request_id: str = "",
+                           session: str = "") -> tuple[MetaTemplate | None, str | None]:
             """Lo que Meta tiene al final: la plantilla, o el codigo de por que no."""
             request_body = begun.get("meta_request")
             name, language = begun.get("template_name"), begun.get("language")
@@ -397,6 +478,13 @@ def routes(*, meta: MetaTemplatesClient, daily_cap: int, product_name: str) -> C
                 return None, "meta_request_missing"
             try:
                 existing = await meta.find(name, language)
+                if existing is None and _pending_media_header(request_body):
+                    # G1-17 E5: la busqueda por nombre va antes (un reintento no vuelve a subir); recien
+                    # entonces se sube el medio y el pedido sale con el h.
+                    handle, media_error = await _media_handle(request_id, session)
+                    if handle is None:
+                        return None, media_error
+                    request_body = _with_handle(request_body, handle)
                 if existing is None:
                     template = await meta.create(request_body)
                 elif existing.content is None or existing.content != content_of(request_body.get("components")):
@@ -441,7 +529,7 @@ def routes(*, meta: MetaTemplatesClient, daily_cap: int, product_name: str) -> C
                     code = str(begun.get("reason_code") or "meta_template_not_approved")
                     logger.info("flow_approval route=template_send request=%s result=%s", request_id, code)
                     return tools.back(secret, page, hecho=code)
-                template, error_code = await _deliver(begun)
+                template, error_code = await _deliver(begun, request_id=request_id, session=session)
                 try:
                     recorded = await store.record_template_sent(
                         instance, session_hash=session, request_id=request_id,

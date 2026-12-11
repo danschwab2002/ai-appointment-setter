@@ -17,6 +17,13 @@ ante Meta):
   instancia. Solo lee. La usa el motor del masivo (``bulk_send_worker.py``) para
   frenar si la salud empeora en el medio de un envio.
 
+* ``upload_media`` (G1-17 E5): la Resumable Upload API, dos ``POST``: abrir la
+  sesion de subida en ``/{version}/{app_id}/uploads`` y mandar el archivo entero a
+  ``/{version}/{upload_id}`` con ``file_offset: 0``. Devuelve el ``h`` que va en
+  ``example.header_handle`` del encabezado de imagen o video de una plantilla
+  nueva (como ``meta_plantillas.py`` del OS, que lo hizo en produccion el
+  2026-12-10). Solo existe con ``META_APP_ID``. No crea ni edita una plantilla.
+
 Nada mas sobre el numero, ni los webhooks ni la suscripcion, aunque el permiso
 ``whatsapp_business_management`` los alcance. Una prueba mira el modulo y falla
 si aparece otra ruta u otro verbo (tests/test_meta_templates.py).
@@ -68,6 +75,11 @@ _TEMPLATE_ID = re.compile(r"^[0-9]{1,32}$")
 _WABA_ID = re.compile(r"^[0-9]{6,32}$")
 _GRAPH_VERSION = re.compile(r"^v[0-9]{1,3}\.[0-9]{1,2}$")
 _PHONE_NUMBER_ID = re.compile(r"^[0-9]{6,32}$")
+_APP_ID = re.compile(r"^[0-9]{6,32}$")
+# «upload:<base64>?sig=<firma>» (documentacion de la Resumable Upload API; sin captura todavia).
+_UPLOAD_ID = re.compile(r"^upload:[A-Za-z0-9+/=_-]{1,1024}(\?sig=[A-Za-z0-9+/=_-]{1,1024})?$")
+UPLOAD_TYPES = frozenset({"image/png", "image/jpeg", "video/mp4"})
+UPLOAD_MAX_BYTES = 16 * 1024 * 1024
 # Los campos de ``salud_meta.py`` (repo de la instancia, ``leer_meta``).
 PHONE_HEALTH_FIELDS = ("quality_rating,whatsapp_business_manager_messaging_limit,status,name_status,"
                        "throughput,health_status")
@@ -224,15 +236,20 @@ class MetaTemplatesClient:
     masivo (solo ``read_phone_health``)."""
 
     def __init__(self, *, access_token: str, waba_id: str, graph_version: str = DEFAULT_GRAPH_VERSION,
-                 transport: httpx.AsyncBaseTransport | None = None, timeout_seconds: float = 20.0) -> None:
+                 transport: httpx.AsyncBaseTransport | None = None, timeout_seconds: float = 20.0,
+                 app_id: str | None = None, upload_timeout_seconds: float = 120.0) -> None:
         if not access_token or any(character.isspace() for character in access_token):
             raise ValueError("meta_templates_access_token_invalid")
         if not _WABA_ID.fullmatch(waba_id):
             raise ValueError("meta_templates_waba_invalid")
         if not _GRAPH_VERSION.fullmatch(graph_version):
             raise ValueError("meta_templates_graph_version_invalid")
+        if app_id is not None and not _APP_ID.fullmatch(app_id):
+            raise ValueError("meta_templates_app_id_invalid")
         self._access_token = access_token
         self._waba_id = waba_id
+        self._app_id = app_id
+        self._upload_timeout_seconds = upload_timeout_seconds
         self._graph_version = graph_version
         self._transport = transport
         self._timeout_seconds = timeout_seconds
@@ -276,6 +293,38 @@ class MetaTemplatesClient:
         if created is None:
             raise MetaTemplatesError("meta_unexpected_answer")
         return created
+
+    async def upload_media(self, data: bytes, content_type: str) -> str:
+        """Sube el archivo del encabezado de una plantilla nueva y devuelve su ``h`` (G1-17 E5).
+
+        Dos ``POST`` de la Resumable Upload API: abrir la sesion con el largo y el tipo, y mandar el archivo
+        entero con ``file_offset: 0`` (el token va como ``OAuth``, en el header). Un error es su codigo, como
+        el resto del modulo; ``meta_app_id_missing`` sin ``META_APP_ID``.
+        """
+        if self._app_id is None:
+            raise MetaTemplatesError("meta_app_id_missing")
+        if content_type not in UPLOAD_TYPES or not data or len(data) > UPLOAD_MAX_BYTES:
+            raise MetaTemplatesError("meta_upload_invalid")
+        try:
+            async with httpx.AsyncClient(base_url=GRAPH_ORIGIN, transport=self._transport,
+                                         timeout=self._upload_timeout_seconds,
+                                         headers={"Authorization": f"Bearer {self._access_token}"},
+                                         follow_redirects=False) as client:
+                opened = self._parsed(await client.post(
+                    f"/{self._graph_version}/{self._app_id}/uploads",
+                    params={"file_length": str(len(data)), "file_type": content_type}))
+                upload_id = opened.get("id")
+                if not isinstance(upload_id, str) or not _UPLOAD_ID.fullmatch(upload_id):
+                    raise MetaTemplatesError("meta_unexpected_answer")
+                sent = self._parsed(await client.post(
+                    f"/{self._graph_version}/{upload_id}", content=data,
+                    headers={"Authorization": f"OAuth {self._access_token}", "file_offset": "0"}))
+        except httpx.HTTPError:
+            raise MetaTemplatesError("meta_unreachable") from None
+        handle = sent.get("h")
+        if not isinstance(handle, str) or not handle or len(handle) > 4096 or any(c.isspace() for c in handle):
+            raise MetaTemplatesError("meta_unexpected_answer")
+        return handle
 
     async def find(self, name: str, language: str) -> MetaTemplate | None:
         """La plantilla con ese nombre e idioma exactos, o None si la cuenta no la tiene.

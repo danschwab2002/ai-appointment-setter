@@ -2835,14 +2835,15 @@ def test_person_cap_bulk_and_registration_fingerprint() -> None:
     assert "has_function_privilege('service_role',oid,'EXECUTE')" in compact
 
 
-def test_template_header_media_fingerprint_is_last() -> None:
+def test_template_header_media_fingerprint() -> None:
     sql = INVENTORY.read_text(encoding="utf-8")
     # La fila de 20261211200000 (template-header-media-v1, G1-17 E3): las dos tablas con RLS, las ocho del AE y de
     # la pagina sin execute para la API ni para service_role, y las dos de la revision solo de service_role.
-    row = sql.split("'20261211200000'", 1)[1].split("select\n    version,", 1)[0]
+    row = sql.split("'20261211200000'", 1)[1].split("'20261211300000'", 1)[0].rsplit("union all", 1)[0]
     compact = re.sub(r"\s+", "", re.sub(r"--[^\n]*", "", row))
 
-    assert compact.endswith(",1,'template_header_media')")
+    # Ya no es la ultima: la sigue 20261211300000 (G1-17 E5).
+    assert compact.endswith(",1,'template_header_media'")
     assert "to_regclass('public.template_header_media')" in compact
     assert "to_regclass('public.template_header_media_events')" in compact
     assert "save_template_header_media_draft_v1(jsonb,uuid,integer,jsonb,jsonb,text,text)" in compact
@@ -2850,3 +2851,16 @@ def test_template_header_media_fingerprint_is_last() -> None:
     assert "havingcount(*)=8" in compact
     assert "resolve_template_header_media_v1(jsonb,integer)" in compact
     assert "record_template_header_media_check_v1(jsonb,uuid,text,text)" in compact
+
+
+def test_meta_template_request_media_header_fingerprint_is_last() -> None:
+    sql = INVENTORY.read_text(encoding="utf-8")
+    # La fila de 20261211300000 (template-header-media-v1 §10, G1-17 E5): el reemplazo de la funcion interna del
+    # CHECK del borrador, con encabezado_medio y sin execute para la API.
+    row = sql.split("'20261211300000'", 1)[1].split("select\n    version,", 1)[0]
+    compact = re.sub(r"\s+", "", re.sub(r"--[^\n]*", "", row))
+
+    assert compact.endswith(",1,'meta_template_request_media_header')")
+    assert "position('encabezado_medio'inpg_get_functiondef(oid))>0" in compact
+    assert "to_regprocedure('public._meta_template_draft_is_valid(jsonb)')" in compact
+    assert "notprosecdef" in compact

@@ -55,7 +55,7 @@ const results = {};
 const names = readdirSync(join(root, 'supabase/migrations')).filter((n) => n.endsWith('.sql')).sort();
 const position = names.indexOf(MIGRATION);
 if (position < 0) fail(`falta la migracion ${MIGRATION}`);
-if (JSON.stringify(names.slice(position + 1)) !== JSON.stringify(['20261211200000_template_header_media_v1.sql'])) {
+if (JSON.stringify(names.slice(position + 1)) !== JSON.stringify(['20261211200000_template_header_media_v1.sql', '20261211300000_meta_template_request_media_header_v1.sql'])) {
   fail(`despues de ${MIGRATION} va solo la del medio por plantilla`, names.slice(position + 1));
 }
 
