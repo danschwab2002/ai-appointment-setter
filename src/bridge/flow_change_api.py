@@ -54,6 +54,7 @@ import httpx
 from fastapi import FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 
+from .approved_templates import TemplateHeaderMedia
 from .flow_change_operator import OperatorInputError, validate_proposal, world_from_store
 from .flow_change_preview import template_view
 from .flow_change_simulation import (
@@ -1103,9 +1104,14 @@ def register_bulk_send_routes(app: FastAPI, *, token: str, store: BulkSendStore,
                               ally_ref: str, inbox_id: int, product_refs: frozenset[str], approval_origin: str,
                               git_sha: str | None = None, clock: Callable[[], datetime] | None = None,
                               warmup: Callable[[Mapping[str, Any]], Awaitable[Mapping[str, Any]]] | None = None,
-                              person_cap: Callable[[Mapping[str, Any]], Awaitable[Mapping[str, Any]]] | None = None
-                              ) -> None:
+                              person_cap: Callable[[Mapping[str, Any]], Awaitable[Mapping[str, Any]]] | None = None,
+                              video_header: bool = False) -> None:
     """Las tres rutas del masivo, detras del flag (lo mira quien llama: apagado no existen).
+
+    ``video_header`` (G1-17 E2, ``TEMPLATE_VIDEO_HEADER_ENABLED``): una plantilla con encabezado ``VIDEO``
+    entra como una de imagen, con el link del video en ``header_image_url`` (la columna sirve; el nombre
+    queda). El link tiene que tener la forma estrecha de ``TemplateHeaderMedia``. Apagado, un ``VIDEO`` da
+    ``bulk_send_template_header_unsupported`` como hasta hoy.
 
     ``product_refs``: los productos de la instancia (los ``funnel_ref`` del manifiesto); el masivo sale
     para uno o varios de ellos y los vetos sacan a quien ya los compro. ``approval_origin``: el dominio de
@@ -1218,15 +1224,24 @@ def register_bulk_send_routes(app: FastAPI, *, token: str, store: BulkSendStore,
             if not template_has_opt_out_button(template):
                 raise _bulk_refused("bulk_send_template_without_opt_out", "template_name", "no_opt_out_quick_reply")
             shape = _bulk_template_shape(template)
-            if shape["header_format"] not in (None, "TEXT", "IMAGE"):
+            media_formats = ("IMAGE", "VIDEO") if video_header else ("IMAGE",)
+            if shape["header_format"] not in (None, "TEXT", *media_formats):
                 raise _bulk_refused("bulk_send_template_header_unsupported", "template_name")
             if shape["header_markers"] or shape["dynamic_url"]:
                 raise _bulk_refused("bulk_send_template_per_person_parts", "template_name",
                                     "header_or_link_changes_per_person")
             if shape["header_format"] == "IMAGE" and image is None:
                 raise _bulk_refused("bulk_send_image_required", "header_image_url")
-            if shape["header_format"] != "IMAGE" and image is not None:
+            if shape["header_format"] == "VIDEO" and image is None:
+                raise _bulk_refused("bulk_send_image_required", "header_image_url", "video")
+            if shape["header_format"] not in media_formats and image is not None:
                 raise _bulk_refused("bulk_send_image_not_allowed", "header_image_url")
+            if shape["header_format"] == "VIDEO":
+                # Chatwoot 4.13 reescribe el link antes de pasarlo a Meta: solo la forma que deja igual.
+                try:
+                    TemplateHeaderMedia("video", image)
+                except ValueError:
+                    raise _bulk_refused("bulk_send_image_invalid", "header_image_url", "video_link_shape") from None
             variables = _bulk_variables(body.get("template_variables"), shape["markers"])
             send: dict[str, Any] = {
                 "template_name": name, "template_language": template["language"].strip(),

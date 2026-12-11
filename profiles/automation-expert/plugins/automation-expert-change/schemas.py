@@ -544,7 +544,9 @@ PROPOSE_BULK_SEND = {
         "del cuerpo: un texto fijo o {\"de\": \"nombre\"} para el primer nombre de cada persona de la lista. "
         "scheduled_at es la hora central del envío, ISO 8601 con zona (al menos 1 hora y como mucho 30 días "
         "adelante); el envío se reparte alrededor de esa hora (window_mode centrada, el default) o arranca a "
-        "esa hora (desde_la_hora). header_image_url solo si la plantilla tiene imagen en el encabezado. "
+        "esa hora (desde_la_hora). header_image_url (o header_media_url, es lo mismo) solo si la plantilla tiene "
+        "imagen o video en el encabezado: el link https del archivo. Si la plantilla tiene video y vuelve "
+        "bulk_send_template_header_unsupported, esta instancia no tiene el video prendido. "
         "product_refs: los productos del envío (quien ya los compró queda afuera); con un solo producto en la "
         "instancia se puede omitir. audience: prospectos (el default: quien ya compró el producto y las clientas "
         "quedan afuera) o compradoras (solo si el envío es PARA quienes ya compraron: testimonios, encuestas, "
@@ -567,7 +569,10 @@ PROPOSE_BULK_SEND = {
                 ]},
                 "description": "Una por marcador del cuerpo, en orden.",
             },
-            "header_image_url": {"type": "string", "description": "https de la imagen del encabezado."},
+            "header_image_url": {"type": "string",
+                                 "description": "https de la imagen o del video (MP4) del encabezado."},
+            "header_media_url": {"type": "string",
+                                 "description": "Lo mismo que header_image_url, con otro nombre."},
             "scheduled_at": {"type": "string", "description": "La hora central, ISO 8601 con zona."},
             "campaign_label": {"type": "string",
                                "description": "La etiqueta de la campaña que se le pone a cada conversación."},

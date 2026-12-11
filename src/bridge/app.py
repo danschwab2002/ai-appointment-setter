@@ -190,6 +190,7 @@ from bridge.meta_delivery import (
     parse_account_hold_codes as parse_meta_account_hold_codes,
     parse_retry_templates as parse_meta_retry_templates,
 )
+from bridge.approved_templates import TEMPLATE_VIDEO_HEADER_ENV
 from bridge.messaging import (
     ChatwootMessageSender,
     FinalMetaEffectGate,
@@ -558,6 +559,9 @@ PORTABLE_RUNTIME_BOOLEAN_CAPABILITIES = frozenset({
     # lista de masivos. Portable: por instancia, solo prenderlo; apagado no
     # existen las rutas ni se llama a la base.
     "bulk_send_enabled",
+    # G1-17 E2: el masivo con encabezado de video. Portable: por instancia,
+    # solo prenderlo; apagado, un VIDEO se rechaza al proponerlo, como hasta hoy.
+    "template_video_header_enabled",
     # 5.4 (agent-global-pause-v1): pausar al agente para todas, por etiqueta o
     # por producto, desde el AE. Portable: por instancia, solo prenderlo;
     # apagado no se lee la base y las rutas no existen.
@@ -1320,6 +1324,10 @@ class Settings:
     # borrador de un masivo y leer su estado. Apagado (el default) no existen y
     # el bridge no llama a ninguna funcion del masivo.
     bulk_send_enabled: bool = False
+    # G1-17 E2 (TEMPLATE_VIDEO_HEADER_ENABLED): el masivo acepta una plantilla
+    # con encabezado de video y el motor manda el link como video. Apagado (el
+    # default), un VIDEO da bulk_send_template_header_unsupported como hasta hoy.
+    template_video_header_enabled: bool = False
     # 1.3 (bridge/contact_export.py, contrato contact-export-v1):
     # CONTACT_EXPORT_ENABLED. Con el flag existen las rutas del AE para pedir
     # una exportacion y la pagina que baja el CSV. Apagado (el default) no
@@ -2995,6 +3003,10 @@ class Settings:
             commercial_knowledge_path=commercial_knowledge_path,
             bulk_send_enabled=(
                 os.getenv(flow_change_api.BULK_SEND_ENV, "false").strip().lower()
+                == "true"
+            ),
+            template_video_header_enabled=(
+                os.getenv(TEMPLATE_VIDEO_HEADER_ENV, "false").strip().lower()
                 == "true"
             ),
             contact_export_enabled=(
@@ -12531,6 +12543,9 @@ def create_app(
                 person_cap=(
                     bulk_send.person_cap_view if bulk_send is not None else None
                 ),
+                # G1-17 E2 (TEMPLATE_VIDEO_HEADER_ENABLED): una plantilla con
+                # video entra al masivo. Apagado, como hasta hoy.
+                video_header=settings.template_video_header_enabled,
             )
         if settings.contact_export_enabled:
             # 1.3 (contact-export-v1): el agente pide la exportacion y recibe el
