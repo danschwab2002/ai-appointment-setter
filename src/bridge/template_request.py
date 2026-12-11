@@ -100,7 +100,12 @@ _PHONE_SEPARATORS = frozenset(" \t\n\r -.()+")
 _LANGUAGE = re.compile(r"[a-z]{2,3}(_[A-Z]{2})?")
 _NAME = re.compile(r"[a-z0-9][a-z0-9_]{1,99}")
 _FIXED_URL = re.compile(r"https://[^\s{}#\"'<>]+")
-_TEMPLATE_KEYS = {"nombre", "idioma", "categoria", "cuerpo", "encabezado", "pie", "botones"}
+_TEMPLATE_KEYS = {"nombre", "idioma", "categoria", "cuerpo", "encabezado", "pie", "botones", "encabezado_medio"}
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+# G1-17 E5: el lugar del ``h`` de la subida en el pedido congelado. La huella del pedido se calcula con esto,
+# nunca con el handle (que vence); el envio lo reemplaza justo antes de crear.
+HEADER_HANDLE_PENDING = "<pendiente>"
+HEADER_MEDIA_FORMATS = ("IMAGE", "VIDEO")
 _TEMPLATE_REQUIRED = {"nombre", "idioma", "categoria", "cuerpo"}
 
 
@@ -173,6 +178,8 @@ class Draft:
     buttons: tuple[Mapping[str, str], ...]
     header: str | None = None
     footer: str | None = None
+    # G1-17 E5: el id del medio de la capa (template_header_media) que va en el encabezado. Excluye a ``header``.
+    header_media: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         out: dict[str, Any] = {"nombre": self.name, "idioma": self.language, "categoria": self.category,
@@ -182,6 +189,8 @@ class Draft:
             out["encabezado"] = self.header
         if self.footer is not None:
             out["pie"] = self.footer
+        if self.header_media is not None:
+            out["encabezado_medio"] = self.header_media
         return out
 
 
@@ -408,6 +417,12 @@ def parse_template(raw: Any) -> Draft:
         raise _invalid("template.cuerpo", "too_long")
     header = _text(raw, "encabezado", required=False)
     footer = _text(raw, "pie", required=False)
+    header_media = raw.get("encabezado_medio")
+    if header_media is not None:
+        if not isinstance(header_media, str) or not _UUID.fullmatch(header_media):
+            raise _invalid("template.encabezado_medio", "media_id")
+        if header is not None:
+            raise _invalid("template.encabezado_medio", "text_or_media_not_both")
     for key, value in (("encabezado", header), ("pie", footer)):
         if value is not None and len(value) > 200:
             raise _invalid(f"template.{key}", "too_long")
@@ -440,7 +455,7 @@ def parse_template(raw: Any) -> Draft:
         buttons.append(out)
     _, variables = number_body(body)
     return Draft(name=name, language=language, category=category, body=body, variables=variables,
-                 buttons=tuple(buttons), header=header, footer=footer)
+                 buttons=tuple(buttons), header=header, footer=footer, header_media=header_media)
 
 
 def draft_from_stored(stored: Any) -> Draft:
@@ -642,12 +657,19 @@ def _examples(context: TemplateContext) -> dict[str, str]:
             "hora_evento": EXAMPLE_EVENT_HOUR}
 
 
-def meta_request(draft: Draft, context: TemplateContext) -> dict[str, Any]:
+def meta_request(draft: Draft, context: TemplateContext, *, header_media_format: str | None = None) -> dict[str, Any]:
     """El cuerpo de ``POST /{WABA}/message_templates`` (``meta_plantillas.pedido``), posicional.
 
     Lo arma solo un borrador sin bloqueos: un boton de ficha sin base o una
     variable fuera del vocabulario son ``ValueError``.
+
+    ``header_media_format`` (G1-17 E5): ``IMAGE`` o ``VIDEO``, el formato del medio de ``encabezado_medio``
+    (lo lee quien llama de la capa). El encabezado va con ``HEADER_HANDLE_PENDING`` en el ejemplo, como
+    ``meta_plantillas.py``: el envio lo reemplaza por el ``h`` de la subida.
     """
+    if (draft.header_media is None) != (header_media_format is None) or (
+            header_media_format is not None and header_media_format not in HEADER_MEDIA_FORMATS):
+        raise ValueError("template_header_media_format")
     numbered, order = number_body(draft.body)
     examples = _examples(context)
     body: dict[str, Any] = {"type": "BODY", "text": numbered}
@@ -658,6 +680,9 @@ def meta_request(draft: Draft, context: TemplateContext) -> dict[str, Any]:
     components: list[dict[str, Any]] = []
     if draft.header is not None:
         components.append({"type": "HEADER", "format": "TEXT", "text": draft.header})
+    elif header_media_format is not None:
+        components.append({"type": "HEADER", "format": header_media_format,
+                           "example": {"header_handle": [HEADER_HANDLE_PENDING]}})
     components.append(body)
     if draft.footer is not None:
         components.append({"type": "FOOTER", "text": draft.footer})
@@ -692,7 +717,7 @@ CATEGORY_MEANING = {
 }
 
 
-def bubble(draft: Draft, context: TemplateContext) -> dict[str, Any]:
+def bubble(draft: Draft, context: TemplateContext, *, header_media_format: str | None = None) -> dict[str, Any]:
     """El mensaje como lo veria la persona: con los datos entre corchetes, y con un ejemplo."""
     examples = _examples(context)
 
@@ -712,7 +737,8 @@ def bubble(draft: Draft, context: TemplateContext) -> dict[str, Any]:
             shown["link"] = button["url"]
         buttons.append(shown)
     return {
-        "encabezado": draft.header,
+        "encabezado": draft.header if header_media_format is None else (
+            "[imagen]" if header_media_format == "IMAGE" else "[video]"),
         "cuerpo": with_marks(draft.body),
         "cuerpo_con_ejemplo": with_example(draft.body),
         "pie": draft.footer,

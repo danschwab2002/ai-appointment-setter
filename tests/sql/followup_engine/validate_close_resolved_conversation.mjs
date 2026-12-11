@@ -51,7 +51,7 @@ if (JSON.stringify(names.slice(names.indexOf(MIGRATION) + 1))
                         '20261210100000_instance_offer_additions_v1.sql', '20261210200000_instance_offer_publish_v1.sql',
     // El tope por persona cuenta el masivo y no frena el registro (20261211100000, G1-16).
     '20261211100000_person_cap_bulk_and_registration_v1.sql',
-    '20261211200000_template_header_media_v1.sql'])) {
+    '20261211200000_template_header_media_v1.sql', '20261211300000_meta_template_request_media_header_v1.sql'])) {
   fail(`despues de ${MIGRATION} va solo la del recordatorio de T6`, names.slice(names.indexOf(MIGRATION) + 1));
 }
 

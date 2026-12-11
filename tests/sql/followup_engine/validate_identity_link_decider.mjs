@@ -136,7 +136,7 @@ if (JSON.stringify(names.slice(position + 2)) !== JSON.stringify(['2026111400030
     '20261210100000_instance_offer_additions_v1.sql', '20261210200000_instance_offer_publish_v1.sql',
     // El tope por persona cuenta el masivo y no frena el registro (20261211100000, G1-16).
     '20261211100000_person_cap_bulk_and_registration_v1.sql',
-    '20261211200000_template_header_media_v1.sql'])) fail('despues de la pregunta van solo la de E-565, la de E-569, la de E-575, la de E-622, la de E-627, la de E-661, la de E-665, la de E-666 y la de E-656', names.slice(position + 2));
+    '20261211200000_template_header_media_v1.sql', '20261211300000_meta_template_request_media_header_v1.sql'])) fail('despues de la pregunta van solo la de E-565, la de E-569, la de E-575, la de E-622, la de E-627, la de E-661, la de E-665, la de E-666 y la de E-656', names.slice(position + 2));
 const readMigration = (name) => readFileSync(join(root, 'supabase/migrations', name), 'utf8')
   .replace(/create extension if not exists pgcrypto;/gi, '-- pgcrypto is built into PGlite');
 

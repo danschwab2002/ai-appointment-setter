@@ -217,11 +217,13 @@ def test_the_module_has_four_calls_one_write_and_no_edit_or_delete() -> None:
     # El guardrail de §4: si alguien suma una ruta o un verbo, esto falla, se llame como se llame el cliente.
     # La cuarta (masivo, encargo 9) es solo de lectura: la salud del numero.
     verbs, http_gets, paths, indirect = calls_in(Path(meta_templates.__file__).read_text(encoding="utf-8"))
-    assert verbs == [("create", "post")]
+    # G1-17 E5: la subida del medio de una plantilla nueva son los dos POST de la Resumable Upload API
+    # (abrir la sesion y mandar el archivo); sigue sin haber edicion ni borrado.
+    assert verbs == [("create", "post"), ("upload_media", "post"), ("upload_media", "post")]
     # La quinta (frenos ante Meta, meta-enforcement-brakes-v1) lee la misma lista que ``find`` con la categoria.
     assert sorted(http_gets) == [("find", "get"), ("list_categories", "get"), ("read", "get"),
                                  ("read_phone_health", "get")]
-    assert sorted(set(paths)) == ["/{}/{}", "/{}/{}/message_templates"]
+    assert sorted(set(paths)) == ["/{}/{}", "/{}/{}/message_templates", "/{}/{}/uploads"]
     assert indirect == []
 
 

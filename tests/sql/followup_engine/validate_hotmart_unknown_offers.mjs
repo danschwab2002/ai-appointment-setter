@@ -118,7 +118,7 @@ if (JSON.stringify(names.slice(position + 1)) !== JSON.stringify(['2026111500010
     '20261210100000_instance_offer_additions_v1.sql', '20261210200000_instance_offer_publish_v1.sql',
     // El tope por persona cuenta el masivo y no frena el registro (20261211100000, G1-16).
     '20261211100000_person_cap_bulk_and_registration_v1.sql',
-    '20261211200000_template_header_media_v1.sql'])) fail(`despues de ${MIGRATION} van solo la de E-569, la de E-575 y la de E-622`, names.slice(position + 1));
+    '20261211200000_template_header_media_v1.sql', '20261211300000_meta_template_request_media_header_v1.sql'])) fail(`despues de ${MIGRATION} van solo la de E-569, la de E-575 y la de E-622`, names.slice(position + 1));
 const apply = async (file) => db.exec(readFileSync(file, 'utf8').replace(
   /create extension if not exists pgcrypto;/gi,
   '-- pgcrypto is built into PGlite',

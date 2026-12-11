@@ -91,6 +91,10 @@ codecs nunca los manda el modelo), validarlo (``validate_template_media``, deja 
 retirarlo lo hace un aprobador en la pagina. Sin ``TEMPLATE_MEDIA_LAYER_ENABLED`` el bridge no tiene esas rutas:
 ``template_media_not_enabled``.
 
+Desde la 0.21.0 (template-header-media-v1 §10, G1-17 E5) pide a Meta una plantilla con imagen o video: el medio se
+propone con ``para_crear`` (``IMAGE`` o ``VIDEO``) para el nombre que va a llevar, y su ``media_id`` va en
+``encabezado_medio`` del borrador de ``propose_template``. Sin ``META_TEMPLATES_MEDIA_ENABLED`` el bridge lo bloquea.
+
 Con el canal del link prendido (ciclo 1.9.0), una validacion que deja la
 propuesta ``validada`` postea el boton «Revisar y aprobar» en el mismo DM
 (``approval_button.py``). El boton es un link a la pagina del bridge: tampoco

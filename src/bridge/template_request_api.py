@@ -33,7 +33,7 @@ import hmac
 import logging
 import os
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, fields, is_dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -244,7 +244,9 @@ def register_template_request_routes(app: FastAPI, *, token: str, store: Templat
                                      tenant_ref: str, ally_ref: str, inbox_id: int,
                                      template_context: rules.TemplateContext, git_sha: str | None = None,
                                      ally_slack_channel: str | None = None,
-                                     utility_brake: Callable[[], str | None] | None = None) -> None:
+                                     utility_brake: Callable[[], str | None] | None = None,
+                                     header_media: Callable[[Mapping[str, str], str], Awaitable[Mapping[str, Any]]]
+                                     | None = None) -> None:
     """Las rutas, detras del flag (lo mira quien llama: con el flag apagado no existen).
 
     El manejador de ``EntryRefused`` es el de las rutas de cambio de flujos, que
@@ -259,6 +261,11 @@ def register_template_request_routes(app: FastAPI, *, token: str, store: Templat
     prendidos, desde la segunda recategorizacion seguida de la cuenta el pedido
     nuevo de una plantilla de UTILIDAD se frena con 409 y el motivo que devuelve
     (``meta_recategorization_streak``). Marketing sigue. None, como siempre.
+
+    ``header_media`` (G1-17 E5, ``META_TEMPLATES_MEDIA_ENABLED``): la lectura de un medio de la capa
+    (``get_template_header_media_v1``). Con ella, un borrador con ``encabezado_medio`` arma el pedido con
+    encabezado de imagen o video; sin ella, ``encabezado_medio`` se bloquea
+    (``template_header_media_not_enabled``).
     """
     if ally_slack_channel is not None and not _ALLY_SLACK_CHANNEL.fullmatch(ally_slack_channel):
         logger.warning("template_request ally_slack_channel=invalid fallback=off")
@@ -383,6 +390,7 @@ def register_template_request_routes(app: FastAPI, *, token: str, store: Templat
             found = await catalog(required=False)
             result = rules.check(draft, template_context,
                                  catalog_names=None if found is None else _catalog_names(found))
+            header_format = await media_format(draft, result, "propose")
             if not result.ok:
                 logger.info("template_request route=propose status=422 code=template_request_draft_blocked "
                             "blocks=%s", len(result.blocks))
@@ -403,7 +411,36 @@ def register_template_request_routes(app: FastAPI, *, token: str, store: Templat
         return envelope({"request_id": saved.get("request_id"), "revision": saved.get("revision"),
                          "status": saved.get("status"), "variables": list(draft.variables),
                          "warnings": findings(result)["warnings"],
-                         "burbuja": rules.bubble(draft, template_context)})
+                         "burbuja": rules.bubble(draft, template_context, header_media_format=header_format)})
+
+    async def media_format(draft: rules.Draft, result: rules.TemplateResult, route: str) -> str | None:
+        """G1-17 E5: el formato del medio del encabezado, o un bloqueo en ``result`` que dice por que no."""
+        if draft.header_media is None:
+            return None
+        if header_media is None:
+            result.block("template_header_media_not_enabled", "/encabezado_medio",
+                         "Pedir una plantilla con imagen o video no está prendido en esta instancia.")
+            return None
+        try:
+            media = await header_media(context.instance, draft.header_media)
+        except StoreRejected:
+            result.block("template_header_media_not_found", "/encabezado_medio",
+                         "No existe ese medio en esta instancia: proponelo con propose_template_media.")
+            return None
+        except StoreUnavailable as error:
+            raise failure(error, route, None) from None
+        if media.get("plantilla") != draft.name or media.get("idioma") != draft.language:
+            result.block("template_header_media_other_template", "/encabezado_medio",
+                         "Ese medio es de otra plantilla o de otro idioma: proponelo para esta, con para_crear.")
+            return None
+        if media.get("effective_status", media.get("status")) not in ("validada", "publicada"):
+            result.block("template_header_media_not_ready", "/encabezado_medio",
+                         "El medio todavía no está validado (o venció): validalo con validate_template_media.")
+            return None
+        header_format = media.get("formato")
+        if header_format not in rules.HEADER_MEDIA_FORMATS:
+            raise failure(StoreUnavailable(), route, None)
+        return str(header_format)
 
     @app.post(f"{PREFIX}/template-requests/{{request_id}}/validate")
     async def validate_request(request_id: str, request: Request,
@@ -452,8 +489,11 @@ def register_template_request_routes(app: FastAPI, *, token: str, store: Templat
                 item = re.match(r"^/items/[0-9]+/definicion", step)
                 definition = rules.step_at(proposal.get("items"), item.group(0)) if item else None
                 rules.check_for_step(draft, definition, target, result)
-            meta = rules.meta_request(draft, template_context) if result.ok else None
-            preview = {"burbuja": rules.bubble(draft, template_context), "catalog_sha256": found.catalog_sha256}
+            header_format = await media_format(draft, result, "validate")
+            meta = (rules.meta_request(draft, template_context, header_media_format=header_format)
+                    if result.ok else None)
+            preview = {"burbuja": rules.bubble(draft, template_context, header_media_format=header_format),
+                       "catalog_sha256": found.catalog_sha256}
             try:
                 recorded = await store.record_request_validation(
                     context.instance, request_id=checked, revision=body["revision"], validator=validator,

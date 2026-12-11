@@ -60,6 +60,9 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 TEMPLATE_MEDIA_LAYER_ENV = "TEMPLATE_MEDIA_LAYER_ENABLED"
+# G1-17 E5: el AE pide a Meta una plantilla con imagen o video.
+META_TEMPLATES_MEDIA_ENV = "META_TEMPLATES_MEDIA_ENABLED"
+_META_APP_ID = re.compile(r"^[0-9]{5,20}$")
 CONTRACT_VERSION = "1.0.0"
 ROUTES = f"{PREFIX}/template-media"
 PAGE_PREFIX = "/flow-approval/m/"
@@ -124,6 +127,20 @@ def check_settings(settings: Any) -> None:
         raise ValueError(f"{flag} requires an instance manifest")
 
 
+def check_media_settings(settings: Any) -> None:
+    """G1-17 E5: lo que exige META_TEMPLATES_MEDIA_ENABLED al arrancar."""
+    if not getattr(settings, "meta_templates_media_enabled", False):
+        return
+    flag = META_TEMPLATES_MEDIA_ENV
+    if not getattr(settings, "meta_templates_enabled", False):
+        raise ValueError(f"{flag} requires META_TEMPLATES_ENABLED")
+    if not getattr(settings, "template_media_layer_enabled", False):
+        raise ValueError(f"{flag} requires {TEMPLATE_MEDIA_LAYER_ENV}")
+    app_id = getattr(settings, "meta_app_id", None)
+    if not isinstance(app_id, str) or not _META_APP_ID.fullmatch(app_id):
+        raise ValueError(f"{flag} requires META_APP_ID (the numeric id of the Meta app)")
+
+
 def approval_url(origin: str, media_id: str) -> str:
     """El link de la pagina donde un aprobador lo publica. Solo lleva el id, que no da acceso."""
     return f"{origin.rstrip('/')}{PAGE_PREFIX}{media_id}"
@@ -166,11 +183,16 @@ def register_template_media_routes(
     manifest_images: frozenset[str],
     approval_origin: str,
     probe: MediaProbe | None = None,
+    new_templates: bool = False,
     git_sha: str | None = None,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     probe_timeout: float = PROBE_TIMEOUT_SECONDS,
 ) -> None:
-    """Las rutas, detras del flag (lo mira quien llama: con el flag apagado no existen)."""
+    """Las rutas, detras del flag (lo mira quien llama: con el flag apagado no existen).
+
+    ``new_templates`` (G1-17 E5, ``META_TEMPLATES_MEDIA_ENABLED``): acepta ``para_crear``, el medio de una
+    plantilla que el AE va a pedir a Meta. Sin el, ``para_crear`` se bloquea.
+    """
     instance = {"tenant_ref": tenant_ref, "ally_ref": ally_ref}
     bridge_sha = git_sha or os.getenv("GIT_SHA", "") or "unknown"
     measure: MediaProbe = probe or (lambda url, media_type: probe_media(url, media_type))
@@ -232,7 +254,8 @@ def register_template_media_routes(
     async def evaluate(proposal: rules.MediaProposal, route: str,
                        media_id: str | None = None) -> tuple[rules.Evaluation, MediaCheck | None]:
         """Relee el catalogo, baja el archivo y corre las reglas."""
-        chosen = rules.target(proposal, (await catalog(route)).templates, manifest_images=manifest_images)
+        chosen = rules.target(proposal, (await catalog(route)).templates, manifest_images=manifest_images,
+                              allow_new=new_templates)
         if not chosen.ok:
             return rules.Evaluation(blocks=chosen.blocks, warnings=(), media=None), None
         assert chosen.media_type is not None
@@ -333,8 +356,10 @@ def register_template_media_routes(
                     or not isinstance(medio.get("url"), str):
                 raise failure(StoreUnavailable(), "validate", checked)
             try:
-                proposal = rules.parse_proposal({"plantilla": stored.get("plantilla"), "idioma": stored.get("idioma"),
-                                                 "url": medio["url"]})
+                proposal = rules.parse_proposal({
+                    "plantilla": stored.get("plantilla"), "idioma": stored.get("idioma"), "url": medio["url"],
+                    # G1-17 E5: si la plantilla todavia no esta en el catalogo, es una para crear.
+                    **({"para_crear": stored.get("formato")} if new_templates else {})})
             except rules.MediaProposalInvalid:
                 raise failure(StoreUnavailable(), "validate", checked) from None
             evaluation, check = await evaluate(proposal, "validate", checked)

@@ -220,6 +220,7 @@ from bridge import knowledge_harness
 from bridge import agent_offer_api, offer_approval
 from bridge import template_media_api, template_media_approval, template_media_recheck
 from bridge import header_media_layer
+from bridge import header_media_probe
 from bridge import agent_product_api
 from bridge import contact_export
 from bridge.flow_audience_store import ChatwootLabelIndex
@@ -548,6 +549,10 @@ PORTABLE_RUNTIME_BOOLEAN_CAPABILITIES = frozenset({
     # plantilla, propuesto por el AE y aprobado en la pagina. Portable: por
     # instancia, solo prenderlo; apagado no existen las rutas ni se llama a la base.
     "template_media_layer_enabled",
+    # G1-17 E5 (template-header-media-v1 §10): el AE pide a Meta una plantilla
+    # con imagen o video. Portable: por instancia, prenderlo con META_APP_ID;
+    # apagado, un borrador con encabezado_medio se bloquea al validarlo.
+    "meta_templates_media_enabled",
     # 4.9 (agent-campaign-judge-v1): el AE pide el juez de una campana y el
     # bridge lo corre. Portable: por instancia, prenderlo con el SOUL comun.
     "automation_expert_judge_enabled",
@@ -1548,6 +1553,12 @@ class Settings:
     meta_waba_id: str | None = None
     meta_graph_api_version: str = "v23.0"
     meta_templates_daily_cap: int = 5
+    # G1-17 E5 (META_TEMPLATES_MEDIA_ENABLED): una solicitud de plantilla puede
+    # llevar encabezado de imagen o video (encabezado_medio, un medio de la
+    # capa). Al mandarla, el archivo se sube a Meta por la Resumable Upload API
+    # de la app META_APP_ID. Apagado (el default), todo como hasta hoy.
+    meta_templates_media_enabled: bool = False
+    meta_app_id: str | None = None
     # F-146 parte 4: el SLACK_BOT_TOKEN de la app del Automation Expert, el unico
     # que puede escribir en su DM. Sin el, el sondeo corre y los avisos esperan.
     meta_templates_slack_bot_token: str | None = None
@@ -3371,6 +3382,11 @@ class Settings:
                 os.getenv("META_TEMPLATES_SLACK_BOT_TOKEN", "").strip() or None
             ),
             meta_waba_id=(os.getenv("META_WABA_ID", "").strip() or None),
+            meta_templates_media_enabled=(
+                os.getenv(template_media_api.META_TEMPLATES_MEDIA_ENV, "false").strip().lower()
+                == "true"
+            ),
+            meta_app_id=(os.getenv("META_APP_ID", "").strip() or None),
             meta_graph_api_version=(
                 os.getenv("META_GRAPH_API_VERSION", "").strip() or "v23.0"
             ),
@@ -5809,6 +5825,7 @@ def create_app(
     agent_offer_reader: agent_offer_api.HotmartCatalogReader | None = None,
     template_media_store: template_media_api.TemplateMediaStore | None = None,
     template_media_probe: template_media_api.MediaProbe | None = None,
+    template_media_fetch: Callable[[str, str], Awaitable[tuple[Any, bytes | None]]] | None = None,
     template_media_recheck_store: flow_change_api.FlowChangeStore | None = None,
     live_knowledge_store: live_knowledge_api.KnowledgeStore | None = None,
     knowledge_harness_runner: knowledge_harness.HarnessRunner | None = None,
@@ -6429,6 +6446,25 @@ def create_app(
     agent_offer_api.check_settings(settings)
     # G1-17 E3: el medio por plantilla exige las rutas del agente, la pagina y el manifiesto.
     template_media_api.check_settings(settings)
+    template_media_api.check_media_settings(settings)
+
+    # G1-17 E5 (META_TEMPLATES_MEDIA_ENABLED): el medio del encabezado de una
+    # plantilla nueva. El AE lo lee con su clave (la vista del medio, para la
+    # burbuja y el pedido); al mandar, la pagina lo baja de nuevo con
+    # _template_media_fetch. Apagados, nadie los llama.
+    async def _template_request_header_media(
+        instance: Mapping[str, str], media_id: str,
+    ) -> Mapping[str, Any]:
+        store = template_media_store or template_media_api.TemplateMediaStore(
+            base_url=settings.supabase_base_url or "",
+            db_key=settings.automation_expert_change_db_key or "",
+        )
+        return await store.get_media(instance, media_id)
+
+    async def _template_media_fetch(url: str, media_type: str) -> tuple[Any, bytes | None]:
+        if template_media_fetch is not None:
+            return await template_media_fetch(url, media_type)
+        return await header_media_probe.fetch_media(url, media_type)
     # 4.9: el juez por el AE exige las campanas, la base, el SOUL y la clave del modelo.
     campaign_judge_api.check_settings(settings)
     # 4.9 parte 2: probarla conversando exige el juez y el modelo del agente.
@@ -12470,6 +12506,12 @@ def create_app(
                 template_context=template_request.context_from_manifest(change_manifest),
                 # D-57.1: sin hilo, el aviso de Meta sale en la raiz del canal de la aliada.
                 ally_slack_channel=change_manifest.slack_channel,
+                # G1-17 E5 (META_TEMPLATES_MEDIA_ENABLED): el medio del encabezado
+                # de una plantilla nueva, leido de la capa. Apagado, None.
+                header_media=(
+                    _template_request_header_media
+                    if settings.meta_templates_media_enabled else None
+                ),
                 # F1 (D4): desde la segunda recategorizacion seguida, el pedido
                 # nuevo de utilidad se frena. Apagado, None.
                 utility_brake=(
@@ -12640,6 +12682,8 @@ def create_app(
                 manifest_images=change_manifest.template_image_names,
                 approval_origin=settings.flow_approval_base_url or "",
                 probe=template_media_probe,
+                # G1-17 E5: el medio de una plantilla a pedir a Meta (para_crear).
+                new_templates=settings.meta_templates_media_enabled,
             )
         if settings.bulk_send_enabled:
             # Encargo 6 del masivo manejado por el AE: el agente arma el
@@ -12864,9 +12908,19 @@ def create_app(
                         access_token=settings.meta_templates_access_token or "",
                         waba_id=settings.meta_waba_id or "",
                         graph_version=settings.meta_graph_api_version,
+                        # G1-17 E5: la app de la subida del medio (solo con el flag).
+                        app_id=(settings.meta_app_id
+                                if settings.meta_templates_media_enabled else None),
                     ),
                     daily_cap=settings.meta_templates_daily_cap,
                     product_name=settings.instance_manifest.product_name,
+                    # G1-17 E5 (META_TEMPLATES_MEDIA_ENABLED): mandar una
+                    # plantilla con imagen o video publica el medio y lo sube.
+                    with_media=settings.meta_templates_media_enabled,
+                    media_fetch=_template_media_fetch,
+                    # Publicar el medio al mandar se nota en la capa en el acto (E4).
+                    refresh_media=(header_media_refresher.refresh
+                                   if header_media_refresher is not None else None),
                 )
                 if settings.meta_templates_enabled else None,
                 # E-355: la pagina de una campana y su boton de publicar.
