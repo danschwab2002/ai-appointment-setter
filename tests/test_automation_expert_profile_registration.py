@@ -9,8 +9,10 @@ evento libre (P7, #554, v1.49.0) deja que la landing ponga la clave. ATT1 los ti
 
 Lo que fija: la guia ya no niega el registro, nombra los flags que el codigo exige (leidos del codigo, no
 copiados), y las formas que escribe son las que el motor nativo acepta con los flags y frena sin ellos. Tambien
-fija el limite que la guia declara hoy (el validador toma el registro como el mismo evento que el formulario):
-si alguien lo levanta, este test falla y obliga a corregir la guia.
+fija lo que la guia dice del choque entre flujos: el validador separa los registros por la clave del evento
+(own-forms-v1 D-43.8, como la base y la simulacion), asi que dos clases conviven y un registro convive con el
+primer contacto; dos registros a la misma clave siguen frenando. Si el validador cambia, este test falla y obliga a
+corregir la guia.
 """
 
 from __future__ import annotations
@@ -116,22 +118,36 @@ def test_the_shapes_the_guide_writes_run_only_with_their_flags() -> None:
         replied, registration=True, registration_reminder=True)
 
 
-def test_the_limit_the_guide_declares_is_what_the_validator_does_today() -> None:
-    """Otro registro, aunque sea de otro evento, frena con same_event_native_flows (lo dice la guia).
+def test_what_the_guide_says_about_other_registrations_is_what_the_validator_does() -> None:
+    """Dos registros a eventos distintos, o un registro y el primer contacto, conviven; a la misma clave, frenan.
 
-    Si el validador pasa a separar los registros por evento (como ya hace la simulacion, D-43.8), este test
-    falla: hay que sacar el limite de la guia en el mismo PR.
+    Hasta el fix de _native_event el validador comparaba solo ``dispara.evento`` y la guia lo declaraba como
+    limite. Ahora separa por la clave (D-43.8), como la base y la simulacion.
     """
     import test_flow_validator as tfv
 
-    from bridge.flow_definition import InstanceView
+    from bridge.flow_definition import InstanceView, WorldFlow
 
     runtime = NativeRuntime(engine_enabled=True, native_intent_enabled=True, native_silence_sweeper=True,
                             cart_touches=True, main_product="att1", native_registration=True)
     instance = InstanceView("lancemos", "att1", frozenset({"att1"}), "America/Mexico_City", runtime=runtime)
-    other_event = _registration_world_flow(flow_key="registro_otra_clase", event="clase-30-11")
-    world = FlowWorld(flows=(*tfv.world().flows, other_event))
-    findings = tfv.run_new(_confirmation(), "confirmacion_registro", actor="automation_expert",
-                           instance=instance, in_world=world)
-    assert "same_event_native_flows" in {finding.code for finding in findings}
-    assert re.search(r"otro flujo de registro \(aunque sea de otro evento\)", _how())
+    first_contact = {key: value for key, value in FIRST_CONTACT.items()
+                     if key not in ("esquema", "flujo", "producto", "estado")}
+    neighbours = {
+        "otro evento": (_registration_world_flow(flow_key="registro_otra_clase", event="clase-30-11"), False),
+        "primer contacto": (WorldFlow(flow_id="00000000-0000-4000-8000-00000000d499", product_ref="att1",
+                                      flow_key="primer_contacto", state="prendido", active_version=1,
+                                      versions={1: first_contact}, native=True), False),
+        "mismo evento": (_registration_world_flow(flow_key="registro_misma_clase"), True),
+    }
+    for name, (neighbour, blocked) in neighbours.items():
+        world = FlowWorld(flows=(*tfv.world().flows, neighbour))
+        findings = tfv.run_new(_confirmation(), "confirmacion_registro", actor="automation_expert",
+                               instance=instance, in_world=world)
+        assert ("same_event_native_flows" in {finding.code for finding in findings}) is blocked, name
+    how = _how()
+    assert "otro flujo de registro (aunque sea de otro evento)" not in how
+    reminder = _line(how, "- **el recordatorio antes del evento**")
+    for said in ("dos clases con su confirmación conviven", "un registro convive con el primer contacto",
+                 "Dos flujos de registro al mismo evento (la misma clave)", "`same_event_native_flows`"):
+        assert said in reminder, said
