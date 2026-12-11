@@ -408,7 +408,8 @@ El almacén es la primera pieza de la 1b: `supabase/migrations/20261016000100_fl
 **Aprobar** registra `simulation: not_built` mientras no exista la simulación.
 
 **Lo que fijó el validador sobre el esquema:**
-- **La identidad del disparador** es la clase más el evento (`dispara.evento`), o la clase más `dispara.silencio.lo_ultimo`.
+- **La identidad del disparador** es la clase más el evento (`dispara.evento`) con la clave del registro si la tiene (`dispara.registro`), o la clase más `dispara.silencio.lo_ultimo`.
+  - El registro es parte del evento (own-forms-v1 D-43.8), como en `same_event_native_flows`: pasar del primer contacto (`{evento: intencion}`) a un registro, o al revés, o cambiar la clave del registro de un evento a otro, es otro flujo. El texto del hallazgo dice con qué arranca la versión publicada y con qué la nueva.
   - Cambiar eso es otro flujo: `trigger_change_is_another_flow`.
   - `desde` y `hasta` de un silencio son una versión nueva del mismo flujo. El Automation Expert los puede cambiar, porque son «las esperas y el plazo» de la decisión 4 (esquema, «Qué lo dispara», y `hasta` que «hace de vencimiento»).
   - `conversaciones` cambia quién entra: para el Automation Expert es `change_outside_1b_scope`.

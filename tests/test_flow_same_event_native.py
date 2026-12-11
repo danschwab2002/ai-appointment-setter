@@ -36,16 +36,21 @@ Los catalogos son los capturados de siempre (la bandeja 11 de ATT1 del
 from __future__ import annotations
 
 import copy
+import dataclasses
 from typing import Any
+
+import pytest
 
 from test_flow_validator import (
     CLIENT_OK,
     CONFIRMED_STEP,
     check,
     found,
+    live,
     native_catalog,
     new_item,
     published,
+    run_new,
     welcome,
     world,
 )
@@ -232,3 +237,170 @@ def test_the_new_flow_simulation_without_competitors_is_the_same_as_before() -> 
 def test_the_welcome_step_is_the_captured_utility_template() -> None:
     # Guarda contra un cambio de los helpers: la definicion de prueba es la nativa de siempre.
     assert welcome()["pasos"][0] == CONFIRMED_STEP
+
+
+# ----------------------------------------------------------------- el registro es parte del evento (D-43.8)
+#
+# El dato: el formulario de registro de ATT1 (``att1-registro-prueba`` del manifiesto de la instancia, en el
+# producto ``att1``, con ``evento = "prueba-lanzamiento"``) y su /ready del 2026-12-11 00:54Z con la v1.51.0
+# (``own_forms_registration: confirma:1``). Los flujos vivos de ATT1 leidos en att1-db el 2026-12-11 (solo
+# lectura): ``bienvenida`` (compra, nativo, prendido), ``pago_rechazado`` (pago_fallido, nativo, cohorte) y
+# ``carrito`` (del legado); ningun flujo de intencion ni de registro todavia. La base separa por la clave: el
+# formulario comercial no toma un flujo de registro y el envio de un registro prueba solo los flujos con
+# ``dispara = {evento: intencion, registro: <esa clave>}`` (20261127500000, own-forms-v1 D-43.8). Hasta esta
+# rama el validador comparaba solo ``dispara.evento``: dos clases con confirmacion a la vez, o una confirmacion
+# junto a un primer contacto nativo, frenaban con same_event_native_flows. La simulacion ya separaba.
+
+ATT1_EVENT = "prueba-lanzamiento"
+OTHER_EVENT = "clase-15-01"
+REGISTRATION_ID = "0000000b-0000-4000-8000-0000000b0010"
+OTHER_REGISTRATION_ID = "0000000b-0000-4000-8000-0000000b0011"
+FIRST_CONTACT_ID = "0000000b-0000-4000-8000-0000000b0012"
+
+
+def _registration_runtime_instance():
+    from test_flow_validator import INSTANCE
+
+    from bridge.flow_validator import NativeRuntime
+
+    runtime = NativeRuntime(engine_enabled=True, native_intent_enabled=True, native_silence_sweeper=True,
+                            cart_touches=True, main_product="att1", native_registration=True)
+    return dataclasses.replace(INSTANCE, runtime=runtime)
+
+
+def _registration(event: str = ATT1_EVENT) -> dict[str, Any]:
+    from test_own_forms_registration_confirmation import _confirmation
+
+    return _confirmation(dispara={"evento": "intencion", "registro": event})
+
+
+def _first_contact() -> dict[str, Any]:
+    from test_own_forms_registration_confirmation import FIRST_CONTACT
+
+    return copy.deepcopy(FIRST_CONTACT)
+
+
+def _world_flow(key: str, flow_id: str, state: str, definition: dict[str, Any]) -> WorldFlow:
+    written = {name: value for name, value in definition.items() if name not in ("esquema", "flujo", "producto",
+                                                                                   "estado")}
+    return WorldFlow(flow_id=flow_id, product_ref="att1", flow_key=key, state=state, active_version=1,
+                     generation=1, versions={1: written}, native=True)
+
+
+def _att1_live() -> list[WorldFlow]:
+    """Los dos nativos vivos de ATT1 (compra y pago rechazado), que no comparten evento con nadie."""
+    return [_native("bienvenida", WELCOME_ID, "prendido"),
+            _native("pago_rechazado", SECOND_ID, "cohorte", {**welcome(), "dispara": {"evento": "pago_fallido"}})]
+
+
+def _new_registration_codes(neighbours: list[WorldFlow], event: str = ATT1_EVENT) -> set[str]:
+    findings = run_new(_registration(event), "confirmacion_registro", in_world=FlowWorld([*_att1_live(), *neighbours]),
+                       instance=_registration_runtime_instance())
+    return {finding.code for finding in findings}
+
+
+@pytest.mark.parametrize("state", ["prendido", "cohorte"])
+def test_two_registrations_to_different_events_live_together(state: str) -> None:
+    # Dos clases con confirmacion a la vez: el envio de cada clase prueba solo los flujos con su clave.
+    other = _world_flow("confirmacion_otra_clase", OTHER_REGISTRATION_ID, state, _registration(OTHER_EVENT))
+    assert BLOCK not in _new_registration_codes([other])
+
+
+@pytest.mark.parametrize("state", ["prendido", "cohorte"])
+def test_two_registrations_to_the_same_event_still_block(state: str) -> None:
+    # La misma clave: la base los prueba a los dos y a la persona le llega una sola confirmacion.
+    other = _world_flow("confirmacion_bis", OTHER_REGISTRATION_ID, state, _registration(ATT1_EVENT))
+    assert BLOCK in _new_registration_codes([other])
+
+
+@pytest.mark.parametrize("state", ["prendido", "cohorte"])
+def test_a_registration_lives_next_to_a_native_first_contact(state: str) -> None:
+    # El formulario comercial no toma un flujo de registro: un primer contacto nativo no comparte el evento.
+    first = _world_flow("primer_contacto", FIRST_CONTACT_ID, state, _first_contact())
+    assert BLOCK not in _new_registration_codes([first])
+    # Y al reves: un primer contacto nativo nuevo junto a la confirmacion prendida.
+    registration = _world_flow("confirmacion_registro", REGISTRATION_ID, state, _registration())
+    findings = run_new(_first_contact(), "primer_contacto", in_world=FlowWorld([*_att1_live(), registration]),
+                       instance=_registration_runtime_instance())
+    assert BLOCK not in {finding.code for finding in findings}
+
+
+def test_two_native_first_contacts_still_block() -> None:
+    # El caso de siempre (E-139) no cambia: dos de intencion sin registro, mismo evento.
+    first = _world_flow("primer_contacto", FIRST_CONTACT_ID, "prendido", _first_contact())
+    findings = run_new(_first_contact(), "primer_contacto_ae", in_world=FlowWorld([*_att1_live(), first]),
+                       instance=_registration_runtime_instance())
+    assert BLOCK in {finding.code for finding in findings}
+
+
+def test_turning_on_a_registration_next_to_another_event_is_clean_and_next_to_the_same_is_blocked() -> None:
+    # Un prender (sin definicion en el item) mira la definicion activa: la misma regla.
+    mine = _world_flow("confirmacion_registro", REGISTRATION_ID, "cohorte", _registration())
+    other = _world_flow("confirmacion_otra_clase", OTHER_REGISTRATION_ID, "prendido", _registration(OTHER_EVENT))
+    same = _world_flow("confirmacion_bis", OTHER_REGISTRATION_ID, "prendido", _registration())
+    item = _prender("confirmacion_registro", REGISTRATION_ID)
+    instance = _registration_runtime_instance()
+    for neighbour, blocked in ((other, False), (same, True)):
+        result = check([item], in_world=FlowWorld([*_att1_live(), mine, neighbour]), catalog=native_catalog(),
+                       instance=instance)
+        assert (BLOCK in {f.code for f in result.blocks}) is blocked, neighbour.flow_key
+
+
+def test_a_registration_is_not_the_same_trigger_as_the_legacy_first_contact() -> None:
+    # El envio de un registro no planifica el primer contacto del legado (D-43.3): no es el mismo disparador.
+    legacy = live("precheckout", legacy_kind="precheckout")
+    assert _trigger_of_legacy_is_intencion(legacy)
+    findings = run_new(_registration(), "confirmacion_registro", in_world=world(legacy),
+                       instance=_registration_runtime_instance())
+    assert OLD_WARNING not in {finding.code for finding in findings}
+
+
+def _trigger_of_legacy_is_intencion(flow: WorldFlow) -> bool:
+    definition = flow.active_definition
+    return isinstance(definition, dict) and definition.get("dispara") == {"evento": "intencion"}
+
+
+@pytest.mark.parametrize(("neighbour_definition", "state"), [
+    (lambda: _registration(OTHER_EVENT), "prendido"),
+    (lambda: _registration(ATT1_EVENT), "prendido"),
+    (lambda: _registration(ATT1_EVENT), "cohorte"),
+    (lambda: _registration(ATT1_EVENT), "pausado"),
+    (_first_contact, "prendido"),
+])
+def test_the_validator_and_the_simulation_agree_on_who_shares_the_registration(neighbour_definition, state) -> None:
+    # El mismo criterio en los dos: el validador frena exactamente cuando la simulacion nombra al otro flujo.
+    from bridge.flow_change_simulation import build_new_uncounted_flow_simulation
+    from bridge.flow_definition import parse_items
+
+    neighbour = _world_flow("vecino", OTHER_REGISTRATION_ID, state, neighbour_definition())
+    flows = FlowWorld([*_att1_live(), neighbour])
+    blocked = BLOCK in {f.code for f in run_new(_registration(), "confirmacion_registro", in_world=flows,
+                                                 instance=_registration_runtime_instance())}
+    item = {"producto": "att1", "flujo": "confirmacion_registro", "tipo": "nuevo", "prender": "cohorte",
+            "definicion": {k: v for k, v in _registration().items() if k not in ("esquema", "flujo", "producto",
+                                                                                 "estado")}}
+    built = build_new_uncounted_flow_simulation(parse_items([item]), world=flows)
+    assert built["status"] == "built", built
+    shared = [entry["flujo"] for entry in built["summary"].get("comparte_el_evento_con") or []]
+    assert blocked is ("att1/vecino" in shared)
+
+
+def test_the_unsupported_trigger_text_names_every_trigger_the_native_engine_starts() -> None:
+    # La regla 14 con motor_nativo:disparador: el texto nombra todo lo que native_trigger_key acepta con los flags.
+    from bridge.flow_engine import native_trigger_key
+    from bridge.flow_validator import ENGINE_NOT_SUPPORTED_NATIVE_TRIGGER as spec
+
+    flags = {"audience": True, "payment_slip": True, "keyword": True, "registration": True}
+    shapes = {
+        "la compra": {"evento": "compra"}, "el carrito": {"evento": "carrito"},
+        "el pago rechazado": {"evento": "pago_fallido"}, "el formulario": {"evento": "intencion"},
+        "el silencio": {"silencio": {"lo_ultimo": "agente"}},
+        "el registro a un evento": {"evento": "intencion", "registro": ATT1_EVENT},
+        "la ficha impresa": {"evento": "ficha_impresa"}, "una palabra clave": {"palabra_clave": "clase"},
+    }
+    for words, trigger in shapes.items():
+        assert native_trigger_key({"dispara": trigger}, **flags) is not None, trigger
+        assert words in spec.reason, words
+    assert "una audiencia" in spec.reason and "{fecha|cada|manual: ...}" in spec.alternative
+    for written in ("{evento: intencion, registro: <clave>}", "{evento: ficha_impresa}", "{palabra_clave: <clave>}"):
+        assert written in spec.alternative, written
