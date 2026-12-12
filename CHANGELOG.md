@@ -12,6 +12,14 @@ Cada tag `vX.Y.Z` publica tres imágenes en GHCR con ese tag: `ghcr.io/danschwab
 
 Lo que ya está en `main` y todavía no tiene versión. El número se elige al publicar.
 
+### Agregado (apagado por defecto)
+
+- **Antes de derivar un «no puedo entrar», el agente sabe lo que dice Hotmart (G1-10b).** Flag nuevo `HOTMART_CLUB_READ_ENABLED` (portable; exige el manifiesto, `HOTMART_CLUB_SUBDOMAIN`, variable nueva con el subdominio del Club de la aliada, y `HOTMART_API_CREDENTIALS_FILE`, el archivo del cupón y del catálogo). Cuando el mensaje habla del acceso, el bridge busca el correo del contacto en la base (el agente nunca lo pide, D7) y lee en Hotmart, solo con `GET`, si tiene usuario en el Club y en qué estado, si entró alguna vez y si tiene una compra aprobada con ese correo (`/club/api/v1/users` y `/payments/api/v1/sales/history`). Lo deja en la entrada del agente (`hotmart_access`, con el correo enmascarado) y, si la conversación deriva en las 6 h siguientes, en una nota privada para el equipo con el correo entero, lo que necesita para reenviar desde el panel. Sin correo en la base o si Hotmart no contesta, el agente sigue como hoy y la nota lo dice. Contrato: [hotmart-club-read-v1](docs/contracts/hotmart-club-read-v1.md) 0.1.0. **Sin captura real:** los fixtures son los ejemplos de la documentación de Hotmart; falta capturar con una alumna real y confirmar que las credenciales de la instancia leen el Club.
+
+### Cambiado
+
+- **SOUL común: el acceso va primero por el paso a paso (G1-10b).** «Es cliente» ya no deriva de entrada el acceso que no llega: da primero el paso a paso del bloque y deriva si ya lo probó y sigue sin entrar, no tiene ningún correo de Hotmart pasado el plazo de su medio, escribió mal el correo, el programa le aparece bloqueado, le falta uno del paquete o le cobraron dos veces, como dicen los conocimientos de ATT1 v17 y Maribel v11; sigue sin pedir el correo (D7). La política de derivación remite el acceso a «Es cliente», y la entrada describe `hotmart_access`. Para que entre bajo el corte de 20.000 caracteres se acortaron, sin cambiar la regla, tres párrafos. Quien actualiza: nada; el SOUL se instala como siempre.
+
 ## [1.53.0] - 2026-12-11
 
 Una menor sobre la 1.52.0, con cuatro PR (#577 a #580) y dos migraciones. **El medio del encabezado de una plantilla, cargado por el AE y aprobado en una página, sin PR** (G1-17): la capa en la base con su página y la revisión diaria del link (E3, #577), **los flujos y los masivos leen esa capa** (E4, #578), **el AE pide a Meta una plantilla con imagen o video** (E5, #579), y **la guía del AE y los docs** (E6, #580). Todo apagado por defecto, detrás de `TEMPLATE_MEDIA_LAYER_ENABLED` y `META_TEMPLATES_MEDIA_ENABLED`. Contrato: [template-header-media-v1](docs/contracts/template-header-media-v1.md) 1.2.0.

@@ -1980,13 +1980,15 @@ class ChatwootClient:
         if (
             # La nota de un paso nativo, la del link al derivar (F-034, D8) o
             # la de la compra que pausa al agente (E-100), o la del link que
-            # no salio por la guarda de precio (E-564, price-guard-v1 §4).
+            # no salio por la guarda de precio (E-564, price-guard-v1 §4), o la
+            # de lo que dice Hotmart del acceso al derivar (G1-10b).
             not idempotency_marker.startswith(
                 (
                     "[supportmagician-flujo:",
                     "[supportmagician-derivacion-link:",
                     "[supportmagician-compra-pausa:",
                     "[supportmagician-guarda-precio:",
+                    "[supportmagician-derivacion-acceso:",
                 )
             )
             or not idempotency_marker.endswith("]")
