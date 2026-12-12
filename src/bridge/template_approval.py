@@ -459,7 +459,13 @@ def routes(*, meta: MetaTemplatesClient, daily_cap: int, product_name: str, with
             if checked.sha256 != sha:
                 return None, "meta_media_changed"
             if state == "validada":
-                published = await calls.publish(instance, session, media_id, str(media.get("fingerprint")), sha)
+                try:
+                    published = await calls.publish(instance, session, media_id, str(media.get("fingerprint")), sha)
+                except StoreRejected:
+                    # La base levanta 22023 (p. ej. template_media_fingerprint_mismatch si el medio cambio entre
+                    # la lectura y la publicacion): es el mismo "no esta listo" que un ok:false, con su texto en
+                    # la pagina y registrado en la solicitud, no un codigo crudo sin registrar.
+                    return None, "meta_media_not_ready"
                 if published.get("ok") is not True:
                     return None, "meta_media_not_ready"
                 if refresh_media is not None:

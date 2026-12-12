@@ -33,6 +33,8 @@ from bridge import flow_approval, template_approval, template_header_media, temp
 from bridge.app import create_app
 from bridge.header_media_probe import MediaCheck
 from bridge.instance_manifest import InstanceManifest
+from bridge.approved_templates import TemplateHeaderMedia
+from bridge.flow_change_api import FlowChangeStore
 from bridge.meta_templates import MetaTemplatesClient, MetaTemplatesError
 
 APP_ID = "1234567890123456"
@@ -234,6 +236,31 @@ class MediaDb(TemplateDb):
         return httpx.Response(200, json={"ok": True, "status": "publicada"})
 
 
+class LayerDb:
+    """``resolve_template_header_media_v1`` (service_role): lo que la capa de E4 relee despues de publicar.
+
+    Contesta con la forma de la funcion de ``20261211200000`` las filas ``publicada`` de ``db`` (el medio de la
+    solicitud, que todavia no esta en el catalogo: ``para_crear``). ``down`` simula la base caida.
+    """
+
+    def __init__(self, db: MediaDb | None = None, *, down: bool = False) -> None:
+        self.db, self.down = db, down
+        self.calls = 0
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/rest/v1/rpc/resolve_template_header_media_v1", request.url.path
+        self.calls += 1
+        if self.down or self.db is None:
+            return httpx.Response(503, json={"message": "caida"})
+        media = self.db.media
+        rows = [] if media["status"] != "publicada" else [{
+            "media_id": media["media_id"], "plantilla": media["plantilla"], "idioma": media["idioma"],
+            "formato": media["formato"], "tipo": media["medio"]["tipo"], "url": media["medio"]["url"],
+            "sha256": media["medio"]["sha256"], "bytes": media["medio"]["bytes"], "recheo": None,
+            "ultimo_recheo": None, "medido_en": "2026-12-11T23:00:00Z", "approved_at": "2026-12-11T23:05:00Z"}]
+        return httpx.Response(200, json={"media": rows, "database_at": "2026-12-11T23:05:00Z"})
+
+
 class MediaGraph(GraphServer):
     """La Graph API falsa con la subida, ademas de la lista y el crear."""
 
@@ -248,7 +275,7 @@ class MediaGraph(GraphServer):
 
 
 def _media_app(db: MediaDb, graph: MediaGraph, *, fetched: bytes = VIDEO, media_on: bool = True,
-               ) -> tuple[TestClient, list[str]]:
+               layer: "LayerDb | None" = None) -> tuple[TestClient, list[str]]:
     slack, clock = SlackEmulator(), _Clock()
     store = flow_approval.ApprovalStore(base_url="https://att1-rest.internal", db_key=DB_KEY,
                                         transport=httpx.MockTransport(db.handler))
@@ -268,7 +295,12 @@ def _media_app(db: MediaDb, graph: MediaGraph, *, fetched: bytes = VIDEO, media_
     app = create_app(settings, supabase_client=_NoSupabase(),  # type: ignore[arg-type]
                      chatwoot_client=FakeChatwoot(),  # type: ignore[arg-type]
                      flow_approval_store=store, flow_approval_oidc=oidc, meta_templates_client=meta,
-                     template_media_fetch=fetch)
+                     template_media_fetch=fetch,
+                     # La capa de E4 lee por aca (service_role). Sin ``layer``, un servidor que no contesta: la
+                     # prueba no sale nunca a la red, y el envio no depende de que la capa se refresque.
+                     template_media_recheck_store=FlowChangeStore(
+                         base_url="https://att1-rest.internal", db_key="s" * 48,
+                         transport=httpx.MockTransport((layer or LayerDb(down=True)).handler)))
     client = TestClient(app, base_url=ORIGIN)
     _sign_in(client, slack, clock)
     return client, fetches
@@ -332,6 +364,94 @@ def test_a_retry_after_meta_created_it_finds_it_and_does_not_upload_again() -> N
                                            else c for c in db.row["validation"]["meta_request"]["components"]]})
     assert _done(_send(client)) == "enviada"
     assert graph.uploads.requests == [] and graph.creates == [] and db.media_calls == []
+
+
+def test_publishing_the_media_on_send_reaches_the_layer_at_once() -> None:
+    """Pendiente de #579: «el refresco de la capa despues de publicar desde el envio no tiene prueba propia»."""
+    db, graph = MediaDb(), MediaGraph()
+    layer_db = LayerDb(db)
+    client, _ = _media_app(db, graph, layer=layer_db)
+    refresher = client.app.state.header_media_refresher  # type: ignore[attr-defined]
+    name = db.row["template_name"]
+    assert refresher is not None and refresher.layer.get(name) is None and layer_db.calls == 0
+    assert _done(_send(client)) == "enviada"
+    # Una sola relectura, la del envio (el lazo de 60 s no arranco: la prueba no entra al lifespan).
+    assert layer_db.calls == 1
+    # Sin TEMPLATE_VIDEO_HEADER_ENABLED la capa sirve solo imagenes: el video queda guardado, sin usarse.
+    assert len(refresher.layer) == 0 and refresher.failures == 0
+
+
+def test_with_the_video_flag_the_published_video_is_in_the_layer_after_sending(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    import test_template_request_media as here
+    original = here._settings
+    monkeypatch.setattr(here, "_settings", lambda **kw: original(**kw, template_video_header_enabled=True))
+    db, graph = MediaDb(), MediaGraph()
+    layer_db = LayerDb(db)
+    client, _ = _media_app(db, graph, layer=layer_db)
+    refresher = client.app.state.header_media_refresher  # type: ignore[attr-defined]
+    name = db.row["template_name"]
+    assert refresher.layer.get(name) is None
+    assert _done(_send(client)) == "enviada"
+    assert refresher.layer.get(name) == TemplateHeaderMedia("video", LINK)
+    # La relectura va despues de publicar y antes de subir: la capa ya lo tiene cuando Meta recibe el pedido.
+    assert layer_db.calls == 1 and len(graph.uploads.requests) == 2 and len(graph.creates) == 1
+
+
+def test_an_already_published_media_does_not_reread_the_layer() -> None:
+    db, graph = MediaDb(media_status="publicada"), MediaGraph()
+    layer_db = LayerDb(db)
+    client, _ = _media_app(db, graph, layer=layer_db)
+    assert _done(_send(client)) == "enviada"
+    assert layer_db.calls == 0
+
+
+def test_a_layer_that_does_not_reread_does_not_stop_the_send() -> None:
+    db, graph = MediaDb(), MediaGraph()
+    layer_db = LayerDb(down=True)
+    client, _ = _media_app(db, graph, layer=layer_db)
+    refresher = client.app.state.header_media_refresher  # type: ignore[attr-defined]
+    assert _done(_send(client)) == "enviada"
+    assert layer_db.calls == 1 and refresher.failures == 1
+    assert db.media["status"] == "publicada" and len(graph.creates) == 1
+
+
+class _PublishDownDb(MediaDb):
+    """La base contesta la lectura del medio y se cae justo al publicarlo."""
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/approver_publish_template_header_media_v1"):
+            self.media_calls.append(("approver_publish_template_header_media_v1", json.loads(request.content)))
+            return httpx.Response(503, json={"message": "caida"})
+        return super().handler(request)
+
+
+def test_if_the_base_falls_while_publishing_nothing_reaches_meta() -> None:
+    db, graph = _PublishDownDb(), MediaGraph()
+    client, _ = _media_app(db, graph)
+    response = _send(client)
+    assert response.status_code == 503 and "El almacén no contestó" in response.text
+    assert graph.uploads.requests == [] and graph.creates == []
+    assert db.media["status"] == "validada"
+
+
+class _PublishRaceDb(MediaDb):
+    """El medio cambio de huella entre la lectura y la publicacion: la RPC levanta 22023 (20261211200000)."""
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/approver_publish_template_header_media_v1"):
+            self.media_calls.append(("approver_publish_template_header_media_v1", json.loads(request.content)))
+            return self._raise("22023", "template_media_fingerprint_mismatch")
+        return super().handler(request)
+
+
+def test_a_publish_the_base_refuses_does_not_reach_meta_and_is_recorded() -> None:
+    db, graph = _PublishRaceDb(), MediaGraph()
+    client, _ = _media_app(db, graph)
+    response = _send(client)
+    assert _done(response) == "meta_media_not_ready"
+    assert graph.uploads.requests == [] and graph.creates == []
+    assert db.media["status"] == "validada" and db.row["last_send_error"] == "meta_media_not_ready"
 
 
 def test_with_the_media_flag_off_a_request_with_media_does_not_leave() -> None:
