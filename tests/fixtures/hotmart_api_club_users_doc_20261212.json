@@ -1,0 +1,87 @@
+{
+  "_origen": {
+    "clase": "sintetico segun doc, no capturado",
+    "fuente": "https://developers.hotmart.com/docs/en/v1/club/get-users-club/",
+    "leido_en": "2026-12-12T06:40Z (datos publicos de la documentacion de Hotmart, sin sesion ni credenciales: archivo code_examples/v1/club/get-club-users-response.md, servido en /docs/page-data/sq/d/4285555676.json; el ejemplo 200 copiado tal cual)",
+    "endpoint": "GET https://developers.hotmart.com/club/api/v1/users?subdomain=<sub>&email=<mail>",
+    "por_que_no_es_captura": "G1-10b no usa credenciales ni llama a la API real de Hotmart (corrida nocturna sin escrituras ni lecturas de produccion). DEUDA: capturar con una alumna real, desde el bridge de ATT1 con sus credenciales, y confirmar el subdomain del Club y si esas credenciales leen /club/.",
+    "aviso": "Los nombres, mails, user_id y class_id son los de ejemplo de la doc. Ojo: en este ejemplo last_access_date, first_access_date y purchase_date vienen en segundos (10 digitos), mientras la API de ventas da milisegundos; la doc no dice cual es el real. La doc tampoco muestra a una alumna que nunca entro (si first_access_date falta, viene null o 0)."
+  },
+  "respuestas": {
+    "200": {
+      "items": [
+        {
+          "user_id": "n2OM623n46",
+          "engagement": "NONE",
+          "name": "Hotmart Example User One",
+          "email": "user.one@hotmart.com",
+          "last_access_date": 1546728645,
+          "role": "FREE_STUDENT",
+          "first_access_date": 1607054711,
+          "locale": "pt_BR",
+          "plus_access": "WITHOUT_PLUS_ACCESS",
+          "progress": {
+            "completed_percentage": 45,
+            "total": 11,
+            "completed": 5
+          },
+          "status": "ACTIVE",
+          "access_count": 1,
+          "is_deletable": true,
+          "class_id": "qV7y1Jm7Jn",
+          "type": "FREE"
+        },
+        {
+          "user_id": "ZYOmWXlded",
+          "engagement": "LOW",
+          "name": "Hotmart Example User Two",
+          "email": "user.two@hotmart.com",
+          "last_access_date": 1819975825,
+          "role": "STUDENT",
+          "first_access_date": 1532627687,
+          "locale": "pt_BR",
+          "plus_access": "WITHOUT_PLUS_ACCESS",
+          "progress": {
+            "completed_percentage": 0,
+            "total": 11,
+            "completed": 0
+          },
+          "status": "ACTIVE",
+          "purchase_date": 1616501263,
+          "access_count": 2,
+          "is_deletable": true,
+          "class_id": "qV7y1Jm7Jn",
+          "type": "BUYER"
+        },
+        {
+          "user_id": "wx7WpWrQO2",
+          "engagement": "MEDIUM",
+          "name": "Hotmart Example User Three",
+          "email": "user.three@hotmart.com",
+          "last_access_date": 1278881901,
+          "role": "STUDENT",
+          "first_access_date": 1607054711,
+          "locale": "pt_BR",
+          "plus_access": "WITHOUT_PLUS_ACCESS",
+          "progress": {
+            "completed_percentage": 0,
+            "total": 11,
+            "completed": 0
+          },
+          "status": "BLOCKED",
+          "purchase_date": 1616501263,
+          "access_count": 1,
+          "is_deletable": true,
+          "class_id": "qV7y1Jm7Jn",
+          "type": "IMPORTED"
+        }
+      ],
+      "page_info": {
+        "total_results": 111,
+        "next_page_token": "eyJwYWdlIjoyLCJyb3dzIjoxMH0=",
+        "prev_page_token": "eyJwYWdlIjoyLCJyb3dzIjoxMH0=",
+        "results_per_page": 3
+      }
+    }
+  }
+}

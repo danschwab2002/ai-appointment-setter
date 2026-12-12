@@ -84,6 +84,10 @@ def test_invariant_sections_are_identical_to_johanna(heading: str) -> None:
 #   ruta, y para que entre bajo el corte se acortaron, sin cambiar la regla, la
 #   entrada (`payment_link_action` remite a «Enlace de pago», que ya lo dice) y
 #   la descripcion de `recent_payment_failure` y de `person_activity`.
+# - El 2026-12-12 (G1-10b): la entrada suma `hotmart_access` (el bridge la
+#   manda con HOTMART_CLUB_READ_ENABLED) y, para que entre bajo el corte, se
+#   acortaron otra vez, sin cambiar la regla, `recent_payment_failure` y
+#   `person_activity`.
 _DIFFERENCES: dict[str, list[tuple[str, str]]] = {
     "### 1. Inbound regular": [
         (
@@ -158,21 +162,24 @@ del enlace está deshabilitado.""",
             """Puede incluir además `payment_link_action`: ver “Enlace de pago”.
 
 Puede incluir además `recent_payment_failure`: el último pago rechazado de este
-número en la última semana. Trae `failed_at`, `payment_method` (`CREDIT_CARD`,
-`PAYPAL`…), `installments`, `refusal_reason` (texto del medio, puede faltar) y
-`checkout_country` (ISO). Usalo en la ruta de compra fallida: podés decir el
-medio, pero no cites el rechazo ni los códigos. Si no viene, no sabés si hubo
-un pago rechazado.
+número en una semana, con `failed_at`, `payment_method` (`CREDIT_CARD`,
+`PAYPAL`…), `installments`, `refusal_reason` (puede faltar) y
+`checkout_country`. Usalo en la compra fallida: podés decir el medio, sin citar
+el rechazo ni los códigos. Si no viene, no sabés si hubo uno.
 
 Si la aliada declara productos, trae `products` (`key` y `name`, como en
 «# Producto: …») y puede traer `person_activity`: lo que hizo este número en 30
-días, con `activity` (`form`, `cart`, `payment_rejected`, `payment_slip_printed`,
-`payment_slip_expired`, `purchase`), `product` y `at`. Usalo para saber de qué
-producto habla, sin recitárselo.
+días, con `activity` (`form`, `cart`, `payment_rejected`, `payment_slip_*`,
+`purchase`), `product` y `at`. Usalo para saber de qué producto habla, sin
+recitárselo.
 
 Puede traer `customer_status`: lo que compró, con `product`, `status`
 (`cliente`, `reembolsada`, `contracargo`), `since` y `source`. Si no viene, no
 sabés si compró.
+
+Puede traer `hotmart_access`, de Hotmart por el mail del contacto: `club_user`,
+`club_status`, `ever_entered`, `approved_purchase`, `purchase_email`
+(enmascarado, podés nombrarlo). Sólo para el acceso.
 
 Con `opted_out_contact: true`, la persona pidió no recibir mensajes y escribió
 por su cuenta: contestá normal, sin ofrecer seguimiento ni pedir permiso para
@@ -260,8 +267,11 @@ preguntas por defecto.""",
     ),
     (
         "(pedir el enlace de compra no entra acá: ver “Enlace de pago”);",
+        # G1-10b (2026-12-12): el acceso va primero por el paso a paso de «Es
+        # cliente», como dicen los conocimientos de ATT1 v17 y Maribel v11.
         "(pedir el enlace de compra no entra acá: ver “Enlace de pago”; un pago\n"
-        "  rechazado que la sección «Pagos» resuelve tampoco: ver “Compra fallida”);",
+        "  rechazado que la sección «Pagos» resuelve tampoco: ver “Compra fallida”; el\n"
+        "  acceso: ver “Es cliente”);",
     ),
     (
         "- solicitan una excepción, descuento, devolución, cambio o condición especial;",
@@ -577,3 +587,66 @@ def test_the_bank_answer_after_a_refused_payment_is_answered_not_derived() -> No
         "pedí el enlace",
     ):
         assert words in rule, words
+
+
+# --- El acceso (G1-10b, 2026-12-12) ------------------------------------------
+#
+# Los conocimientos de ATT1 v17 y de Maribel v11 dicen que ante «no puedo
+# entrar» o «no me llego el acceso» el agente da primero el paso a paso y deriva
+# en seis casos. El SOUL comun derivaba todo lo de «acceso» de entrada; ahora va
+# primero por «Es cliente», sin pedir el correo (D7).
+
+
+def test_access_goes_first_to_the_step_by_step() -> None:
+    assert "- Acceso (no entra, no le llegó): primero el paso a paso del bloque" in CUSTOMER
+    assert "el acceso que no llega pasado el" not in COMMON
+    assert "- Derivá el reembolso, un cobro y la salud." in CUSTOMER
+    policy = _section(COMMON, "## Política comercial de resolución y derivación humana")
+    assert "el\n  acceso: ver “Es cliente”);" in policy
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "ya lo probó y sigue sin entrar",
+        "no\n  tiene ningún correo de Hotmart pasado el plazo",
+        "escribió mal el correo",
+        "programa le aparece bloqueado",
+        "le falta uno del paquete",
+        "le cobraron dos veces",
+        "Derivá si algo no cierra",
+    ],
+)
+def test_access_is_handed_off_in_the_cases_of_the_knowledge(case: str) -> None:
+    assert case in CUSTOMER
+
+
+def test_the_agent_still_never_asks_for_the_email_d7() -> None:
+    assert "no le pidas el mail ni un enlace" in CUSTOMER
+    assert "pedile el mail" not in COMMON.casefold()
+    assert "pedile el correo" not in COMMON.casefold()
+
+
+def test_the_hotmart_access_entry_names_what_the_bridge_sends() -> None:
+    from bridge.hotmart_club import (
+        HOTMART_ACCESS_CONTEXT_KEY,
+        AccessReading,
+        ClubStudent,
+        access_context_entry,
+    )
+
+    entry = _section(COMMON, "## Entrada")
+    assert f"Puede traer `{HOTMART_ACCESS_CONTEXT_KEY}`" in entry
+    reading = AccessReading(
+        email="persona@example.com",
+        student=ClubStudent("ACTIVE", "BUYER", None, None, 0),
+        club_read=True,
+        club_error=None,
+        approved_purchase=True,
+        sales_error=None,
+    )
+    sent = access_context_entry(reading)
+    assert sent is not None
+    for key in sent:
+        assert f"`{key}`" in entry, key
+    assert "`hotmart_access` dice que nunca entró" in CUSTOMER
