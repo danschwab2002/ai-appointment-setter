@@ -12,6 +12,10 @@ Cada tag `vX.Y.Z` publica tres imágenes en GHCR con ese tag: `ghcr.io/danschwab
 
 Lo que ya está en `main` y todavía no tiene versión. El número se elige al publicar.
 
+## [1.54.0] - 2026-12-12
+
+Una menor sobre la 1.53.0, con dos PR (#582 y #583) y sin migraciones. **El agente sabe lo que dice Hotmart antes de derivar un «no puedo entrar»** (G1-10b, #583), apagado por defecto detrás de `HOTMART_CLUB_READ_ENABLED`, y **el acceso va primero por el paso a paso** en el SOUL común. Además, las pruebas pendientes del medio del encabezado (G1-17, #582) y un arreglo en «Mandar a Meta». Es la última versión con funcionalidad nueva antes de los lanzamientos de enero: a partir de acá, solo arreglos.
+
 ### Agregado (apagado por defecto)
 
 - **Antes de derivar un «no puedo entrar», el agente sabe lo que dice Hotmart (G1-10b).** Flag nuevo `HOTMART_CLUB_READ_ENABLED` (portable; exige el manifiesto, `HOTMART_CLUB_SUBDOMAIN`, variable nueva con el subdominio del Club de la aliada, y `HOTMART_API_CREDENTIALS_FILE`, el archivo del cupón y del catálogo). Cuando el mensaje habla del acceso, el bridge busca el correo del contacto en la base (el agente nunca lo pide, D7) y lee en Hotmart, solo con `GET`, si tiene usuario en el Club y en qué estado, si entró alguna vez y si tiene una compra aprobada con ese correo (`/club/api/v1/users` y `/payments/api/v1/sales/history`). Lo deja en la entrada del agente (`hotmart_access`, con el correo enmascarado) y, si la conversación deriva en las 6 h siguientes, en una nota privada para el equipo con el correo entero, lo que necesita para reenviar desde el panel. Sin correo en la base o si Hotmart no contesta, el agente sigue como hoy y la nota lo dice. Contrato: [hotmart-club-read-v1](docs/contracts/hotmart-club-read-v1.md) 0.1.0. **Sin captura real:** los fixtures son los ejemplos de la documentación de Hotmart; falta capturar con una alumna real y confirmar que las credenciales de la instancia leen el Club.
@@ -19,6 +23,16 @@ Lo que ya está en `main` y todavía no tiene versión. El número se elige al p
 ### Cambiado
 
 - **SOUL común: el acceso va primero por el paso a paso (G1-10b).** «Es cliente» ya no deriva de entrada el acceso que no llega: da primero el paso a paso del bloque y deriva si ya lo probó y sigue sin entrar, no tiene ningún correo de Hotmart pasado el plazo de su medio, escribió mal el correo, el programa le aparece bloqueado, le falta uno del paquete o le cobraron dos veces, como dicen los conocimientos de ATT1 v17 y Maribel v11; sigue sin pedir el correo (D7). La política de derivación remite el acceso a «Es cliente», y la entrada describe `hotmart_access`. Para que entre bajo el corte de 20.000 caracteres se acortaron, sin cambiar la regla, tres párrafos. Quien actualiza: nada; el SOUL se instala como siempre.
+
+### Corregido
+
+- **«Mandar a Meta» con un medio que la base rechaza al publicar (#582).** Si la base levanta 22023 al publicar el medio (por ejemplo, la huella cambió entre la lectura y la publicación), la página ahora lo registra y lo muestra como `meta_media_not_ready`, en vez de un código crudo que salteaba el registro de la solicitud. Suma las pruebas pendientes de la capa del medio: la línea de `/ready`, el refresco de 60 s y el refresco al publicar.
+
+### Qué hace quien actualiza
+
+- **Sin migraciones.** Se sube el bridge; las tres imágenes salen igual que siempre.
+- **El SOUL común cambia** (el acceso por el paso a paso): se instala con la subida, como siempre. El profile del AE no cambia.
+- **Variables nuevas, que quedan ausentes:** `HOTMART_CLUB_READ_ENABLED` (vale `false`) y `HOTMART_CLUB_SUBDOMAIN` (vacía). Prenderlo exige además `HOTMART_API_CREDENTIALS_FILE` y el manifiesto.
 
 ## [1.53.0] - 2026-12-11
 
