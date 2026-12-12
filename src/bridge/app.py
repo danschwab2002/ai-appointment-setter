@@ -335,6 +335,18 @@ from bridge.supabase import (
     sck_carries_hermes_issuance,
 )
 from bridge.hotmart_api import HotmartApiClient, load_hotmart_api_credentials
+from bridge.hotmart_club import (
+    CLUB_READ_ENV as HOTMART_CLUB_READ_ENV,
+    CLUB_SUBDOMAIN_ENV as HOTMART_CLUB_SUBDOMAIN_ENV,
+    HOTMART_ACCESS_CONTEXT_KEY,
+    AccessReading,
+    HotmartClubReader,
+    access_context_entry,
+    access_note_body,
+    access_note_marker,
+    mentions_access,
+    normalize_email as normalize_hotmart_email,
+)
 from bridge.cart_discount import format_price
 from bridge.payment_slip_first_touch import (
     PaymentSlipFirstTouchConfig,
@@ -409,6 +421,10 @@ JOHANNA_ABANDONMENT_BODY_LIMIT_BYTES = 8 * 1024
 # Tope de FIRST_TOUCH_ACTIVE_CONVERSATION_GUARD_SECONDS: un dia. La ventana es
 # para no pisar una conversacion viva, no para callar a quien escribio ayer.
 FIRST_TOUCH_ACTIVE_CONVERSATION_GUARD_MAX_SECONDS = 86_400
+# G1-10b: cuanto vale la lectura de Hotmart de una conversacion, y cuantas se
+# guardan a la vez (la mas vieja sale primero).
+HOTMART_ACCESS_CACHE_SECONDS = 6 * 3600
+HOTMART_ACCESS_CACHE_MAX = 500
 PORTABLE_RUNTIME_BOOLEAN_CAPABILITIES = frozenset({
     # own-forms-v1: los formularios propios (pagina /f/<clave> y embed.js). Lo
     # de cada aliada son sus [[formularios_propios]]; por instancia, solo
@@ -627,6 +643,11 @@ PORTABLE_RUNTIME_BOOLEAN_CAPABILITIES = frozenset({
     # F-034, D8: al derivar, una nota privada con el ultimo link que recibio
     # la persona. El texto es del producto; por instancia, solo prenderlo.
     "handoff_link_note_enabled",
+    # G1-10b (bridge/hotmart_club.py): ante una pregunta de acceso, lo que dice
+    # Hotmart (Club y ventas) del mail del contacto, en la entrada del agente y
+    # en una nota al derivar. Lo de cada aliada es HOTMART_CLUB_SUBDOMAIN y el
+    # archivo de credenciales; por instancia, solo prenderlo.
+    "hotmart_club_read_enabled",
     # E-100: al comprar, el agente deja de atender y la persona pasa al team
     # de derivacion del manifiesto. El comportamiento es del producto; por
     # instancia, solo prenderlo.
@@ -1454,6 +1475,14 @@ class Settings:
     # privada con el ultimo link que le mandamos a la persona (y su cupon, si
     # vino del carrito). Apagado, la derivacion queda como hasta ahora.
     handoff_link_note_enabled: bool = False
+    # G1-10b (bridge/hotmart_club.py, contrato hotmart-club-read-v1): cuando
+    # el mensaje habla del acceso, el bridge lee en Hotmart, con el mail que el
+    # contacto ya tiene en la base, si es alumna del Club, si entro alguna vez y
+    # si tiene una compra aprobada; lo deja en la entrada del agente
+    # (``hotmart_access``) y, si deriva, en una nota privada. Apagado, ni se
+    # abre el archivo de credenciales.
+    hotmart_club_read_enabled: bool = False
+    hotmart_club_subdomain: str | None = None
     # E-100 (Dan, 25/10): la replica de «Ventas maribel» de GHL. Con la compra
     # aprobada, la conversacion del comprador queda pausada para el agente,
     # asignada al team y con una nota privada. Apagado, la compra hace lo de
@@ -2495,6 +2524,12 @@ class Settings:
         handoff_link_note_enabled = (
             os.getenv("HANDOFF_LINK_NOTE_ENABLED", "false").lower() == "true"
         )
+        hotmart_club_read_enabled = (
+            os.getenv(HOTMART_CLUB_READ_ENV, "false").strip().lower() == "true"
+        )
+        hotmart_club_subdomain = (
+            os.getenv(HOTMART_CLUB_SUBDOMAIN_ENV, "").strip() or None
+        )
         purchase_agent_pause_enabled = (
             os.getenv("PURCHASE_AGENT_PAUSE_ENABLED", "false").lower() == "true"
         )
@@ -3115,6 +3150,8 @@ class Settings:
             safety_handoff_reply_enabled=safety_handoff_reply_enabled,
             safety_handoff_help_line=safety_handoff_help_line,
             handoff_link_note_enabled=handoff_link_note_enabled,
+            hotmart_club_read_enabled=hotmart_club_read_enabled,
+            hotmart_club_subdomain=hotmart_club_subdomain,
             purchase_agent_pause_enabled=purchase_agent_pause_enabled,
             purchase_agent_pause_after_native_welcome_enabled=(
                 purchase_agent_pause_after_native_welcome_enabled
@@ -5837,6 +5874,7 @@ def create_app(
     meta_templates_client: MetaTemplatesClient | None = None,
     meta_template_status_store: TemplateStatusStore | None = None,
     meta_enforcement_transport: httpx.AsyncBaseTransport | None = None,
+    hotmart_club_reader: HotmartClubReader | None = None,
 ) -> FastAPI:
     configure_bridge_event_log()  # los info revisados, al log (E-084)
     # G1-06 E3 (instance-offer-additions-v1): con AGENT_OFFER_ADDITIONS_ENABLED,
@@ -7522,6 +7560,22 @@ def create_app(
         raise ValueError(
             "HANDOFF_LINK_NOTE_ENABLED requires HUMAN_HANDOFF_ADMISSION_ENABLED"
         )
+    if settings.hotmart_club_read_enabled:
+        # G1-10b: el mail sale del contacto de la base y el subdominio es del
+        # Club de la aliada. Sin alguno de los dos el flag no haria nada, y un
+        # flag prendido que no hace nada no se nota.
+        if settings.instance_manifest is None:
+            raise ValueError(
+                "HOTMART_CLUB_READ_ENABLED requires INSTANCE_MANIFEST_PATH"
+            )
+        if not settings.hotmart_club_subdomain:
+            raise ValueError(
+                "HOTMART_CLUB_READ_ENABLED requires HOTMART_CLUB_SUBDOMAIN"
+            )
+        if settings.hotmart_api_credentials_file is None:
+            raise ValueError(
+                "HOTMART_CLUB_READ_ENABLED requires HOTMART_API_CREDENTIALS_FILE"
+            )
     if settings.purchase_agent_pause_enabled and (
         settings.instance_manifest is None
         or not settings.worker_enabled
@@ -7816,6 +7870,33 @@ def create_app(
             hotmart=HotmartApiClient(credentials=hotmart_api_credentials),
             code_prefix=settings.recovery_coupon_code_prefix,
         )
+    # G1-10b (bridge/hotmart_club.py): el lector del Club y de las ventas. Las
+    # validaciones de arranque ya exigieron el subdominio y las credenciales;
+    # un subdominio con otra forma no arranca (hotmart_club_subdomain_invalid).
+    # Un lector inyectado (las pruebas) solo cuenta con el flag prendido.
+    if not settings.hotmart_club_read_enabled:
+        hotmart_club_reader = None
+    elif hotmart_club_reader is None:
+        assert settings.hotmart_club_subdomain is not None
+        assert settings.hotmart_api_credentials_file is not None
+        hotmart_club_reader = HotmartClubReader(
+            HotmartApiClient(
+                credentials=load_hotmart_api_credentials(
+                    settings.hotmart_api_credentials_file
+                )
+            ),
+            subdomain=settings.hotmart_club_subdomain,
+            product_ids=tuple(
+                route.config.hotmart_product_id for route in commercial_ally_routes
+            ),
+        )
+    # Lo leido por conversacion: (hora, lectura). Una lectura ``None`` es «el
+    # contacto no tiene correo en la base». Vale HOTMART_ACCESS_CACHE_SECONDS:
+    # cubre el tramo de la conversacion sobre el acceso (el segundo mensaje,
+    # «ya probe y nada», no repite la palabra) y la nota si se deriva despues.
+    # Vive en memoria: un reinicio la vacia y el proximo mensaje sobre el
+    # acceso lee de nuevo.
+    hotmart_access_readings: dict[int, tuple[float, AccessReading | None]] = {}
     if settings.worker_enabled and shared_supabase is None:
         raise ValueError("Supabase is required when RESOLUTION_WORKER_ENABLED=true")
     if (
@@ -8879,6 +8960,85 @@ def create_app(
         if failure_product is not None:
             context["product"] = failure_product
         return context
+
+    def _cached_hotmart_access(
+        conversation_id: int,
+    ) -> tuple[bool, AccessReading | None]:
+        """(hay lectura vigente, la lectura). La vencida se borra."""
+        cached = hotmart_access_readings.get(conversation_id)
+        if cached is None:
+            return False, None
+        read_at, reading = cached
+        if time.monotonic() - read_at > HOTMART_ACCESS_CACHE_SECONDS:
+            hotmart_access_readings.pop(conversation_id, None)
+            return False, None
+        return True, reading
+
+    async def _hotmart_access_context(
+        *,
+        conversation_id: int,
+        wa_id: str | None,
+        text: object,
+    ) -> dict[str, object] | None:
+        """G1-10b: lo que dice Hotmart del acceso, para la entrada del agente.
+
+        Lee solo si el mensaje habla del acceso (``mentions_access``) o si la
+        conversacion ya tiene una lectura vigente. El correo es el del contacto
+        en la base, por el telefono del WhatsApp: el agente nunca lo pide (D7).
+        Toda falla deja al agente como hoy, sin la entrada.
+        """
+        if hotmart_club_reader is None:
+            return None
+        cached, reading = _cached_hotmart_access(conversation_id)
+        if cached:
+            return access_context_entry(reading) if reading is not None else None
+        if not mentions_access(text) or shared_supabase is None or not wa_id:
+            return None
+        forms = tuple(dict.fromkeys((wa_id, *equivalent_whatsapp_phones(wa_id))))
+        try:
+            contact = await shared_supabase.find_contact_by_phones(forms)
+        except SupabaseError as exc:
+            logger.warning(
+                "hotmart_access_contact_lookup_failed error=%s conversation=%s",
+                type(exc).__name__,
+                conversation_id,
+            )
+            return None
+        email = normalize_hotmart_email(contact.email if contact else None)
+        if email is None:
+            hotmart_access_readings[conversation_id] = (time.monotonic(), None)
+            logger.info(
+                "hotmart_access_read outcome=no_email conversation=%s",
+                conversation_id,
+            )
+            return None
+        try:
+            reading = await hotmart_club_reader.read(email)
+        except Exception as exc:  # noqa: BLE001 - el agente contesta como hoy
+            logger.warning(
+                "hotmart_access_read_failed error=%s conversation=%s",
+                type(exc).__name__,
+                conversation_id,
+            )
+            return None
+        if len(hotmart_access_readings) >= HOTMART_ACCESS_CACHE_MAX:
+            hotmart_access_readings.pop(next(iter(hotmart_access_readings)))
+        hotmart_access_readings[conversation_id] = (time.monotonic(), reading)
+        # El estado, nunca el correo.
+        logger.info(
+            "hotmart_access_read outcome=read club=%s status=%s entered=%s "
+            "approved=%s club_error=%s sales_error=%s conversation=%s",
+            "-" if reading.club_user is None else str(reading.club_user).lower(),
+            reading.student.status if reading.student else "-",
+            str(reading.student.ever_entered).lower() if reading.student else "-",
+            "-"
+            if reading.approved_purchase is None
+            else str(reading.approved_purchase).lower(),
+            reading.club_error or "-",
+            reading.sales_error or "-",
+            conversation_id,
+        )
+        return access_context_entry(reading)
 
     async def _customer_status_context(
         *,
@@ -10658,6 +10818,14 @@ def create_app(
                 )
                 if customer_status is not None:
                     context[CUSTOMER_STATUS_CONTEXT_KEY] = customer_status
+            if hotmart_club_reader is not None:
+                hotmart_access = await _hotmart_access_context(
+                    conversation_id=conversation_id,
+                    wa_id=person_wa_id,
+                    text=payload.get("content"),
+                )
+                if hotmart_access is not None:
+                    context[HOTMART_ACCESS_CONTEXT_KEY] = hotmart_access
             if segment_catalog is not None:
                 segment_entries = _segment_context(
                     segment_catalog,
@@ -10851,6 +11019,44 @@ def create_app(
                 "yes" if link.coupon_code is not None else "no",
             )
 
+        async def write_hotmart_access_note(handoff: object) -> None:
+            # G1-10b: si esta conversacion tiene una lectura de Hotmart vigente
+            # (hablo del acceso), el equipo recibe lo leido en una nota privada,
+            # una por derivacion. Nunca frena la derivacion: todo error va al
+            # log. Sin lectura (la derivacion no es del acceso), no hay nota.
+            handoff_request_id = getattr(handoff, "handoff_request_id", None)
+            if (
+                control_client is None
+                or settings.chatwoot_inbox_id is None
+                or not isinstance(conversation_id, int)
+                or isinstance(conversation_id, bool)
+                or not isinstance(handoff_request_id, str)
+            ):
+                logger.warning("hotmart_access_note_skipped reason=not_configured")
+                return
+            cached, reading = _cached_hotmart_access(conversation_id)
+            if not cached:
+                return
+            try:
+                await control_client.ensure_marked_private_note(
+                    conversation_id=conversation_id,
+                    expected_inbox_id=settings.chatwoot_inbox_id,
+                    note_body=access_note_body(reading, no_email=reading is None),
+                    idempotency_marker=access_note_marker(handoff_request_id),
+                )
+            except Exception as exc:  # noqa: BLE001 - la derivacion sigue
+                logger.warning(
+                    "hotmart_access_note_not_sent conversation=%s error_type=%s",
+                    conversation_id,
+                    type(exc).__name__,
+                )
+                return
+            logger.info(
+                "hotmart_access_note_sent conversation=%s email=%s",
+                conversation_id,
+                "no" if reading is None else "yes",
+            )
+
         # E-564 (price-guard-v1 §4): la nota para el equipo cuando el agente
         # pedia el link y la guarda no dejo salir la respuesta. Solo se arma
         # con AGENT_PRICE_GUARD_MODE=bloquea; None, no hay nota.
@@ -10969,6 +11175,8 @@ def create_app(
                 await write_handoff_link_note(handoff)
             if price_guard_link_note_body is not None:
                 await write_price_guard_link_note(handoff)
+            if hotmart_club_reader is not None:
+                await write_hotmart_access_note(handoff)
 
         if must_scan_canonical_history:
             assert context is not None
