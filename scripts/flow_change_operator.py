@@ -63,7 +63,11 @@ las que dicen su valor por defecto):
   como la ruta del agente. Sin el, como antes. Si esta y no se puede leer, no
   se valida. De la misma lectura sale ``flow_change_literal_variables`` (1.54.1,
   F4): con el texto fijo prendido en el bridge, el validador lo acepta en las
-  variables de un paso; un bridge que no la publica, apagado, como antes.
+  variables de un paso; un bridge que no la publica, apagado, como antes. Y
+  ``flow_change_keyword_rules`` (1.54.2): las claves de las reglas de palabra
+  clave que sirve el bridge, para que el validador mire ``keyword_rule_unknown``
+  como la ruta del AE y la pagina; un bridge que no la publica (sin
+  ``KEYWORD_RULES_ENABLED``, o anterior), sin mirarla, como antes.
 
 El SQL va siempre por la entrada estandar de ``psql -X``; los valores, en una
 tabla temporal cargada con ``COPY ... FROM STDIN``, nunca pegados en el texto
@@ -222,6 +226,8 @@ class Ops:
     _runtime: dict[str, Any] | None = None
     # F4 (1.54.1): FLOW_LITERAL_VARIABLES_ENABLED del bridge vivo, de la misma lectura de /ready.
     _literal_variables: bool = False
+    # 1.54.2: las claves de las reglas de palabra clave que sirve el bridge vivo; None, no se miran.
+    _keyword_rules: list[str] | None = None
 
     # -- salida ------------------------------------------------------------
     def say(self, line: str = "") -> None:
@@ -410,12 +416,18 @@ class Ops:
             raw = ready.get("flow_change_runtime")
             runtime = json.loads(raw) if isinstance(raw, str) else None
             literal = ready.get("flow_change_literal_variables")
-        except (IndexError, ValueError, AttributeError):
-            runtime = literal = None
+            raw_keywords = ready.get("flow_change_keyword_rules")
+            keywords = None if raw_keywords is None else json.loads(raw_keywords)
+        except (IndexError, ValueError, AttributeError, TypeError):
+            runtime = literal = keywords = None
+            raw_keywords = "ilegible"
         # F4 (1.54.1): solo "true" lo prende; sin la clave (un bridge anterior o el flag apagado), apagado.
-        if result.returncode or not _runtime_ok(runtime) or literal not in (None, "true"):
+        # 1.54.2: sin la clave de las reglas, no se miran; con ella, tiene que ser una lista de claves.
+        if result.returncode or not _runtime_ok(runtime) or literal not in (None, "true") \
+                or (raw_keywords is not None and not _keyword_rules_ok(keywords)):
             raise Refused("no se pudo leer lo que ejecuta el bridge (flow_change_runtime de /ready): no se valida")
         self._literal_variables = literal == "true"
+        self._keyword_rules = None if keywords is None else sorted(keywords)
         self._runtime = runtime
         return runtime
 
@@ -424,7 +436,9 @@ class Ops:
         runtime = self.read_runtime()
         if runtime is not None:
             world = {**world, "instance": {**world["instance"], "runtime": runtime,
-                                           **({"literal_variables": True} if self._literal_variables else {})}}
+                                           **({"literal_variables": True} if self._literal_variables else {}),
+                                           **({"keyword_rules": self._keyword_rules}
+                                              if self._keyword_rules is not None else {})}}
         payload = {**world, **self.read_engine_inputs(proposal["items"], world.get("store")), "catalog": catalog, "proposal": {
             key: proposal[key] for key in ("id", "revision", "items", "draft_base", "purpose", "requested_by_kind")}}
         _, out = self.module("validar", payload)
@@ -553,12 +567,14 @@ SQL_AUDIENCE_REACH = f"""select public.read_flow_audience_reach_v1({INSTANCE_SQL
 ENGINE_PAGES_MAX = 10
 
 # E-668: lo que ejecuta el bridge, leido desde adentro de su contenedor. Solo sale flow_change_runtime de /ready,
-# y (1.54.1, F4) flow_change_literal_variables, que el bridge publica solo con el texto fijo prendido.
+# y (1.54.1, F4) flow_change_literal_variables, que el bridge publica solo con el texto fijo prendido, y (1.54.2)
+# flow_change_keyword_rules, las claves de las reglas servidas, solo con KEYWORD_RULES_ENABLED.
 RUNTIME_PROBE = (
     "import json,sys,urllib.request\n"
     "b=json.loads(urllib.request.urlopen('http://127.0.0.1:8000/ready',timeout=10).read())\n"
     "sys.stdout.write(json.dumps({'flow_change_runtime':b.get('flow_change_runtime'),"
-    "'flow_change_literal_variables':b.get('flow_change_literal_variables')})+'\\n')\n"
+    "'flow_change_literal_variables':b.get('flow_change_literal_variables'),"
+    "'flow_change_keyword_rules':b.get('flow_change_keyword_rules')})+'\\n')\n"
 )
 # InstanceRuntime.to_json y NativeRuntime.to_json del bridge: los flags y el producto principal.
 _RUNTIME_FLAGS = ("engine_enabled", "native_intent_enabled", "native_silence_sweeper", "cart_touches",
@@ -569,6 +585,16 @@ _RUNTIME_FLAGS = ("engine_enabled", "native_intent_enabled", "native_silence_swe
 # T6 (20261128400000): y el recordatorio antes del evento, igual.
 _OPTIONAL_RUNTIME_FLAGS = ("native_keyword_enabled", "native_registration_enabled",
                            "native_registration_reminder_enabled")
+
+
+# La forma de la clave de una regla de palabra clave (flow_definition._KEYWORD_RULE_KEY, Z2 3.9).
+_KEYWORD_RULE_KEY = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+
+
+def _keyword_rules_ok(keys: object) -> bool:
+    """1.54.2: ``flow_change_keyword_rules`` de /ready, una lista (puede ser vacia) de claves sin repetir."""
+    return isinstance(keys, list) and all(isinstance(key, str) and _KEYWORD_RULE_KEY.fullmatch(key) for key in keys) \
+        and len(set(keys)) == len(keys)
 
 
 def _runtime_ok(runtime: object) -> bool:

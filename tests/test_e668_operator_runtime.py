@@ -37,11 +37,13 @@ class BridgeDocker(FakeDocker):
     """El VPS con el bridge vivo: ``docker exec <bridge> python -c <sonda>`` contesta su /ready recortado."""
 
     def __init__(self, runtime: object = RUNTIME, *, exit_code: int = 0, literal: object = None,
-                 **kwargs: object) -> None:
+                 keywords: object = None, **kwargs: object) -> None:
         super().__init__(**kwargs)  # type: ignore[arg-type]
         self.runtime = runtime
         # 1.54.1 (F4): flow_change_literal_variables de /ready; None, un bridge que no la publica.
         self.literal = literal
+        # 1.54.2: flow_change_keyword_rules de /ready; None, un bridge que no la publica.
+        self.keywords = keywords
 
         self.exit_code = exit_code
 
@@ -50,7 +52,8 @@ class BridgeDocker(FakeDocker):
         if argv[:1] == ["exec"] and "python" in argv:
             self.calls.append((argv, stdin))
             raw = self.runtime if isinstance(self.runtime, str) or self.runtime is None else json.dumps(self.runtime)
-            ready = {"flow_change_runtime": raw, "flow_change_literal_variables": self.literal}
+            ready = {"flow_change_runtime": raw, "flow_change_literal_variables": self.literal,
+                     "flow_change_keyword_rules": self.keywords}
             return subprocess.CompletedProcess(argv, self.exit_code, json.dumps(ready) + "\n", "")
         return super().run(argv, stdin)
 
@@ -167,3 +170,63 @@ def test_the_bridge_publishes_the_literal_flag_in_ready_only_when_on(tmp_path: P
     on = _ready(_app(tmp_path, _ReadyAuthority(), flow_literal_variables_enabled=True)).json()
     assert on["flow_change_literal_variables"] == "true"
     assert on["flow_change_runtime"] == off["flow_change_runtime"]
+
+
+# -- 1.54.2: las reglas de palabra clave servidas, de la misma lectura ---------------
+# El defecto (el mismo tipo que el F4 de la 1.54.1): la ruta del AE al proponer y la pagina al publicar validan con
+# las claves de las reglas que sirve el bridge (keyword_rule_unknown); el operador validaba y publicaba sin ellas,
+# y un flujo con dispara.palabra_clave de una regla bajada pasaba.
+
+
+def test_with_the_keyword_rules_in_ready_the_validator_gets_them() -> None:
+    docker = BridgeDocker(keywords='["soporte","alumnos"]')
+    ops = _ops(docker, CONTENEDOR_BRIDGE="maribel_appointment-bridge")
+    ops.validate(_PROPOSAL, ops.read_world(), None)
+    [payload] = _module_payloads(docker)
+    assert payload["instance"]["keyword_rules"] == ["alumnos", "soporte"]
+    assert instance_from_input(payload["instance"]).keyword_rules == frozenset({"alumnos", "soporte"})
+    [(argv, _)] = [(argv, stdin) for argv, stdin in docker.calls if argv[:1] == ["exec"] and "python" in argv]
+    assert "flow_change_keyword_rules" in argv[5]
+
+
+def test_no_rule_served_is_an_empty_list_and_every_keyword_flow_is_unknown() -> None:
+    docker = BridgeDocker(keywords="[]")
+    ops = _ops(docker, CONTENEDOR_BRIDGE="maribel_appointment-bridge")
+    ops.validate(_PROPOSAL, ops.read_world(), None)
+    [payload] = _module_payloads(docker)
+    assert payload["instance"]["keyword_rules"] == []
+    assert instance_from_input(payload["instance"]).keyword_rules == frozenset()
+
+
+def test_a_bridge_without_the_keyword_key_validates_without_looking_as_before() -> None:
+    docker = BridgeDocker()
+    ops = _ops(docker, CONTENEDOR_BRIDGE="maribel_appointment-bridge")
+    ops.validate(_PROPOSAL, ops.read_world(), None)
+    [payload] = _module_payloads(docker)
+    assert "keyword_rules" not in payload["instance"]
+    assert instance_from_input(payload["instance"]).keyword_rules is None
+
+
+@pytest.mark.parametrize("keywords", ["no es json", '"soporte"', '{"soporte": 1}', '["Soporte"]',
+                                      '["soporte","soporte"]', '["-x"]', "[1]", ["soporte"], True])
+def test_a_keyword_key_that_does_not_read_refuses_to_validate(keywords: object) -> None:
+    ops = _ops(BridgeDocker(keywords=keywords), CONTENEDOR_BRIDGE="maribel_appointment-bridge")
+    with pytest.raises(operator_script.Refused, match="flow_change_runtime"):
+        ops.read_runtime()
+
+
+def test_the_bridge_publishes_its_served_keyword_rules_in_ready_only_when_on(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import bridge.app as bridge_app
+
+    off = _ready(_app(tmp_path, _ReadyAuthority())).json()
+    assert "flow_change_keyword_rules" not in off
+    # Con KEYWORD_RULES_ENABLED, las claves que sirve KeywordRules ahora (_served_keyword_rule_keys); levantarlo
+    # pide el macro de Chatwoot y la base, que no cambian lo que se prueba: que llegan a /ready ordenadas.
+    served = {"soporte", "alumnos"}
+    monkeypatch.setattr(bridge_app, "_served_keyword_rule_keys", lambda live: lambda: frozenset(served))
+    on = _ready(_app(tmp_path, _ReadyAuthority())).json()
+    assert on["flow_change_keyword_rules"] == '["alumnos","soporte"]'
+    assert on["flow_change_runtime"] == off["flow_change_runtime"]
+    # Lo que lee el operador: la misma forma que acepta su sonda.
+    assert operator_script._keyword_rules_ok(json.loads(on["flow_change_keyword_rules"]))  # noqa: SLF001

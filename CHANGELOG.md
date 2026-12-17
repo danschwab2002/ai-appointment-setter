@@ -12,6 +12,20 @@ Cada tag `vX.Y.Z` publica tres imágenes en GHCR con ese tag: `ghcr.io/danschwab
 
 Lo que ya está en `main` y todavía no tiene versión. El número se elige al publicar.
 
+## [1.54.2] - sin publicar
+
+Un parche sobre la 1.54.1, sin migraciones, flags ni variables nuevas. **La validación de una propuesta mira la regla de palabra clave** como ya lo hacían el borrador y la página de aprobación.
+
+### Arreglado
+
+- **`POST /flow-changes/{id}/validate` mira `keyword_rule_unknown`.** Con `KEYWORD_RULES_ENABLED` prendido, el borrador (`POST /flow-changes`) y la página de aprobación validan con las claves de las reglas de palabra clave que sirve el bridge, pero la ruta de validación armaba la instancia del validador sin `keyword_rules`, y el validador la tomaba como «no se sabe»: un flujo con `dispara.palabra_clave` de una regla que se bajó entre el borrador y la validación quedaba `validada`, y recién la página lo frenaba al publicar. Ahora la ruta pasa las claves servidas en ese momento, como la página. Con el flag apagado, no cambia nada.
+- **El comando del operador valida y publica con las mismas reglas que el bridge.** Con `KEYWORD_RULES_ENABLED` prendido, `/ready` publica `flow_change_keyword_rules` (la lista JSON de las claves servidas, sin el texto de las reglas) junto a `flow_change_runtime`; con el flag apagado, `/ready` no cambia. `scripts/flow_change_operator.py`, con `CONTENEDOR_BRIDGE`, la lee en la misma sonda y se la pasa al validador; una clave que no tenga la forma de una lista de claves frena la validación, como un `flow_change_runtime` ilegible. Un bridge que no la publica se valida sin mirar las reglas, como antes.
+- **`mover` no cambia (revisado).** La revalidación de mover una ruta a `motor` (`bridge.flow_route_revalidation`) sigue sin `literal_variables`: el motor al que se mueve una ruta del legado (las capacidades v1) no manda un texto fijo, así que una versión activa con `{"texto": …}` se bloquea con `engine_not_supported:variable_texto` con el flag prendido o apagado, y un flujo nativo no pasa por `mover`. Queda fijado con una prueba.
+
+### Qué hace quien actualiza
+
+- **Nada.** Sin migraciones, sin flags y sin variables: alcanza con pasar el bridge a la imagen `v1.54.2`. El operador del almacén (`operador-de-flujos.sh`) mira las reglas con el `scripts/flow_change_operator.py` de la 1.54.2 y un bridge 1.54.2 con `KEYWORD_RULES_ENABLED`; con un script o un bridge anteriores valida como hoy, sin mirarlas.
+
 ## [1.54.1] - sin publicar
 
 Un parche sobre la 1.54.0, sin migraciones, flags ni variables nuevas. **Un paso con texto fijo se puede validar** con `FLOW_LITERAL_VARIABLES_ENABLED` prendido.
