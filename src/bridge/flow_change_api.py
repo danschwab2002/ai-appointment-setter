@@ -753,6 +753,9 @@ def register_flow_change_routes(app: FastAPI, *, token: str, store: FlowChangeSt
                                     if view.template_videos else {}),
                                  **({"template_media_formats": sorted(view.template_media_formats)}
                                     if view.template_media_formats else {}),
+                                 # F4 (1.54.1): sin la clave, instance_from_input la deja apagada y el
+                                 # texto fijo que paso el borrador se bloquea aca como invalid_value.
+                                 **({"literal_variables": True} if view.literal_variables else {}),
                                  "segment_labels": [{"etiqueta": label, "estado": state}
                                                     for label, state in view.segment_labels]},
                     "store": snapshot,

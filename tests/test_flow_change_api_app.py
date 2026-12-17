@@ -670,3 +670,59 @@ def test_create_app_passes_the_runtime_of_its_flags_to_the_routes(monkeypatch: p
     settings = _settings()
     create_app(settings, supabase_client=SharedSupabaseSpy(), chatwoot_client=FakeChatwoot())  # type: ignore[arg-type]
     assert seen["runtime"] == instance_runtime_from(settings, native_silence_sweeper=False)
+
+
+# ------------------------------------------------ F4: el texto fijo al validar (1.54.1)
+# El defecto (Vanessa, 2026-12-17): con FLOW_LITERAL_VARIABLES_ENABLED prendido, un paso con
+# ``{"texto": …}`` en las variables pasaba el borrador (POST /flow-changes) y la validacion lo bloqueaba con
+# invalid_value («Esta cuenta todavia no acepta un texto fijo…»): validate_change armaba la instancia del
+# validador sin ``literal_variables``, y instance_from_input la dejaba apagada. La pagina ya la pasaba al
+# revalidar. La forma del paso es la de la propuesta de Vanessa: nombre, producto y un texto fijo; aca sobre el
+# carrito de ATT1 (dos marcadores en la plantilla del catalogo capturado), el segundo como texto fijo. El texto
+# es de ficcion.
+
+_LITERAL = {"texto": "con el acceso empezas hoy mismo, a tu ritmo y con el acompanamiento del equipo"}
+
+
+def _cart_literal_body() -> dict:
+    item = _cart_wait_item()
+    item["definicion"]["pasos"][1]["variables"] = ["nombre", _LITERAL]
+    return _propose_body(items=[item], purpose="que el carrito diga un texto fijo en el segundo marcador")
+
+
+def _image(monkeypatch: pytest.MonkeyPatch) -> None:
+    # La identidad del validador sale de la imagen (el Dockerfile pone SETTER_VERSION y GIT_SHA).
+    monkeypatch.setenv("SETTER_VERSION", "1.54.0")
+    monkeypatch.setenv("GIT_SHA", "54a8170c11932f8edf889362db3fc42612d07414")
+
+
+def _validate_codes(client: TestClient, proposal_id: str) -> list[tuple[str, str]]:
+    response = client.post(f"{PREFIX}/flow-changes/{proposal_id}/validate", headers=AUTH,
+                           json={"revision": 1, "requested_by": SLACK})
+    assert response.status_code == 200, response.text
+    return [(block["code"], block["path"]) for block in response.json()["data"]["blocks"]]
+
+
+def test_with_the_literal_flag_a_proposal_with_a_fixed_text_validates_without_blocks(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    _image(monkeypatch)
+    client, emulator = _client(flow_literal_variables_enabled=True)
+    response = client.post(f"{PREFIX}/flow-changes", headers=AUTH, json=_cart_literal_body())
+    assert response.status_code == 201, response.text
+    proposal_id = response.json()["data"]["proposal_id"]
+    assert _validate_codes(client, proposal_id) == []
+    assert emulator.proposals[proposal_id]["status"] == "validada"
+
+
+def test_without_the_literal_flag_the_fixed_text_is_still_invalid_value_at_validate(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    _image(monkeypatch)
+    # El borrador se guarda con el flag prendido; el mismo almacen, leido por un bridge con el flag apagado, lo
+    # bloquea al validar como hasta hoy.
+    on, emulator = _client(flow_literal_variables_enabled=True)
+    response = on.post(f"{PREFIX}/flow-changes", headers=AUTH, json=_cart_literal_body())
+    assert response.status_code == 201, response.text
+    proposal_id = response.json()["data"]["proposal_id"]
+    off, _ = _client(emulator)
+    assert ("invalid_value", "/0/definicion/pasos/1/variables/1") in _validate_codes(off, proposal_id)
+    assert emulator.proposals[proposal_id]["status"] == "borrador"

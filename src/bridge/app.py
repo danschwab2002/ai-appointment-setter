@@ -14369,6 +14369,14 @@ def create_app(
                     sort_keys=True,
                     separators=(",", ":"),
                 ),
+                # F4 (1.54.1): el texto fijo en las variables de un paso, para
+                # que el operador valide como la ruta del AE y la pagina. Solo
+                # prendido: con el flag apagado, /ready no cambia.
+                **(
+                    {"flow_change_literal_variables": "true"}
+                    if settings.flow_literal_variables_enabled
+                    else {}
+                ),
             }
         return {
             "status": "ready",

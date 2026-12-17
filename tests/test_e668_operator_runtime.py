@@ -36,9 +36,12 @@ RUNTIME = FIXTURE["runtime"]
 class BridgeDocker(FakeDocker):
     """El VPS con el bridge vivo: ``docker exec <bridge> python -c <sonda>`` contesta su /ready recortado."""
 
-    def __init__(self, runtime: object = RUNTIME, *, exit_code: int = 0, **kwargs: object) -> None:
+    def __init__(self, runtime: object = RUNTIME, *, exit_code: int = 0, literal: object = None,
+                 **kwargs: object) -> None:
         super().__init__(**kwargs)  # type: ignore[arg-type]
         self.runtime = runtime
+        # 1.54.1 (F4): flow_change_literal_variables de /ready; None, un bridge que no la publica.
+        self.literal = literal
 
         self.exit_code = exit_code
 
@@ -47,7 +50,8 @@ class BridgeDocker(FakeDocker):
         if argv[:1] == ["exec"] and "python" in argv:
             self.calls.append((argv, stdin))
             raw = self.runtime if isinstance(self.runtime, str) or self.runtime is None else json.dumps(self.runtime)
-            return subprocess.CompletedProcess(argv, self.exit_code, json.dumps({"flow_change_runtime": raw}) + "\n", "")
+            ready = {"flow_change_runtime": raw, "flow_change_literal_variables": self.literal}
+            return subprocess.CompletedProcess(argv, self.exit_code, json.dumps(ready) + "\n", "")
         return super().run(argv, stdin)
 
 
@@ -123,3 +127,43 @@ def test_the_bridge_publishes_its_runtime_in_ready(tmp_path: Path) -> None:
     assert published == expected.to_json()
     # Lo que lee el operador: la misma forma que acepta su validacion.
     assert operator_script._runtime_ok(published)  # noqa: SLF001
+
+
+# -- 1.54.1 (F4): el texto fijo, de la misma lectura ---------------------------------
+
+_PROPOSAL = {"id": "x", "revision": 1, "items": [], "draft_base": {}, "purpose": "p", "requested_by_kind": "operador"}
+
+
+def test_with_the_literal_flag_in_ready_the_validator_accepts_a_fixed_text() -> None:
+    docker = BridgeDocker(literal="true")
+    ops = _ops(docker, CONTENEDOR_BRIDGE="maribel_appointment-bridge")
+    ops.validate(_PROPOSAL, ops.read_world(), None)
+    [payload] = _module_payloads(docker)
+    assert payload["instance"]["literal_variables"] is True
+    assert instance_from_input(payload["instance"]).literal_variables is True
+    [(argv, _)] = [(argv, stdin) for argv, stdin in docker.calls if argv[:1] == ["exec"] and "python" in argv]
+    assert "flow_change_literal_variables" in argv[5]
+
+
+def test_a_bridge_without_the_literal_key_validates_as_before() -> None:
+    docker = BridgeDocker()
+    ops = _ops(docker, CONTENEDOR_BRIDGE="maribel_appointment-bridge")
+    ops.validate(_PROPOSAL, ops.read_world(), None)
+    [payload] = _module_payloads(docker)
+    assert "literal_variables" not in payload["instance"]
+    assert instance_from_input(payload["instance"]).literal_variables is False
+
+
+@pytest.mark.parametrize("literal", ["false", True, "si", 1])
+def test_a_literal_key_that_does_not_read_refuses_to_validate(literal: object) -> None:
+    ops = _ops(BridgeDocker(literal=literal), CONTENEDOR_BRIDGE="maribel_appointment-bridge")
+    with pytest.raises(operator_script.Refused, match="flow_change_runtime"):
+        ops.read_runtime()
+
+
+def test_the_bridge_publishes_the_literal_flag_in_ready_only_when_on(tmp_path: Path) -> None:
+    off = _ready(_app(tmp_path, _ReadyAuthority())).json()
+    assert "flow_change_literal_variables" not in off
+    on = _ready(_app(tmp_path, _ReadyAuthority(), flow_literal_variables_enabled=True)).json()
+    assert on["flow_change_literal_variables"] == "true"
+    assert on["flow_change_runtime"] == off["flow_change_runtime"]

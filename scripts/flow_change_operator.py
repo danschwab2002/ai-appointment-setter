@@ -61,7 +61,9 @@ las que dicen su valor por defecto):
   (``flow_change_runtime`` de su ``/ready``, leido desde adentro: solo flags y
   el producto principal) y valida un flujo de audiencia o de varios toques
   como la ruta del agente. Sin el, como antes. Si esta y no se puede leer, no
-  se valida.
+  se valida. De la misma lectura sale ``flow_change_literal_variables`` (1.54.1,
+  F4): con el texto fijo prendido en el bridge, el validador lo acepta en las
+  variables de un paso; un bridge que no la publica, apagado, como antes.
 
 El SQL va siempre por la entrada estandar de ``psql -X``; los valores, en una
 tabla temporal cargada con ``COPY ... FROM STDIN``, nunca pegados en el texto
@@ -218,6 +220,8 @@ class Ops:
     code: Callable[[], str] = lambda: secrets.token_hex(3)
     _containers: dict[str, str] = field(default_factory=dict)
     _runtime: dict[str, Any] | None = None
+    # F4 (1.54.1): FLOW_LITERAL_VARIABLES_ENABLED del bridge vivo, de la misma lectura de /ready.
+    _literal_variables: bool = False
 
     # -- salida ------------------------------------------------------------
     def say(self, line: str = "") -> None:
@@ -402,12 +406,16 @@ class Ops:
         result = self.docker.run(["exec", "-i", self.container(self.config.bridge_filter), "python", "-c",
                                   RUNTIME_PROBE])
         try:
-            raw = json.loads(result.stdout.strip().splitlines()[-1]).get("flow_change_runtime")
+            ready = json.loads(result.stdout.strip().splitlines()[-1])
+            raw = ready.get("flow_change_runtime")
             runtime = json.loads(raw) if isinstance(raw, str) else None
+            literal = ready.get("flow_change_literal_variables")
         except (IndexError, ValueError, AttributeError):
-            runtime = None
-        if result.returncode or not _runtime_ok(runtime):
+            runtime = literal = None
+        # F4 (1.54.1): solo "true" lo prende; sin la clave (un bridge anterior o el flag apagado), apagado.
+        if result.returncode or not _runtime_ok(runtime) or literal not in (None, "true"):
             raise Refused("no se pudo leer lo que ejecuta el bridge (flow_change_runtime de /ready): no se valida")
+        self._literal_variables = literal == "true"
         self._runtime = runtime
         return runtime
 
@@ -415,7 +423,8 @@ class Ops:
                  catalog: Mapping[str, Any] | None) -> dict[str, Any]:
         runtime = self.read_runtime()
         if runtime is not None:
-            world = {**world, "instance": {**world["instance"], "runtime": runtime}}
+            world = {**world, "instance": {**world["instance"], "runtime": runtime,
+                                           **({"literal_variables": True} if self._literal_variables else {})}}
         payload = {**world, **self.read_engine_inputs(proposal["items"], world.get("store")), "catalog": catalog, "proposal": {
             key: proposal[key] for key in ("id", "revision", "items", "draft_base", "purpose", "requested_by_kind")}}
         _, out = self.module("validar", payload)
@@ -543,11 +552,13 @@ SQL_AUDIENCE_REACH = f"""select public.read_flow_audience_reach_v1({INSTANCE_SQL
     {_arg('flow')}::uuid, {_arg('version')}::integer)::text;"""
 ENGINE_PAGES_MAX = 10
 
-# E-668: lo que ejecuta el bridge, leido desde adentro de su contenedor. Solo sale flow_change_runtime de /ready.
+# E-668: lo que ejecuta el bridge, leido desde adentro de su contenedor. Solo sale flow_change_runtime de /ready,
+# y (1.54.1, F4) flow_change_literal_variables, que el bridge publica solo con el texto fijo prendido.
 RUNTIME_PROBE = (
     "import json,sys,urllib.request\n"
     "b=json.loads(urllib.request.urlopen('http://127.0.0.1:8000/ready',timeout=10).read())\n"
-    "sys.stdout.write(json.dumps({'flow_change_runtime':b.get('flow_change_runtime')})+'\\n')\n"
+    "sys.stdout.write(json.dumps({'flow_change_runtime':b.get('flow_change_runtime'),"
+    "'flow_change_literal_variables':b.get('flow_change_literal_variables')})+'\\n')\n"
 )
 # InstanceRuntime.to_json y NativeRuntime.to_json del bridge: los flags y el producto principal.
 _RUNTIME_FLAGS = ("engine_enabled", "native_intent_enabled", "native_silence_sweeper", "cart_touches",
