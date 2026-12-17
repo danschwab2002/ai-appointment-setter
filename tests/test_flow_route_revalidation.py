@@ -118,3 +118,23 @@ def test_what_only_the_engine_refuses_goes_into_the_blocks(monkeypatch) -> None:
     assert code == module.EXIT_BLOCKED
     assert out["revalidation"]["blocks"] == ["engine_not_supported:prueba"]
     assert out["blocks_detail"] == [{"code": "engine_not_supported:prueba", "path": "", "rule": 14}]
+
+
+def test_a_fixed_text_blocks_the_move_to_the_engine_with_or_without_the_literal_flag() -> None:
+    # 1.54.2: la revalidacion no recibe literal_variables, y no le hace falta. Mover a motor es pasar una ruta del
+    # legado al motor v1 (ENGINE_CAPABILITIES_V1), que no manda un texto fijo (D-F4.3: lo manda solo el envio
+    # nativo generico): con el flag prendido o apagado, la version activa con {"texto": …} no se mueve. Lo unico
+    # que cambia el flag es si ademas sale invalid_value. Un flujo nativo no pasa por aca: su ruta no tiene
+    # legacy_kind (route_flow_invalid) y ya esta en motor.
+    for on in (False, True):
+        data = payload()
+        if on:
+            data["instance"]["literal_variables"] = True
+        cart_of(data)["pasos"][2]["variables"] = ["nombre", {"texto": "con el acceso empezas hoy mismo"}]
+        code, out = call(data)
+        assert code == module.EXIT_BLOCKED and out["ok"] is False
+        assert "engine_not_supported:variable_texto" in out["revalidation"]["blocks"]
+        assert ("invalid_value" in out["revalidation"]["blocks"]) is (not on)
+    native = payload(flow={"product_ref": "att1", "flow_key": "carrito", "legacy_kind": None,
+                           "definition_sha256": SHA})
+    assert call(native) == (module.EXIT_INPUT, {"ok": False, "reason_code": "route_flow_invalid"})
