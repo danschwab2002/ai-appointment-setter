@@ -12,6 +12,19 @@ Cada tag `vX.Y.Z` publica tres imágenes en GHCR con ese tag: `ghcr.io/danschwab
 
 Lo que ya está en `main` y todavía no tiene versión. El número se elige al publicar.
 
+## [1.54.1] - sin publicar
+
+Un parche sobre la 1.54.0, sin migraciones, flags ni variables nuevas. **Un paso con texto fijo se puede validar** con `FLOW_LITERAL_VARIABLES_ENABLED` prendido.
+
+### Arreglado
+
+- **La validación de una propuesta del AE acepta el texto fijo en las variables de un paso (F4).** Con `FLOW_LITERAL_VARIABLES_ENABLED` prendido, un paso con `{"texto": "…"}` en `variables` pasaba el borrador (`POST /flow-changes`) pero `POST /flow-changes/{id}/validate` lo bloqueaba con `invalid_value` («Esta cuenta todavía no acepta un texto fijo…»): la ruta armaba la instancia del validador sin `literal_variables`, y el validador la tomaba como apagada. Pasó con una propuesta real en la instancia de Vanessa el 17/12. Ahora la ruta la pasa, como ya hacía la página de aprobación al revalidar. Con el flag apagado, el texto fijo sigue siendo `invalid_value`.
+- **El comando del operador valida con el mismo texto fijo que el bridge.** Con el flag prendido, `/ready` publica `flow_change_literal_variables: "true"` junto a `flow_change_runtime` (con el flag apagado, `/ready` no cambia), y `scripts/flow_change_operator.py`, con `CONTENEDOR_BRIDGE`, lo lee en la misma sonda y se lo pasa al validador. Un bridge que no publica la clave se valida apagado, como antes.
+
+### Qué hace quien actualiza
+
+- **Nada.** Sin migraciones, sin flags y sin variables: alcanza con pasar el bridge a la imagen `v1.54.1`. El operador del almacén (`operador-de-flujos.sh`) lee el flag con el `scripts/flow_change_operator.py` de la 1.54.1; con el de una versión anterior valida como hoy, con el texto fijo apagado.
+
 ## [1.54.0] - 2026-12-12
 
 Una menor sobre la 1.53.0, con dos PR (#582 y #583) y sin migraciones. **El agente sabe lo que dice Hotmart antes de derivar un «no puedo entrar»** (G1-10b, #583), apagado por defecto detrás de `HOTMART_CLUB_READ_ENABLED`, y **el acceso va primero por el paso a paso** en el SOUL común. Además, las pruebas pendientes del medio del encabezado (G1-17, #582) y un arreglo en «Mandar a Meta». Es la última versión con funcionalidad nueva antes de los lanzamientos de enero: a partir de acá, solo arreglos.
