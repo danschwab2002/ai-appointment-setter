@@ -22,7 +22,13 @@ const results = {};
 const names = readdirSync(join(root, 'supabase/migrations')).filter((n) => n.endsWith('.sql')).sort();
 const position = names.indexOf(MIGRATION);
 if (position < 0) fail(`falta la migracion ${MIGRATION}`);
-if (position !== names.length - 1) fail(`${MIGRATION} tiene que ser la ultima`, names.slice(position + 1));
+// Ya no es la ultima: la siguen las dos del mismo movil en dos formas (20261219100000 y 20261219200000, 1.54.3),
+// que no tocan el borrador de una solicitud de plantilla.
+if (JSON.stringify(names.slice(position + 1)) !== JSON.stringify([
+  '20261219100000_followup_acceptance_keeps_foreign_conversation_pointer_v1.sql',
+  '20261219200000_flow_engine_native_identity_by_phone_variants_v1.sql'])) {
+  fail(`despues de ${MIGRATION} van solo las del mismo movil en dos formas`, names.slice(position + 1));
+}
 
 const MEDIA = '3f2a9c1e-5b7d-4e8f-9a0b-1c2d3e4f5a6b';
 const BASE = {

@@ -8473,6 +8473,38 @@ fingerprints(version, filename, present_markers, total_markers, classification) 
         ), 0),
         1,
         'meta_template_request_media_header'
+    union all
+    select
+        '20261219100000',
+        '20261219100000_followup_acceptance_keeps_foreign_conversation_pointer_v1.sql',
+        -- La aceptacion de un toque no le roba el puntero de conversacion a otra identidad (1.54.3): el reemplazo
+        -- contado en record_and_finalize_followup_acceptance, con su marca y el evento del puntero conservado.
+        (
+            select count(*) = 1
+            from functions
+            where oid = to_regprocedure(
+                'public.record_and_finalize_followup_acceptance(uuid,uuid,text,bigint,text,text,text,timestamp with time zone)')
+              and position('followup_acceptance_keeps_foreign_conversation_pointer' in definition) > 0
+              and position('''channel_identity_conversation_pointer_kept''' in definition) > 0
+        )::int,
+        1,
+        'followup_acceptance_keeps_foreign_conversation_pointer'
+    union all
+    select
+        '20261219200000',
+        '20261219200000_flow_engine_native_identity_by_phone_variants_v1.sql',
+        -- El arranque nativo busca la identidad por las dos formas del movil (1.54.3): el reemplazo contado en
+        -- _flow_engine_admit_native_flow, con _whatsapp_phone_variants en la busqueda.
+        (
+            select count(*) = 1
+            from functions
+            where oid = to_regprocedure(
+                'public._flow_engine_admit_native_flow(public.flow_controls,public.webhook_events,uuid,text,timestamp with time zone,bigint,bigint,text)')
+              and position('flow_engine_native_identity_by_phone_variants' in definition) > 0
+              and position('public._whatsapp_phone_variants(p_destination)' in definition) > 0
+        )::int,
+        1,
+        'flow_engine_native_identity_by_phone_variants'
 )
 select
     version,

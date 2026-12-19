@@ -12,6 +12,19 @@ Cada tag `vX.Y.Z` publica tres imágenes en GHCR con ese tag: `ghcr.io/danschwab
 
 Lo que ya está en `main` y todavía no tiene versión. El número se elige al publicar.
 
+## [1.54.3] - sin publicar
+
+Un parche sobre la 1.54.2, con dos migraciones y sin flags, variables ni código del bridge. **El mismo móvil guardado en dos formas ya no traba el caso de recuperación** (México 52 + 10 contra 521 + 10; Argentina 54 contra 549).
+
+### Arreglado
+
+- **La aceptación de un toque no choca con el puntero de conversación de otra identidad (`20261219100000_followup_acceptance_keeps_foreign_conversation_pointer_v1`).** Pasó en Vanessa el 19/12: la persona había escrito antes por WhatsApp (identidad con 521…, con la conversación de Chatwoot en `external_conversation_id`), el carrito de Hotmart trajo 52…, el arranque creó otra identidad y el envío entró en la misma conversación de Chatwoot. `record_and_finalize_followup_acceptance` le quería poner esa conversación a la identidad nueva y chocaba con el índice único del puntero (23505 → HTTP 409 → `acceptance_finalization_failed`): el primer mensaje salía, pero el intento quedaba `delivery_unknown`, el caso sin seguimientos y todo carrito nuevo de esa persona contestaba `ya_en_curso`. Ahora, si otra identidad de la misma cuenta ya tiene ese puntero, se queda ahí (la emisión del enlace del entrante lo lee como autoridad: sacárselo dejaba al agente con `blocked_identity` justo cuando la persona contesta), el toque se acepta igual sobre la conversación del caso, bajo su propia identidad, y queda un `conversation_events` `channel_identity_conversation_pointer_kept` con las dos identidades. Sin choque, el puntero avanza como antes.
+- **El arranque nativo busca la identidad por las dos formas del móvil (`20261219200000_flow_engine_native_identity_by_phone_variants_v1`).** `_flow_engine_admit_native_flow` buscaba la identidad de WhatsApp solo por el número exacto del evento. Ahora también toma la de la otra forma (`_whatsapp_phone_variants`) si es del mismo contacto, está activa y es de la bandeja del flujo, y prefiere la que ya tiene conversación; solo si no hay ninguna crea una nueva, como antes. Una identidad de la otra forma que es de otro contacto no se reusa (atar contactos es del correlador): ese caso lo salva la migración anterior.
+
+### Qué hace quien actualiza
+
+- **Dos migraciones, en orden:** `20261219100000_followup_acceptance_keeps_foreign_conversation_pointer_v1` y después `20261219200000_flow_engine_native_identity_by_phone_variants_v1`. Las dos son reemplazos contados de una función que ya existe (abortan con 55000 si la definición no es la esperada o si ya se aplicaron), sin tablas, permisos ni flags: el cambio rige apenas se aplican, con cualquier bridge. El bridge puede pasar a la imagen `v1.54.3`, que no cambia código. Un caso que ya quedó trabado antes de aplicarlas no se destraba solo: se cierra a mano como el del 19/12.
+
 ## [1.54.2] - sin publicar
 
 Un parche sobre la 1.54.1, sin migraciones, flags ni variables nuevas. **La validación de una propuesta mira la regla de palabra clave** como ya lo hacían el borrador y la página de aprobación.
