@@ -756,6 +756,10 @@ def register_flow_change_routes(app: FastAPI, *, token: str, store: FlowChangeSt
                                  # F4 (1.54.1): sin la clave, instance_from_input la deja apagada y el
                                  # texto fijo que paso el borrador se bloquea aca como invalid_value.
                                  **({"literal_variables": True} if view.literal_variables else {}),
+                                 # 1.54.2: las reglas de palabra clave servidas ahora, como la pagina. Sin la
+                                 # clave, instance_from_input deja None y keyword_rule_unknown no se mira aca.
+                                 **({"keyword_rules": sorted(view.keyword_rules)}
+                                    if view.keyword_rules is not None else {}),
                                  "segment_labels": [{"etiqueta": label, "estado": state}
                                                     for label, state in view.segment_labels]},
                     "store": snapshot,

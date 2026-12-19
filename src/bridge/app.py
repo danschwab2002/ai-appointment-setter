@@ -7161,6 +7161,9 @@ def create_app(
         reset_command=CHATWOOT_CONVERSATION_RESET_COMMAND,
         reset_confirmation=CHATWOOT_CONVERSATION_RESET_CONFIRMATION,
     )
+    # Z2 3.9: las claves servidas, una sola fuente para la ruta del AE, la
+    # pagina y /ready (1.54.2, lo que lee el operador). None sin el flag.
+    served_keyword_rule_keys = _served_keyword_rule_keys(keyword_rule_live)
     if (
         campaign_inbound is not None
         and (campaign_inbound.has_question or agent_campaign_live is not None)
@@ -12694,7 +12697,7 @@ def create_app(
             # F4: el texto fijo en las variables de un paso.
             literal_variables=settings.flow_literal_variables_enabled,
             # Z2 3.9: las reglas de palabra clave servidas, para dispara.palabra_clave.
-            keyword_rules=_served_keyword_rule_keys(keyword_rule_live),
+            keyword_rules=served_keyword_rule_keys,
         )
         if settings.meta_templates_enabled:
             # F-146 (template-request-v1): el agente redacta y valida una
@@ -13106,7 +13109,7 @@ def create_app(
             # F4: el texto fijo en las variables de un paso, para revalidar al publicar.
             literal_variables=settings.flow_literal_variables_enabled,
             # Z2 3.9: las reglas de palabra clave servidas, al revalidar para publicar.
-            keyword_rules=_served_keyword_rule_keys(keyword_rule_live),
+            keyword_rules=served_keyword_rule_keys,
             # F-146 parte 3: la pagina de una solicitud de plantilla y el envio
             # a Meta. Con el flag apagado las rutas no existen, y el cliente de
             # Meta ni se crea.
@@ -14375,6 +14378,21 @@ def create_app(
                 **(
                     {"flow_change_literal_variables": "true"}
                     if settings.flow_literal_variables_enabled
+                    else {}
+                ),
+                # 1.54.2: las claves de las reglas de palabra clave que sirve
+                # este bridge (las mismas de la ruta del AE y la pagina), para
+                # que el operador mire keyword_rule_unknown igual. Solo con
+                # KEYWORD_RULES_ENABLED: apagado, /ready no cambia. Son claves
+                # (minusculas, digitos y guiones), sin el texto de la regla.
+                **(
+                    {
+                        "flow_change_keyword_rules": json.dumps(
+                            sorted(served_keyword_rule_keys()),
+                            separators=(",", ":"),
+                        )
+                    }
+                    if served_keyword_rule_keys is not None
                     else {}
                 ),
             }
