@@ -2853,14 +2853,43 @@ def test_template_header_media_fingerprint() -> None:
     assert "record_template_header_media_check_v1(jsonb,uuid,text,text)" in compact
 
 
-def test_meta_template_request_media_header_fingerprint_is_last() -> None:
+def test_meta_template_request_media_header_fingerprint() -> None:
     sql = INVENTORY.read_text(encoding="utf-8")
     # La fila de 20261211300000 (template-header-media-v1 §10, G1-17 E5): el reemplazo de la funcion interna del
     # CHECK del borrador, con encabezado_medio y sin execute para la API.
-    row = sql.split("'20261211300000'", 1)[1].split("select\n    version,", 1)[0]
+    row = sql.split("'20261211300000'", 1)[1].split("'20261219100000'", 1)[0].rsplit("union all", 1)[0]
     compact = re.sub(r"\s+", "", re.sub(r"--[^\n]*", "", row))
 
-    assert compact.endswith(",1,'meta_template_request_media_header')")
+    # Ya no es la ultima: la siguen las dos del mismo movil en dos formas (1.54.3).
+    assert compact.endswith(",1,'meta_template_request_media_header'")
     assert "position('encabezado_medio'inpg_get_functiondef(oid))>0" in compact
     assert "to_regprocedure('public._meta_template_draft_is_valid(jsonb)')" in compact
     assert "notprosecdef" in compact
+
+
+def test_followup_acceptance_keeps_foreign_conversation_pointer_fingerprint() -> None:
+    sql = INVENTORY.read_text(encoding="utf-8")
+    # La fila de 20261219100000 (1.54.3): el reemplazo contado en record_and_finalize_followup_acceptance.
+    row = sql.split("'20261219100000'", 1)[1].split("'20261219200000'", 1)[0].rsplit("union all", 1)[0]
+    compact = re.sub(r"\s+", "", re.sub(r"--[^\n]*", "", row))
+
+    assert compact.endswith(",1,'followup_acceptance_keeps_foreign_conversation_pointer'")
+    assert (
+        "record_and_finalize_followup_acceptance(uuid,uuid,text,bigint,text,text,text,timestampwithtimezone)"
+        in compact
+    )
+    assert "position('followup_acceptance_keeps_foreign_conversation_pointer'indefinition)>0" in compact
+    assert "position('''channel_identity_conversation_pointer_kept'''indefinition)>0" in compact
+
+
+def test_flow_engine_native_identity_by_phone_variants_fingerprint_is_last() -> None:
+    sql = INVENTORY.read_text(encoding="utf-8")
+    # La fila de 20261219200000 (1.54.3): el reemplazo contado en _flow_engine_admit_native_flow, que busca la
+    # identidad por las dos formas del movil.
+    row = sql.split("'20261219200000'", 1)[1].split("select\n    version,", 1)[0]
+    compact = re.sub(r"\s+", "", re.sub(r"--[^\n]*", "", row))
+
+    assert compact.endswith(",1,'flow_engine_native_identity_by_phone_variants')")
+    assert "_flow_engine_admit_native_flow(public.flow_controls,public.webhook_events,uuid,text," in compact
+    assert "position('flow_engine_native_identity_by_phone_variants'indefinition)>0" in compact
+    assert "position('public._whatsapp_phone_variants(p_destination)'indefinition)>0" in compact
