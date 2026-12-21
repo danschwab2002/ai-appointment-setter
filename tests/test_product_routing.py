@@ -266,6 +266,47 @@ def test_the_webhook_stops_with_a_purchase_of_any_offer_of_the_product(
     assert [call["config"].funnel_ref for call in supabase.purchases] == ["att1"]
 
 
+def test_the_second_hotmart_account_enters_with_its_own_hottok(tmp_path: Path) -> None:
+    supabase = _Admissions()
+    settings = replace(
+        _settings(_manifest(carrito=True), tmp_path),
+        hotmart_secondary_hottok="second-account-token",
+    )
+    app = create_app(settings, supabase_client=supabase)  # type: ignore[arg-type]
+    other = _fresh(_event("carrito_2uafw5bg", product_id=8437428, offer="prueba2a"))
+
+    with TestClient(app) as client:
+        codes = [
+            client.post(
+                "/webhooks/hotmart",
+                content=json.dumps(payload),
+                headers={"X-HOTMART-HOTTOK": token},
+            ).status_code
+            for token, payload in (
+                ("second-account-token", other),
+                ("routing-test-token", _fresh(_event("carrito_2uafw5bg"))),
+                ("another-token", other),
+                ("", other),
+            )
+        ]
+
+    assert codes == [202, 202, 401, 401]
+    assert [call["config"].funnel_ref for call in supabase.carts] == ["att2", "att1"]
+
+
+def test_without_a_second_account_its_hottok_is_rejected(tmp_path: Path) -> None:
+    supabase = _Admissions()
+    app = create_app(_settings(_manifest(carrito=True), tmp_path), supabase_client=supabase)  # type: ignore[arg-type]
+    with TestClient(app) as client:
+        response = client.post(
+            "/webhooks/hotmart",
+            content=json.dumps(_fresh(_event("carrito_2uafw5bg"))),
+            headers={"X-HOTMART-HOTTOK": "second-account-token"},
+        )
+    assert response.status_code == 401
+    assert supabase.carts == []
+
+
 def test_an_event_of_no_product_is_ignored_and_leaves_its_line(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

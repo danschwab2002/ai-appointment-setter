@@ -286,7 +286,7 @@ Docker lee cada `env_file` del stack al desplegar: si falta uno, el deploy no ap
 **Lo que no escribe a propósito:** las variables de los flujos concretos de otra aliada (en ATT1, el carrito de tres toques, las variantes del pago rechazado, la ficha de pago y los cupones del carrito). El bridge no las exige con sus flags apagados, y son configuración de cada aliada.
 
 **Los que se copian de un panel o salen de una API** (nunca por chat):
-- `HOTMART_HOTTOK`: el hottok de la configuración de webhooks de la cuenta de Hotmart. Lo pide `despliegue/hotmart/cargar-hottok.py` (paso 10), con `PORTABLE_HOTMART_PURCHASE_STOP_ENABLED=true`.
+- `HOTMART_HOTTOK`: el hottok de la configuración de webhooks de la cuenta de Hotmart. Lo pide `despliegue/hotmart/cargar-hottok.py` (paso 10), con `PORTABLE_HOTMART_PURCHASE_STOP_ENABLED=true`. Si un producto de `[[productos]]` se vende en **otra** cuenta de Hotmart, el de esa cuenta va en `HOTMART_SECONDARY_HOTTOK` (opcional, desde la `1.56.0`).
 - `OPENROUTER_API_KEY` en `hermes.env`: la key de OpenRouter de la instancia, con un tope de gasto (paso 11). La misma va en `bridge.env` para la transcripción de audios: `cargar-key-openrouter.py --tambien-bridge` la escribe en los dos archivos sin mostrarla (paso 17, `inbound`).
 - Los tokens de la app de Slack del Automation Expert, en `automation-expert.env` (paso 11).
 - Con Slack: `SLACK_CONNECTOR_BEARER_TOKEN`, `OPERATOR_CORRELATION_READ_TOKEN` y `OPERATOR_CORRELATION_WRITE_TOKEN`. Los genera `despliegue/slack/conectar-slack.py` (paso 14).

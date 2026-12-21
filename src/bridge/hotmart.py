@@ -501,9 +501,19 @@ class HotmartDecision:
 # ── Header validation ────────────────────────────────────────────────
 
 
-def verify_hotmart_token(*, received_token: str, expected_token: str) -> bool:
-    """Return whether the X-HOTMART-HOTTOK header matches the configured token."""
-    return hmac.compare_digest(received_token, expected_token)
+def verify_hotmart_token(
+    *, received_token: str, expected_token: str, secondary_token: str | None = None
+) -> bool:
+    """Return whether the X-HOTMART-HOTTOK header matches a configured token.
+
+    Hotmart issues one hottok per account: ``secondary_token`` is the one of a
+    second account that sells another product of the same instance.
+    """
+    received = received_token.encode("utf-8")
+    matches = hmac.compare_digest(received, expected_token.encode("utf-8"))
+    if secondary_token:
+        matches |= hmac.compare_digest(received, secondary_token.encode("utf-8"))
+    return matches
 
 
 # ── Anti-replay ─────────────────────────────────────────────────────

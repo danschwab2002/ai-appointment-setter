@@ -9,7 +9,7 @@
 
 ## Autenticación del transporte
 
-El receptor exige `X-Hotmart-Hottok` y compara el valor con `HOTMART_HOTTOK` mediante comparación constante. Un Hottok ausente o incorrecto produce `401 {"detail":"invalid_token"}` y no persiste datos.
+El receptor exige `X-Hotmart-Hottok` y compara el valor con `HOTMART_HOTTOK` mediante comparación constante. Hotmart emite un Hottok por cuenta: si un producto de la instancia se vende en otra cuenta, `HOTMART_SECONDARY_HOTTOK` (opcional, desde la `1.56.0`) admite también el de esa. El producto se decide después, por `data.product.id`. Un Hottok ausente o incorrecto produce `401 {"detail":"invalid_token"}` y no persiste datos.
 
 ## Payload procesable
 
