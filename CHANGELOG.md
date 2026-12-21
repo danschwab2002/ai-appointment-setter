@@ -10,6 +10,8 @@ Cada tag `vX.Y.Z` publica tres imágenes en GHCR con ese tag: `ghcr.io/danschwab
 
 ## [Sin publicar]
 
+- **Automation Expert: sin simulación por juntar cambios, los separa él.** Antes mandaba a la persona al equipo técnico aunque alcanzara con una propuesta por cambio. Solo el SOUL del profile.
+
 Lo que ya está en `main` y todavía no tiene versión. El número se elige al publicar.
 
 ## [1.55.0] - sin publicar
