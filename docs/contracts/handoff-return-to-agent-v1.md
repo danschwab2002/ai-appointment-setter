@@ -42,7 +42,7 @@ Un paso que falla deja el barrido en `error` (y en `/ready`) y no manda `HND-013
 
 ## Lo que exige
 
-`HANDOFF_WAIT_ALERTS_ENABLED` (con todo lo suyo: manifiesto, Supabase, Chatwoot y el conector de Slack), `CONVERSATION_RESUME_ENABLED`, `CHATWOOT_RESUME_MACRO_ID` y el worker de Chatwoot (la bandeja durable). Sin alguno, el bridge no arranca con el flag prendido. El conector de Slack tiene que ser de la misma versión o posterior: `HND-013` vive en su catálogo.
+`HANDOFF_WAIT_ALERTS_ENABLED` (con todo lo suyo: manifiesto, Supabase, Chatwoot y el conector de Slack), `CONVERSATION_RESUME_ENABLED`, `CHATWOOT_RESUME_MACRO_ID` y el worker de Chatwoot (la bandeja durable). Sin alguno, el bridge no arranca con el flag prendido. El conector de Slack tiene que ser de la misma versión o posterior: `HND-013` vive en su catálogo. Con `HND-013` en `SLACK_MUTED_EVENT_CODES` del conector, la conversación vuelve igual y solo falta la tarjeta.
 
 ## `/ready` y los logs
 

@@ -56,3 +56,5 @@ Un barrido caído no tumba el bridge. `/ready` publica, solo con el flag prendid
 ## Lo que exige
 
 El manifiesto, el cliente de control de Chatwoot con la cuenta y la bandeja, Supabase con la migración `20261103001000` y el conector de Slack de la aliada (`SLACK_CONNECTOR_PROJECTION_ENABLED` con su URL y su token). Sin alguno, el bridge no arranca con el flag prendido. El conector tiene que ser de la misma versión o posterior: el `HND-012` y la tarjeta nueva viven en su catálogo.
+
+**Callar solo el `HND-006`:** `SLACK_MUTED_EVENT_CODES` en el conector ([slack-operations-connector-v1](slack-operations-connector-v1.md), «Avisos callados»). El barrido sigue igual y su `admitted_unattended` cuenta lo que el conector registró, se haya publicado o no. `HND-005` y `HND-012` no se pueden callar.

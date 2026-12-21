@@ -74,7 +74,7 @@ Al atar en `vivo`, si el evento terminó `failed` con `pilot_scope_rejected:pilo
 
 ## 8. Los avisos al canal de la aliada
 
-Decisión con default de E-536 (pedido de Dan del 13/11): un mensaje por cada decisión en `vivo` que ata o pregunta (`IDL-001`) y uno por cada envío de un carrito atado o de la pregunta que sale o falla (`IDL-002`), al canal de alertas de la aliada con el conector de Slack de la instancia (el mismo productor que MOT-001 y MOT-002). Sin teléfonos ni mails: la rama y la regla en el motivo (`ata:regla:r1`), el número de conversación de Chatwoot en el componente (`chatwoot.conversation.<n>`, o `identity_link.sin_conversacion`). Sin conector, no avisa y `/ready` dice `identity_link_alerts: sin_slack`.
+Decisión con default de E-536 (pedido de Dan del 13/11): un mensaje por cada decisión en `vivo` que ata o pregunta (`IDL-001`) y uno por cada envío de un carrito atado o de la pregunta que sale o falla (`IDL-002`), al canal de alertas de la aliada con el conector de Slack de la instancia (el mismo productor que MOT-001 y MOT-002). Sin teléfonos ni mails: la rama y la regla en el motivo (`ata:regla:r1`), el número de conversación de Chatwoot en el componente (`chatwoot.conversation.<n>`, o `identity_link.sin_conversacion`). Sin conector, no avisa y `/ready` dice `identity_link_alerts: sin_slack`. `IDL-001` se puede callar con `SLACK_MUTED_EVENT_CODES` del conector: el correlador decide igual y el aviso queda marcado como contado. `IDL-002` no.
 
 ## 9. Los flags
 

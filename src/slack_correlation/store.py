@@ -33,6 +33,8 @@ def _valid_tenant_ref(value: object) -> bool:
 
     return isinstance(value, str) and _TENANT_REF.fullmatch(value) is not None
 _MACHINE_FAILURE = re.compile(r"^[a-z0-9][a-z0-9_.:-]{0,119}$")
+# El motivo de un aviso que SLACK_MUTED_EVENT_CODES callo: registrado, nunca publicado.
+MUTED_FAILURE_CODE = "muted_by_configuration"
 _ACTIONABLE_CORRELATION_CODES = frozenset(
     event_code
     for event_code, (_, outcome) in CODE_TO_EVENT_OUTCOME.items()
@@ -576,7 +578,16 @@ class NotificationStore:
         team_id: str | None = None,
         channel_id: str | None = None,
         max_nonterminal: int = 10_000,
+        muted: bool = False,
     ) -> AdmissionResult:
+        """Admitir un aviso. Con ``muted`` nace terminal: queda registrado y no se publica.
+
+        Un aviso callado es una fila ``rejected`` con ``MUTED_FAILURE_CODE``, que
+        el worker nunca toma. Lleva la forma de cualquier ``rejected``
+        (generacion 1 y ``request_started_at``) para que el respaldo de una
+        version anterior la siga aceptando. Como la fila queda, volver a
+        admitirlo cuando el codigo ya no este callado da duplicado o conflicto.
+        """
         if _TENANT_REF.fullmatch(tenant_ref) is None:
             raise ValueError("invalid_tenant_ref")
         if not 1 <= max_nonterminal <= 100_000:
@@ -631,16 +642,18 @@ class NotificationStore:
                 """
             ).fetchone()
             assert capacity is not None
-            if int(capacity["count"]) >= max_nonterminal:
+            if not muted and int(capacity["count"]) >= max_nonterminal:
                 connection.rollback()
                 raise NotificationCapacityError("notification_capacity_exhausted")
+            admitted_state = "rejected" if muted else "pending"
             connection.execute(
                 """
                 INSERT INTO notifications (
                     tenant_ref, notification_id, event_code, dedupe_key,
                     payload_json, payload_sha256, state, team_id, channel_id,
-                    created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)
+                    created_at, updated_at, claim_generation,
+                    request_started_at, failure_code
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     tenant_ref,
@@ -649,18 +662,37 @@ class NotificationStore:
                     command.dedupe_key,
                     payload_json,
                     payload_sha256,
+                    admitted_state,
                     team_id,
                     channel_id,
                     now,
                     now,
+                    1 if muted else 0,
+                    now if muted else None,
+                    MUTED_FAILURE_CODE if muted else None,
                 ),
             )
             connection.commit()
         return AdmissionResult(
             outcome="admitted",
             notification_id=command.event_id,
-            state="pending",
+            state=admitted_state,
         )
+
+    def muted_inventory(self) -> dict[str, int]:
+        """Cuantos avisos se callaron, por codigo (desde que existe el registro)."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT event_code, count(*) AS count
+                FROM notifications
+                WHERE state = 'rejected' AND failure_code = ?
+                GROUP BY event_code
+                ORDER BY event_code
+                """,
+                (MUTED_FAILURE_CODE,),
+            ).fetchall()
+        return {str(row["event_code"]): int(row["count"]) for row in rows}
 
     def count(self) -> int:
         with self._connect() as connection:

@@ -12,6 +12,18 @@ Cada tag `vX.Y.Z` publica tres imágenes en GHCR con ese tag: `ghcr.io/danschwab
 
 Lo que ya está en `main` y todavía no tiene versión. El número se elige al publicar.
 
+## [1.55.0] - sin publicar
+
+Una menor sobre la 1.54.3, sin migraciones y con una variable opcional del conector de Slack. **Cada aviso ruidoso de Slack se puede callar por separado**, sin apagar `HANDOFF_WAIT_ALERTS_ENABLED`, que la vuelta al agente necesita prendido.
+
+### Agregado (apagado por defecto)
+
+- **`SLACK_MUTED_EVENT_CODES` en el conector de Slack.** Lista separada por comas de los avisos que se registran y no se publican. Solo acepta `HND-006` (derivación sin respuesta), `HND-013` (volvió al agente) e `IDL-001` (el correlador ató o preguntó); otro código o uno mal escrito frena el arranque del conector, así que un error no puede callar una derivación nueva. El bridge no cambia: la vuelta al agente, el correlador y la base siguen igual. El aviso callado queda en el registro del conector como terminal (`rejected`, `muted_by_configuration`), sin cola ni reintento, y sacar el código de la lista después no publica lo viejo. Con la lista cargada, `/ready` del conector suma `muted_event_codes` y `muted_notifications` (cuántos se callaron por código). Contrato: [slack-operations-connector-v1](docs/contracts/slack-operations-connector-v1.md), «Avisos callados».
+
+### Qué hace quien actualiza
+
+- **Nada.** Sin la variable, los avisos salen como hoy. Para callar alguno: conector en la imagen `v1.55.0`, `SLACK_MUTED_EVENT_CODES` en las variables del conector (no en las del bridge) y recrear el conector.
+
 ## [1.54.3] - sin publicar
 
 Un parche sobre la 1.54.2, con dos migraciones y sin flags, variables ni código del bridge. **El mismo móvil guardado en dos formas ya no traba el caso de recuperación** (México 52 + 10 contra 521 + 10; Argentina 54 contra 549).

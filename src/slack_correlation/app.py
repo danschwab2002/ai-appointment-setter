@@ -21,6 +21,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from slack_correlation.catalog import (
+    MUTABLE_EVENT_CODES,
     CorrelationRecommendation,
     CorrelationRecommendationEvidence,
     NotificationCommand,
@@ -92,6 +93,9 @@ class SlackConnectorSettings:
     # El host:puerto exacto del bridge del mismo stack (appointment-bridge:8000), el
     # unico al que el conector le habla por http. Sin el, el backend exige https.
     operator_internal_host: str | None = None
+    # Los avisos que se registran y no se publican (SLACK_MUTED_EVENT_CODES). Vacio,
+    # salen todos. Solo admite los de MUTABLE_EVENT_CODES.
+    muted_event_codes: frozenset[str] = frozenset()
 
     @classmethod
     def from_env(cls) -> "SlackConnectorSettings":
@@ -138,6 +142,7 @@ class SlackConnectorSettings:
             operator_bearer_token=_env_value("SLACK_OPERATOR_BEARER_TOKEN"),
             storage_preflight_enabled=_env_flag("SLACK_STORAGE_PREFLIGHT_ENABLED"),
             operator_internal_host=_env_value("SLACK_OPERATOR_INTERNAL_HOST"),
+            muted_event_codes=_env_muted_event_codes(),
         )
 
 
@@ -154,6 +159,24 @@ def _env_value(name: str) -> str | None:
         return None
     normalized = value.strip()
     return normalized or None
+
+
+def _env_muted_event_codes() -> frozenset[str]:
+    raw = _env_value("SLACK_MUTED_EVENT_CODES")
+    if raw is None:
+        return frozenset()
+    codes = frozenset(item.strip() for item in raw.split(","))
+    _validate_muted_event_codes(codes)
+    return codes
+
+
+def _validate_muted_event_codes(codes: frozenset[str]) -> None:
+    """Un codigo mal escrito o que no se puede callar frena el arranque."""
+    if codes - MUTABLE_EVENT_CODES:
+        raise ValueError(
+            "invalid_muted_event_codes:SLACK_MUTED_EVENT_CODES only accepts "
+            + ",".join(sorted(MUTABLE_EVENT_CODES))
+        )
 
 
 def _env_positive_float(name: str, default: float) -> float:
@@ -324,6 +347,7 @@ def _resolved_tenant_labels(settings: SlackConnectorSettings) -> dict[str, str]:
 
 
 def _validate_settings(settings: SlackConnectorSettings) -> None:
+    _validate_muted_event_codes(settings.muted_event_codes)
     operator_internal_host = validate_internal_host(
         settings.operator_internal_host, error="invalid_operator_internal_host"
     )
@@ -862,8 +886,11 @@ def create_app(
             "rejected": 0,
             "delivery_unknown": 0,
         }
+        muted_inventory: dict[str, int] = {}
         if state["storage_ready"]:
             try:
+                if settings.muted_event_codes:
+                    muted_inventory = await _to_thread(persistence.muted_inventory)
                 inventory = await _to_thread(persistence.state_inventory)
                 activation = await _to_thread(persistence.activation_status)
                 projection_inventory = await _to_thread(persistence.projection_inventory)
@@ -897,6 +924,9 @@ def create_app(
             "ledger": inventory,
             "activation": activation,
         }
+        if settings.muted_event_codes:
+            payload["muted_event_codes"] = sorted(settings.muted_event_codes)
+            payload["muted_notifications"] = muted_inventory
         if state["last_interaction"] is not None:
             payload["last_interaction"] = state["last_interaction"]
         if (
@@ -951,6 +981,7 @@ def create_app(
                 team_id=settings.team_id,
                 channel_id=channel_id,
                 max_nonterminal=settings.max_nonterminal_notifications,
+                muted=command.event_code in settings.muted_event_codes,
             )
         except NotificationCapacityError:
             return JSONResponse(
