@@ -44,6 +44,7 @@ mensaje desde el catálogo versionado.
 | `SLACK_TENANT_OPERATOR_BACKENDS_JSON` | interacciones | base URL y tokens read/write distintos por tenant; secreto. La base URL es `https`, salvo el bridge del mismo stack declarado en `SLACK_OPERATOR_INTERNAL_HOST` |
 | `SLACK_OPERATOR_INTERNAL_HOST` | no | default vacío. `host:puerto` exacto del bridge del mismo stack (`appointment-bridge:8000`), el único backend al que el conector le habla por `http`. Nombre de servicio de una sola etiqueta, en minúsculas, que no sea un número, y puerto explícito; con otra forma el conector no arranca (`invalid_operator_internal_host`). Ver §10 |
 | `SLACK_TENANT_CONVERSATION_BASE_URLS_JSON` | no | mapa server-owned tenant→URL base `https` de las conversaciones de Chatwoot (`https://<host>/app/accounts/<cuenta>/conversations`); con ella la tarjeta `HND-001` lleva el botón «Ir a la conversación» construido del lado del servidor desde `component=chatwoot.conversation.<n>`; sin ella la misma tarjeta sale sin botón |
+| `SLACK_MUTED_EVENT_CODES` | no | default vacía: salen todos. Lista separada por comas de los avisos que se registran y no se publican. Sólo acepta `HND-006`, `HND-013` e `IDL-001`; cualquier otro valor impide arrancar (`invalid_muted_event_codes`). Vale para todos los tenants del conector. Ver «Avisos callados» |
 
 Los booleanos sólo aceptan `true` o `false`. Una combinación incompleta impide
 arrancar. La presencia de credenciales no habilita efectos. Dos tenants no
@@ -120,6 +121,20 @@ Respuestas:
 Las respuestas `200/202` incluyen `tenant_ref`, `notification_id` y
 `delivery_state`; el productor exige que `tenant_ref` coincida con el esperado.
 La respuesta no incluye el payload ni secretos.
+
+### Avisos callados
+
+`SLACK_MUTED_EVENT_CODES` calla la publicación, no el evento. El bridge no lo
+sabe: admite el aviso como siempre y recibe `202` con `delivery_state=rejected`.
+El conector lo guarda ya terminal (`rejected`, `failure_code=muted_by_configuration`):
+no entra a la cola, no cuenta para la capacidad, no gasta la activación y el
+worker no lo toma. La fila queda, así que sacar el código de la lista no publica
+lo viejo: el mismo aviso da `200` o `409`. Sólo sale lo que se admite después.
+Un aviso ya admitido como `pending` antes de callar el código se publica igual.
+
+Con la lista cargada, `/ready` del conector suma `muted_event_codes` (los códigos)
+y `muted_notifications` (cuántos se callaron por código, acumulado). Sin ella,
+`/ready` no cambia.
 
 ### Productor durable desde los bridges
 

@@ -398,6 +398,10 @@ def _render_new_handoff(
 # HND-013 (E-681, handoff-return-to-agent-v1): la derivacion que nadie atendio
 # volvio al agente. Mismo productor y misma tarjeta.
 HANDOFF_WAIT_EVENT_CODES = frozenset({"HND-005", "HND-006", "HND-012", "HND-013"})
+# Los unicos avisos que SLACK_MUTED_EVENT_CODES puede callar (el conector los
+# registra y no los publica). Lista cerrada a proposito: HND-001, HND-005 y
+# HND-012 piden que alguien del equipo haga algo y no se pueden callar.
+MUTABLE_EVENT_CODES = frozenset({"HND-006", "HND-013", "IDL-001"})
 _HANDOFF_WAIT_HEADLINES = {
     "HND-006": "Derivación sin respuesta del equipo",
     "HND-005": "Se cierra la ventana de 24 h de WhatsApp",
