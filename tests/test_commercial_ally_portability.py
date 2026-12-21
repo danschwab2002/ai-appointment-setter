@@ -329,6 +329,30 @@ def test_supplied_manifest_cannot_impersonate_legacy_values_to_enable_hotmart(
         create_app(settings)
 
 
+@pytest.mark.parametrize(
+    ("primary", "secondary", "message"),
+    [
+        ("", "second-test-token", "requires HOTMART_HOTTOK"),
+        ("first-test-token", "first-test-token", "must differ from HOTMART_HOTTOK"),
+    ],
+)
+def test_the_second_hotmart_hottok_needs_a_distinct_first_one(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    primary: str,
+    secondary: str,
+    message: str,
+) -> None:
+    manifest = tmp_path / "commercial-ally.json"
+    _write_johanna_value_manifest(manifest)
+    _configure_manifest_environment(monkeypatch, manifest)
+    monkeypatch.setenv("HOTMART_HOTTOK", primary)
+    monkeypatch.setenv("HOTMART_SECONDARY_HOTTOK", secondary)
+
+    with pytest.raises(ValueError, match=message):
+        Settings.from_env()
+
+
 def test_supplied_manifest_with_legacy_values_still_requires_durable_authority(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

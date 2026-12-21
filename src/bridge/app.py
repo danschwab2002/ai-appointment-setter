@@ -1158,6 +1158,9 @@ class Settings:
     # (contact_conversation_with_team).
     first_touch_reuse_open_conversation_enabled: bool = False
     hotmart_hottok: str | None = None
+    # El hottok de una segunda cuenta de Hotmart: un producto de [[productos]] que
+    # se vende en otra cuenta. Hotmart emite uno por cuenta.
+    hotmart_secondary_hottok: str | None = None
     hotmart_max_age_seconds: int = 300
     portable_hotmart_recovery_enabled: bool = False
     portable_hotmart_payment_failure_enabled: bool = False
@@ -1903,6 +1906,16 @@ class Settings:
             hermes_api_key = os.getenv("HERMES_API_KEY") or None
 
         hotmart_hottok = os.getenv("HOTMART_HOTTOK", "").strip() or None
+        hotmart_secondary_hottok = (
+            os.getenv("HOTMART_SECONDARY_HOTTOK", "").strip() or None
+        )
+        if hotmart_secondary_hottok is not None:
+            if hotmart_hottok is None:
+                raise ValueError("HOTMART_SECONDARY_HOTTOK requires HOTMART_HOTTOK")
+            if hotmart_secondary_hottok == hotmart_hottok:
+                raise ValueError(
+                    "HOTMART_SECONDARY_HOTTOK must differ from HOTMART_HOTTOK"
+                )
         portable_hotmart_purchase_stop_enabled = (
             os.getenv("PORTABLE_HOTMART_PURCHASE_STOP_ENABLED", "false").lower()
             == "true"
@@ -2847,6 +2860,7 @@ class Settings:
                 chatwoot_stalled_max_recovery_admissions
             ),
             hotmart_hottok=hotmart_hottok,
+            hotmart_secondary_hottok=hotmart_secondary_hottok,
             hotmart_max_age_seconds=hotmart_max_age_seconds,
             portable_hotmart_purchase_stop_enabled=(
                 portable_hotmart_purchase_stop_enabled
@@ -16444,6 +16458,7 @@ def create_app(
         if not verify_hotmart_token(
             received_token=x_hotmart_hottok,
             expected_token=settings.hotmart_hottok,
+            secondary_token=settings.hotmart_secondary_hottok,
         ):
             raise HTTPException(status_code=401, detail="invalid_token")
 

@@ -12,6 +12,18 @@ Cada tag `vX.Y.Z` publica tres imágenes en GHCR con ese tag: `ghcr.io/danschwab
 
 Lo que ya está en `main` y todavía no tiene versión. El número se elige al publicar.
 
+## [1.56.0] - sin publicar
+
+Una menor sobre la 1.55.0, sin migraciones y con una variable opcional del bridge. **Una instancia puede recibir los avisos de dos cuentas de Hotmart.**
+
+### Agregado (apagado por defecto)
+
+- **`HOTMART_SECONDARY_HOTTOK` en el bridge.** Hotmart emite un hottok por cuenta y `POST /webhooks/hotmart` aceptaba uno solo, así que un producto de `[[productos]]` vendido en otra cuenta recibía `401`. Con la variable vale cualquiera de los dos; el producto se sigue decidiendo por `data.product.id`. Pide `HOTMART_HOTTOK` y un valor distinto, o el bridge no arranca. Contrato: [hotmart-cart-abandonment-v1](docs/contracts/hotmart-cart-abandonment-v1.md), «Autenticación del transporte».
+
+### Qué hace quien actualiza
+
+- **Nada.** Sin la variable, todo sigue igual.
+
 ## [1.55.0] - sin publicar
 
 Una menor sobre la 1.54.3, sin migraciones y con una variable opcional del conector de Slack. **Cada aviso ruidoso de Slack se puede callar por separado**, sin apagar `HANDOFF_WAIT_ALERTS_ENABLED`, que la vuelta al agente necesita prendido.
