@@ -188,7 +188,7 @@ def test_proposing_saves_the_normalized_draft_with_the_role_key_and_answers_the_
     response = client.post(f"{PREFIX}/template-requests", headers=AUTH, json=_body())
     assert response.status_code == 201, response.text
     body = response.json()
-    assert (body["contract"], body["contract_version"]) == ("template-request-v1", "1.3.1")
+    assert (body["contract"], body["contract_version"]) == ("template-request-v1", "1.4.0")
     data = body["data"]
     assert data["status"] == "borrador" and data["revision"] == 1 and data["variables"] == ["nombre", "producto"]
     assert data["burbuja"]["cuerpo"].startswith("Hola, [nombre]. Se confirmó tu pago de [producto].")
@@ -282,6 +282,29 @@ def test_validating_freezes_the_exact_meta_request_and_the_bubble() -> None:
     assert recorded["p_meta_request"]["components"][0]["example"] == {"body_text": [["María", "Alimenta tu Tiroides"]]}
     assert recorded["p_preview"]["burbuja"] == data["preview"]["burbuja"]
     assert len(recorded["p_preview"]["catalog_sha256"]) == 64
+
+
+@pytest.mark.parametrize(("user", "expected"), [("U0DANSCHWAB1", True), ("U0OTRAPERSON", False)])
+def test_validating_says_if_who_asks_can_send_it_from_the_chat(user: str, expected: bool) -> None:
+    client, _ = _client(meta_templates_chat_submit_enabled=True)
+    response = client.post(f"{PREFIX}/template-requests/{_proposed(client)}/validate", headers=AUTH,
+                           json={"revision": 1, "requested_by": {"slack_user": user}})
+    assert response.json()["data"]["can_submit"] is expected
+
+
+@pytest.mark.parametrize(("overrides", "ready"), [
+    ({}, False),
+    ({"supabase_service_role_key": "v" * 48}, False),
+    ({"supabase_service_role_key": "v" * 48, "meta_templates_slack_bot_token": "xoxb-prueba"}, True),
+])
+def test_validating_and_reading_say_if_the_notice_can_go_out(overrides: dict, ready: bool) -> None:
+    # DAN-269: en una instancia faltaba el token y el agente igual prometia el aviso.
+    client, _ = _client(**overrides)
+    request_id = _proposed(client)
+    validated = client.post(f"{PREFIX}/template-requests/{request_id}/validate", headers=AUTH,
+                            json={"revision": 1, "requested_by": SLACK})
+    read = client.get(f"{PREFIX}/template-requests/{request_id}", headers=AUTH)
+    assert [response.json()["data"]["notice_in_thread"] for response in (validated, read)] == [ready, ready]
 
 
 def test_validating_looks_at_the_catalog_even_if_proposing_could_not() -> None:

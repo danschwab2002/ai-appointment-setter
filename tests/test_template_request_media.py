@@ -572,6 +572,15 @@ def test_proposing_and_validating_with_the_media_freezes_the_video_header() -> N
 
 
 @pytest.mark.usefixtures("_image")
+def test_with_media_nobody_sends_it_from_the_chat() -> None:
+    client = _ae_client(MediaEmulator(), **MEDIA_FLAGS, meta_templates_chat_submit_enabled=True)
+    proposed = client.post(f"{PREFIX}/template-requests", headers=AUTH, json=_media_body())
+    validated = client.post(f"{PREFIX}/template-requests/{proposed.json()['data']['request_id']}/validate",
+                            headers=AUTH, json={"revision": 1, "requested_by": {"slack_user": "U0DANSCHWAB1"}})
+    assert validated.status_code == 200 and validated.json()["data"]["can_submit"] is False
+
+
+@pytest.mark.usefixtures("_image")
 @pytest.mark.parametrize(("media", "media_id", "flags", "code"), [
     ({}, MEDIA, {}, "template_header_media_not_enabled"),
     ({}, "0f2a9c1e-5b7d-4e8f-9a0b-1c2d3e4f5a6b", MEDIA_FLAGS, "template_header_media_not_found"),

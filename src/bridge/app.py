@@ -209,7 +209,7 @@ from bridge.opt_out_confirmation import (
     validate_opt_out_confirmation_text,
 )
 from bridge import automation_expert_chatwoot, flow_approval, flow_change_api
-from bridge import template_approval, template_request, template_request_api
+from bridge import template_approval, template_chat_submit, template_request, template_request_api
 from bridge import agent_campaign_api, agent_campaigns, campaign_approval, campaign_judge_api
 from bridge import campaign_conversation
 from bridge import agent_global_pause
@@ -236,6 +236,7 @@ from bridge.flow_audience_sweeper import file_health_reader
 from bridge.flow_audience_wiring import FlowAudience, build_flow_audience
 from bridge.bulk_send_wiring import BulkSend, build_bulk_send
 from bridge.meta_templates import MetaTemplatesClient
+from bridge.template_status import CATALOG_WAITS as TEMPLATE_CATALOG_WAITS
 from bridge.template_status import MetaTemplateStatusWorker, TemplateStatusStore, slack_token_problem
 from slack_correlation.client import SlackClient
 from bridge.automation_expert_read import (
@@ -573,6 +574,9 @@ PORTABLE_RUNTIME_BOOLEAN_CAPABILITIES = frozenset({
     # con imagen o video. Portable: por instancia, prenderlo con META_APP_ID;
     # apagado, un borrador con encabezado_medio se bloquea al validarlo.
     "meta_templates_media_enabled",
+    # DAN-269 (template-request-v1 1.4.0): el AE manda la plantilla validada a
+    # pedido de un aprobador. Portable: por instancia, solo prenderlo.
+    "meta_templates_chat_submit_enabled",
     # 4.9 (agent-campaign-judge-v1): el AE pide el juez de una campana y el
     # bridge lo corre. Portable: por instancia, prenderlo con el SOUL comun.
     "automation_expert_judge_enabled",
@@ -1598,6 +1602,9 @@ class Settings:
     # de la app META_APP_ID. Apagado (el default), todo como hasta hoy.
     meta_templates_media_enabled: bool = False
     meta_app_id: str | None = None
+    # DAN-269 (META_TEMPLATES_CHAT_SUBMIT_ENABLED): un aprobador confirma el texto
+    # en el chat y el AE la manda a Meta. Apagado, la manda solo la pagina.
+    meta_templates_chat_submit_enabled: bool = False
     # F-146 parte 4: el SLACK_BOT_TOKEN de la app del Automation Expert, el unico
     # que puede escribir en su DM. Sin el, el sondeo corre y los avisos esperan.
     meta_templates_slack_bot_token: str | None = None
@@ -3448,6 +3455,10 @@ class Settings:
                 == "true"
             ),
             meta_app_id=(os.getenv("META_APP_ID", "").strip() or None),
+            meta_templates_chat_submit_enabled=(
+                os.getenv("META_TEMPLATES_CHAT_SUBMIT_ENABLED", "false").strip().lower()
+                == "true"
+            ),
             meta_graph_api_version=(
                 os.getenv("META_GRAPH_API_VERSION", "").strip() or "v23.0"
             ),
@@ -5990,6 +6001,8 @@ def create_app(
             instance_readiness["flow_approval"] = "enabled"
         if settings.meta_templates_enabled:
             instance_readiness["meta_templates"] = "enabled"
+        if settings.meta_templates_chat_submit_enabled:
+            instance_readiness["meta_templates_chat_submit"] = "enabled"
         if settings.bulk_send_enabled:
             # El masivo por el AE (encargo 6): solo con el flag; apagado, el
             # payload de /ready no cambia.
@@ -6497,6 +6510,7 @@ def create_app(
     flow_approval.check_settings(settings)
     # F-146: las solicitudes de plantilla exigen las rutas del agente y la pagina.
     template_request_api.check_settings(settings)
+    template_chat_submit.check_settings(settings)
     # E-355: las campanas exigen las rutas del agente, la pagina y la entrada.
     agent_campaign_api.check_settings(settings)
     # 5.3 de Z1: la instruccion temporal exige las rutas del agente y la pagina.
@@ -12761,6 +12775,16 @@ def create_app(
                     if meta_enforcement_live is not None
                     else None
                 ),
+                # El sondeo (abajo) pide la clave de servicio, y el aviso, el token del bot.
+                notices_ready=(
+                    settings.supabase_service_role_key is not None
+                    and slack_token_problem(settings.meta_templates_slack_bot_token) is None
+                ),
+                chat_submitters=(
+                    flow_approval.parse_approvers(settings.flow_approval_slack_approvers or "")
+                    if settings.meta_templates_chat_submit_enabled
+                    else None
+                ),
             )
             # F-146 parte 4 (template-request-v1 1.3.0): el sondeo y el aviso en
             # el hilo. Con el flag apagado este worker no existe.
@@ -12785,6 +12809,7 @@ def create_app(
                         else None
                     ),
                     slack_problem=slack_problem or "sin_token",
+                    catalog_waits=TEMPLATE_CATALOG_WAITS,
                 )
                 app.state.meta_template_status_worker = meta_template_status_worker
         if settings.agent_campaigns_enabled:
@@ -13164,6 +13189,20 @@ def create_app(
                     # Publicar el medio al mandar se nota en la capa en el acto (E4).
                     refresh_media=(header_media_refresher.refresh
                                    if header_media_refresher is not None else None),
+                    # DAN-269: el mismo envio, pedido por un aprobador en el chat.
+                    chat=(
+                        template_chat_submit.ChatSubmit(
+                            token=settings.automation_expert_change_token or "",
+                            chatwoot=control_client,
+                            inbox_id=settings.instance_manifest.chatwoot_inbox_id,
+                            notices_ready=(
+                                meta_template_status_worker is not None
+                                and slack_token_problem(settings.meta_templates_slack_bot_token) is None
+                            ),
+                            git_sha=os.getenv("GIT_SHA", "") or "unknown",
+                        )
+                        if settings.meta_templates_chat_submit_enabled else None
+                    ),
                 )
                 if settings.meta_templates_enabled else None,
                 # E-355: la pagina de una campana y su boton de publicar.

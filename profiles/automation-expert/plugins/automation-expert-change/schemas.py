@@ -175,8 +175,9 @@ VALIDATE_TEMPLATE = {
     "name": "validate_template",
     "description": (
         "Valida un borrador guardado y lo congela por 24 horas para que una persona de la lista lo revise "
-        "y lo mande a Meta desde la página. Si queda validada y sin bloqueos, deja en el chat el botón "
-        "para abrir esa página (approval_button). No manda nada a Meta."
+        "y lo mande a Meta. No manda nada a Meta. Validada y sin bloqueos, si trae can_submit en verdadero, "
+        "quien te habla la puede mandar desde el chat: con su sí a confirmation_text, submit_template_to_meta (no hay "
+        "botón). Si no, deja en el chat el botón para mandarla desde la página (approval_button)."
     ),
     "parameters": {
         "type": "object",
@@ -185,6 +186,46 @@ VALIDATE_TEMPLATE = {
             "revision": {"type": "integer", "minimum": 1, "description": "La revisión del borrador."},
         },
         "required": ["request_id", "revision"],
+        "additionalProperties": False,
+    },
+}
+
+SUBMIT_TEMPLATE_TO_META = {
+    "name": "submit_template_to_meta",
+    "description": (
+        "Manda a revisión de Meta una plantilla ya validada. Usala solo después de que quien te habla leyó el texto "
+        "tal como quedó y dijo que sí a mandarlo: el sistema lo comprueba. Con confirmation_text_not_shown o "
+        "confirmation_unclear no salió nada: cerrá tu respuesta con confirmation_text tal cual y esperá su sí en el "
+        "mensaje siguiente. No le escribe a ningún lead ni publica un flujo. Solo un "
+        "aprobador puede: con not_an_approver, quien te habla no lo es; con template_submit_not_enabled, no está "
+        "prendido en esta instancia. En los dos casos la manda un aprobador con el botón. result: enviada (Meta la "
+        "está revisando), meta_aprobada, meta_rechazada, ya_enviada (estaba mandada: no se mandó dos veces), "
+        "no_llego_a_meta (con send_error_text) o meta_sin_registrar. notice_in_thread dice si el sistema puede "
+        "avisar en el hilo cuando Meta conteste: en falso, no prometas un aviso."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "request_id": {**_REQUEST_ID, "description": "El id de la solicitud validada."},
+            "revision": {"type": "integer", "minimum": 1, "description": "La revisión que validaste."},
+        },
+        "required": ["request_id", "revision"],
+        "additionalProperties": False,
+    },
+}
+
+CHECK_TEMPLATE_IN_META = {
+    "name": "check_template_in_meta",
+    "description": (
+        "Mira directo en Meta cómo está una plantilla por su nombre exacto, también una que se pidió por fuera (a mano, "
+        "en la cuenta de WhatsApp). Por idioma: status (PENDING, APPROVED, REJECTED, PAUSED…), category y "
+        "ready_to_use: si un flujo ya la puede usar. Si está aprobada y faltaba en el catálogo, lo actualiza: puede "
+        "tardar unos segundos. found en falso: Meta no tiene ninguna con ese nombre. Solo lee."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {"name": {"type": "string", "description": "El nombre exacto, como marca_bienvenida_01."}},
+        "required": ["name"],
         "additionalProperties": False,
     },
 }

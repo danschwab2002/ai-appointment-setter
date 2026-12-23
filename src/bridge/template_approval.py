@@ -33,6 +33,7 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, Response
 
+from . import template_chat_submit
 from .flow_approval import (
     _FINGERPRINT,
     DISCARD_REASON_MAX,
@@ -380,7 +381,8 @@ def _with_handle(request_body: Mapping[str, Any], handle: str) -> dict[str, Any]
 
 def routes(*, meta: MetaTemplatesClient, daily_cap: int, product_name: str, with_media: bool = False,
            media_fetch: Callable[[str, str], Awaitable[tuple[MediaCheck, bytes | None]]] | None = None,
-           refresh_media: Callable[[], Awaitable[bool]] | None = None) -> Callable[[FastAPI, PageTools], None]:
+           refresh_media: Callable[[], Awaitable[bool]] | None = None,
+           chat: template_chat_submit.ChatSubmit | None = None) -> Callable[[FastAPI, PageTools], None]:
     """Las rutas, para ``register_flow_approval_routes(extra_routes=...)``.
 
     ``with_media`` (G1-17 E5, ``META_TEMPLATES_MEDIA_ENABLED``): un pedido con encabezado de imagen o video
@@ -388,6 +390,9 @@ def routes(*, meta: MetaTemplatesClient, daily_cap: int, product_name: str, with
     se vuelve a bajar el archivo, se compara el sha256 con el validado, se **publica** en la capa si estaba
     ``validada`` (el si a mandar la plantilla es el si al medio que va en ella), se sube a Meta y se crea la
     plantilla con el ``h``. Apagado, un pedido con medio no sale (``meta_media_not_enabled``).
+
+    ``chat`` (DAN-269, ``META_TEMPLATES_CHAT_SUBMIT_ENABLED``): suma las rutas del AE que mandan con este mismo
+    envio. None: solo la pagina.
     """
 
     def register(app: FastAPI, tools: PageTools) -> None:
@@ -507,6 +512,53 @@ def routes(*, meta: MetaTemplatesClient, daily_cap: int, product_name: str, with
                 return None, "meta_unexpected_answer"
             return template, None
 
+        async def _submit(*, request_id: str, session: str, fingerprint: str) -> tuple[str, str | None]:
+            """Aprueba, manda y anota, con la sesion de quien lo pide. Lo usan la pagina y el chat (DAN-269).
+
+            Devuelve el resultado (una clave de ``_DONE_OK`` o ``_DONE_WARN``, o el codigo del error del envio) y el
+            estado en que quedo la solicitud, si se sabe.
+            """
+            approved = await store.approve_template_request(instance, session_hash=session, request_id=request_id,
+                                                            fingerprint=fingerprint)
+            if approved.get("ok") is not True:
+                return str(approved.get("reason_code") or "meta_template_not_approved"), None
+            if approved.get("status") not in ("aprobada", "enviada"):
+                # Ya salio: un clic de mas no vuelve a Meta.
+                logger.info("flow_approval route=template_send request=%s result=already", request_id)
+                return "ya_enviada", str(approved.get("status"))
+            begun = await store.begin_template_send(instance, session_hash=session, request_id=request_id,
+                                                    fingerprint=fingerprint, daily_cap=daily_cap)
+            if begun.get("ok") is not True:
+                code = str(begun.get("reason_code") or "meta_template_not_approved")
+                logger.info("flow_approval route=template_send request=%s result=%s", request_id, code)
+                return code, None
+            template, error_code = await _deliver(begun, request_id=request_id, session=session)
+            try:
+                recorded = await store.record_template_sent(
+                    instance, session_hash=session, request_id=request_id,
+                    meta_template_id=template.template_id if template else None,
+                    meta_status=template.status if template else None,
+                    meta_category=template.category if template else None, error_code=error_code)
+            except (StoreUnavailable, StoreRejected):
+                logger.warning("flow_approval route=template_send request=%s result=not_recorded", request_id)
+                return "meta_sin_registrar", None
+            if error_code is not None:
+                logger.info("flow_approval route=template_send request=%s result=error code=%s", request_id, error_code)
+                return error_code, "enviada"
+            if recorded.get("ok") is not True:
+                code = str(recorded.get("reason_code") or "meta_template_not_sending")
+                logger.warning("flow_approval route=template_send request=%s result=%s", request_id, code)
+                return ("ya_enviada" if code == "meta_template_already_sent" else code), None
+            status = str(recorded.get("status"))
+            result = {"en_revision": "enviada", "aprobada_meta": "meta_aprobada",
+                      "rechazada": "meta_rechazada"}.get(status, "enviada")
+            logger.info("flow_approval route=template_send request=%s result=%s", request_id, result)
+            return result, status
+
+        if chat is not None:
+            template_chat_submit.register(app, tools, chat=chat, meta=meta, submit=_submit,
+                                          describe_error=describe_send_error)
+
         @app.post(PREFIX + "/t/{request_id}/send")
         async def template_request_send(request_id: str, request: Request) -> Response:
             if not _canonical_uuid(request_id):
@@ -519,32 +571,8 @@ def routes(*, meta: MetaTemplatesClient, daily_cap: int, product_name: str, with
             page = f"{PREFIX}/t/{request_id}"
             if not _FINGERPRINT.fullmatch(form["fingerprint"]):
                 return _page("Mandar a Meta", "Formulario inválido.", 422)
-            session = _sha(secret)
             try:
-                approved = await store.approve_template_request(instance, session_hash=session, request_id=request_id,
-                                                                fingerprint=form["fingerprint"])
-                if approved.get("ok") is not True:
-                    return tools.back(secret, page, hecho=str(approved.get("reason_code") or "meta_template_not_approved"))
-                if approved.get("status") not in ("aprobada", "enviada"):
-                    # Ya salio: un clic de mas no vuelve a Meta.
-                    logger.info("flow_approval route=template_send request=%s result=already", request_id)
-                    return tools.back(secret, page, hecho="ya_enviada")
-                begun = await store.begin_template_send(instance, session_hash=session, request_id=request_id,
-                                                        fingerprint=form["fingerprint"], daily_cap=daily_cap)
-                if begun.get("ok") is not True:
-                    code = str(begun.get("reason_code") or "meta_template_not_approved")
-                    logger.info("flow_approval route=template_send request=%s result=%s", request_id, code)
-                    return tools.back(secret, page, hecho=code)
-                template, error_code = await _deliver(begun, request_id=request_id, session=session)
-                try:
-                    recorded = await store.record_template_sent(
-                        instance, session_hash=session, request_id=request_id,
-                        meta_template_id=template.template_id if template else None,
-                        meta_status=template.status if template else None,
-                        meta_category=template.category if template else None, error_code=error_code)
-                except (StoreUnavailable, StoreRejected):
-                    logger.warning("flow_approval route=template_send request=%s result=not_recorded", request_id)
-                    return tools.back(secret, page, hecho="meta_sin_registrar")
+                result, _ = await _submit(request_id=request_id, session=_sha(secret), fingerprint=form["fingerprint"])
             except SessionInvalid:
                 return login(request_id)
             except StoreRejected as rejected:
@@ -553,17 +581,6 @@ def routes(*, meta: MetaTemplatesClient, daily_cap: int, product_name: str, with
                 return tools.back(secret, page, hecho=rejected.code)
             except StoreUnavailable:
                 return _page("Mandar a Meta", "El almacén no contestó. Probá en un rato.", 503)
-            if error_code is not None:
-                logger.info("flow_approval route=template_send request=%s result=error code=%s", request_id, error_code)
-                return tools.back(secret, page, hecho=error_code)
-            if recorded.get("ok") is not True:
-                code = str(recorded.get("reason_code") or "meta_template_not_sending")
-                logger.warning("flow_approval route=template_send request=%s result=%s", request_id, code)
-                return tools.back(secret, page, hecho="ya_enviada" if code == "meta_template_already_sent" else code)
-            status = recorded.get("status")
-            result = {"en_revision": "enviada", "aprobada_meta": "meta_aprobada", "rechazada": "meta_rechazada"}.get(
-                str(status), "enviada")
-            logger.info("flow_approval route=template_send request=%s result=%s", request_id, result)
             return tools.back(secret, page, hecho=result)
 
         @app.post(PREFIX + "/t/{request_id}/discard")

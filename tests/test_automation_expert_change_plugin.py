@@ -29,6 +29,8 @@ TOOLS = ["get_flow_definitions", "propose_flow_change", "validate_flow_change", 
          "list_flow_changes", "list_templates",
          # template-request-v1 (E-356, F-146 parte 5): guardan y validan, ninguna manda a Meta.
          "propose_template", "validate_template", "list_template_requests", "get_template_request",
+         # DAN-269: la manda un aprobador desde el chat; no le escribe a nadie.
+         "submit_template_to_meta", "check_template_in_meta",
          # automation-expert-chatwoot-v1 (E-256, F-143): la herramienta acotada de Chatwoot.
          "list_chatwoot_labels", "create_chatwoot_label", "add_chatwoot_label_to_conversation",
          "list_chatwoot_macros",
@@ -768,3 +770,209 @@ def test_the_template_media_tools_send_only_template_and_link(bridge: type[_Brid
     # Sin TEMPLATE_MEDIA_LAYER_ENABLED las rutas no existen: FastAPI contesta su 404 generico.
     bridge.routes[f"GET {PREFIX}/template-media?estado=abiertas"] = (404, {"detail": "Not Found"})
     assert json.loads(tools.list_template_media({})) == {"error": "template_media_not_enabled"}
+
+
+# --- mandar la plantilla desde el chat y mirarla en Meta (template-request-v1 1.4.0, DAN-269)
+
+
+SUBMIT = f"{PREFIX}/template-requests/{REQUEST}/submit"
+
+
+# Lo congelado al validar: la salida real de la base (tests/fixtures/meta_template_requests/rpc_outputs.json).
+VALIDATED = json.loads((Path(__file__).parent / "fixtures/meta_template_requests/rpc_outputs.json").read_text(
+    encoding="utf-8"))["got"]
+REVISION = VALIDATED["revision"]
+
+
+def _confirming(bridge: type[_Bridge], *, reply: str = "Sí, mándala", shown: str | None = None,
+                sender: str = "U0123456789") -> tuple[ModuleType, str]:
+    """La persona leyó la plantilla validada y contestó ``reply``."""
+    tools = _tools()
+    preview = VALIDATED["validation"]["preview"]
+    bridge.routes[f"GET {PREFIX}/template-requests/{REQUEST}"] = (
+        200, _tpl({"request_id": REQUEST, "revision": REVISION, "preview": preview}))
+    text = tools.template_confirmation.render(preview["burbuja"])
+    tools.template_confirmation.remember_turn(
+        session_id="s1", user_message=reply, sender_id=sender, conversation_history=[
+            {"role": "assistant", "content": text if shown is None else shown},
+            {"role": "user", "content": reply}])
+    return tools, text
+
+
+def _submit_body(bridge: type[_Bridge]) -> dict[str, Any]:
+    return json.loads(str(next(call for call in bridge.seen if call["path"] == SUBMIT)["body"]))
+
+
+def test_who_sends_a_template_comes_from_the_slack_session_never_from_the_model(bridge: type[_Bridge]) -> None:
+    bridge.routes[f"POST {SUBMIT}"] = (200, _envelope({"result": "enviada", "notice_in_thread": True}))
+    tools, _ = _confirming(bridge)
+    out = json.loads(tools.submit_template_to_meta(
+        {"request_id": REQUEST, "revision": REVISION, "requested_by": {"slack_user": "UOTRAPERSONA"},
+         "confirmed": False}, session_id="s1"))
+    assert out["data"]["result"] == "enviada"
+    assert _submit_body(bridge) == {"revision": REVISION, "requested_by": {"slack_user": "U0123456789"},
+                                    "confirmed": True}
+
+
+@pytest.mark.parametrize("reply", [
+    "Sí", "dale, mandala", "ok", "perfecto, envíala a Meta", "Sí, así está bien", ":+1:", "listo, no hay problema",
+    "Ah, ok, no sabía eso de los botones. Igual mándala así tal cual", "Sí, mándala así. Lo de la computadora no me preocupa.",
+    "Sí, mándala. ¿Cuánto tarda?", "dale, mándala y después vemos el flujo",
+])
+def test_a_clear_yes_confirms(bridge: type[_Bridge], reply: str) -> None:
+    tools, _ = _confirming(bridge, reply=reply)
+    assert tools.template_confirmation.check("s1", "U0123456789", VALIDATED["validation"]["preview"]["burbuja"]) is None
+
+
+@pytest.mark.parametrize("reply", [
+    "no", "todavía no la mandes", "¿la mando yo?", "Sí. No, espera", "dale, ¿y si le cambiamos el botón?", "sí, pero cambia el botón", "¿ya la mandaste?", "mejor quítale la última frase",
+    "hoy hace calor", "sí " + "x" * 400,
+])
+def test_without_a_clear_yes_it_is_not_sent_and_the_text_comes_back(bridge: type[_Bridge], reply: str) -> None:
+    bridge.routes[f"POST {SUBMIT}"] = (409, {"detail": "confirmation_required"})
+    tools, text = _confirming(bridge, reply=reply)
+    out = json.loads(tools.submit_template_to_meta({"request_id": REQUEST, "revision": REVISION}, session_id="s1"))
+    assert (out["error"], out["confirmation_text"]) == ("confirmation_unclear", text)
+    assert _submit_body(bridge)["confirmed"] is False
+
+
+def test_a_yes_to_another_text_category_button_or_link_does_not_count(bridge: type[_Bridge]) -> None:
+    bridge.routes[f"POST {SUBMIT}"] = (409, {"detail": "confirmation_required"})
+    _, text = _confirming(bridge)
+    for old, new in (("ha sido confirmada", "quedó confirmada"), ("utilidad", "marketing"),
+                     ("Completar mi perfil", "Llenar encuesta"), ("mzopWTpQae8TDBph9", "otroLink"),
+                     ("Notificación", "Bienvenida")):
+        assert old in text
+        tools, _ = _confirming(bridge, shown=text.replace(old, new))
+        out = json.loads(tools.submit_template_to_meta({"request_id": REQUEST, "revision": REVISION},
+                                                       session_id="s1"))
+        assert out["error"] == "confirmation_text_not_shown", old
+    assert all(json.loads(str(call["body"]))["confirmed"] is False for call in bridge.seen if call["path"] == SUBMIT)
+
+
+def test_the_example_of_a_changing_value_is_free_and_the_text_around_it_is_not(bridge: type[_Bridge]) -> None:
+    # El ejemplo del pedido es siempre el producto principal: la persona aprueba con el suyo.
+    bubble = VALIDATED["validation"]["preview"]["burbuja"]
+    _, text = _confirming(bridge)
+    assert "Alimenta tu Tiroides" not in text and "Tu inscripción en [el producto que compró] ha sido" in text
+    for product in ("El Taller de la Longevidad |LNC|", "[el producto que compró]"):
+        tools, _ = _confirming(bridge, shown=text.replace("[el producto que compró]", product))
+        assert tools.template_confirmation.check("s1", "U0123456789", bubble) is None
+    tools, _ = _confirming(bridge, shown=text.replace("[el producto que compró]", ""))
+    assert tools.template_confirmation.check("s1", "U0123456789", bubble) == "confirmation_text_not_shown"
+
+
+def test_the_name_keeps_the_example_and_the_text_keeps_its_brackets() -> None:
+    render = _tools().template_confirmation.render
+    text = render({"cuerpo": "Hola [nombre], ya eres parte de [producto].\n\nPago: [medio_de_pago].",
+                   "cuerpo_con_ejemplo": "Hola María, ya eres parte de El Protocolo.\n\nPago: OXXO.",
+                   "categoria": "MARKETING", "encabezado": None, "pie": "Equipo", "botones": [
+                       {"tipo": "respuesta", "texto": "Gracias"}, {"tipo": "respuesta", "texto": "No más mensajes"}]})
+    assert text == ("> Hola María, ya eres parte de [el producto que compró].\n>\n> Pago: OXXO.\n>\n> Equipo\n\n"
+                    "Donde dice [el producto que compró] va el nombre de su producto, sin corchetes. "
+                    "Con los botones «Gracias», «No más mensajes». Va como mensaje de marketing.\n\n¿La mando a Meta así?")
+
+
+def test_a_link_copied_wrong_by_the_model_is_neither_saved_nor_sent(bridge: type[_Bridge]) -> None:
+    # Pasó en 3 de 16 charlas con el modelo real: una letra de menos en un link de formulario.
+    good = VALIDATED["draft"]["botones"][0]["url"]
+    tools, text = _confirming(bridge)
+    tools.template_confirmation.remember_turn(
+        session_id="s1", user_message="sí", sender_id="U0123456789", conversation_history=[
+            {"role": "user", "content": f"El link es <{good}x>."}, {"role": "assistant", "content": text},
+            {"role": "user", "content": "sí"}])
+    bridge.routes[f"POST {SUBMIT}"] = (409, {"detail": "confirmation_required"})
+    out = json.loads(tools.submit_template_to_meta({"request_id": REQUEST, "revision": REVISION}, session_id="s1"))
+    assert out["error"] == "confirmation_link_differs"
+    seen = len(bridge.seen)
+    out = json.loads(tools.propose_template({"template": VALIDATED["draft"], "purpose": "la bienvenida"}, session_id="s1"))
+    assert (out["error"], out["link"]) == ("confirmation_link_differs", {"guardado": good, "de_la_persona": good + "x"})
+    assert len(bridge.seen) == seen
+    # Sin un link suyo del mismo sitio no hay con qué comparar, y el suyo pasa.
+    assert tools.template_confirmation.mistyped_link("s2", VALIDATED["draft"]["botones"]) is None
+    tools.template_confirmation.remember_turn(session_id="s1", user_message=f"es {good}.", conversation_history=[])
+    assert tools.template_confirmation.mistyped_link("s1", VALIDATED["draft"]["botones"]) is None
+
+
+def test_the_yes_of_another_session_or_person_does_not_count(bridge: type[_Bridge]) -> None:
+    bubble = VALIDATED["validation"]["preview"]["burbuja"]
+    tools, _ = _confirming(bridge)
+    assert tools.template_confirmation.check("s2", "U0123456789", bubble) == "confirmation_text_not_shown"
+    assert tools.template_confirmation.check(None, "U0123456789", bubble) == "confirmation_text_not_shown"
+    assert tools.template_confirmation.check("s1", "UOTRAPERSONA", bubble) == "confirmation_text_not_shown"
+
+
+def test_slack_formatting_around_the_text_does_not_matter(bridge: type[_Bridge]) -> None:
+    tools, text = _confirming(bridge)
+    tools, _ = _confirming(bridge, shown="*Quedó así:*\n\n" + text.replace("> ", "  _").replace("«", '"'))
+    assert tools.template_confirmation.check(
+        "s1", "U0123456789", VALIDATED["validation"]["preview"]["burbuja"]) is None
+
+
+def test_the_last_thing_read_is_the_last_answer_with_text_not_a_tool_call(bridge: type[_Bridge]) -> None:
+    tools, text = _confirming(bridge)
+    tools.template_confirmation.remember_turn(
+        session_id="s1", user_message="sí", sender_id="U0123456789", conversation_history=[
+            {"role": "assistant", "content": text}, {"role": "user", "content": "¿y el flujo?"},
+            {"role": "assistant", "content": "El flujo sigue guardado."}, {"role": "assistant", "content": ""},
+            {"role": "user", "content": "sí"}])
+    assert tools.template_confirmation.check(
+        "s1", "U0123456789", VALIDATED["validation"]["preview"]["burbuja"]) == "confirmation_text_not_shown"
+
+
+def test_the_turn_is_remembered_only_in_this_profile() -> None:
+    plugin = _load_plugin()
+    for profile, expected in (("automation-expert", True), ("otro", False)):
+        hooks: dict[str, Any] = {}
+        plugin.register(SimpleNamespace(profile_name=profile, register_tool=lambda **_: None,
+                                        register_hook=lambda name, callback: hooks.__setitem__(name, callback)))
+        assert ("pre_llm_call" in hooks) is expected
+
+
+def test_a_send_outside_slack_or_without_its_revision_does_not_leave(
+    bridge: type[_Bridge], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tools = _tools()
+    assert json.loads(tools.submit_template_to_meta({"request_id": REQUEST})) == {"error": "invalid_body"}
+    monkeypatch.setenv("HERMES_SESSION_PLATFORM", "cli")
+    assert json.loads(tools.submit_template_to_meta({"request_id": REQUEST, "revision": 1})) == {
+        "error": "requested_by_unavailable"}
+    assert bridge.seen == []
+
+
+@pytest.mark.parametrize("status,detail,error", [
+    (403, "not_an_approver", "not_an_approver"),
+    (409, "meta_template_daily_cap", "meta_template_daily_cap"),
+    (409, "meta_template_not_validated", "meta_template_not_validated"),
+    (409, "template_submit_page_only", "template_submit_page_only"),
+    (404, "Not Found", "template_submit_not_enabled"),
+    (404, "meta_template_request_not_found", "meta_template_request_not_found"),
+])
+def test_a_refused_send_says_why(bridge: type[_Bridge], status: int, detail: str, error: str) -> None:
+    bridge.routes[f"POST {SUBMIT}"] = (status, {"detail": detail})
+    tools, _ = _confirming(bridge)
+    assert json.loads(tools.submit_template_to_meta({"request_id": REQUEST, "revision": REVISION},
+                                                    session_id="s1")) == {"error": error}
+    # Sin el sí, el motivo es el mismo: a quien no puede mandarla no se le pide que confirme.
+    assert json.loads(tools.submit_template_to_meta({"request_id": REQUEST, "revision": REVISION})) == {"error": error}
+
+
+def test_an_old_revision_is_not_even_asked(bridge: type[_Bridge]) -> None:
+    tools, _ = _confirming(bridge)
+    assert json.loads(tools.submit_template_to_meta({"request_id": REQUEST, "revision": REVISION + 1},
+                                                    session_id="s1")) == {"error": "meta_template_revision_mismatch"}
+    assert [call["method"] for call in bridge.seen] == ["GET"]
+
+
+def test_a_template_is_looked_up_in_meta_by_its_exact_name(bridge: type[_Bridge]) -> None:
+    path = f"GET {PREFIX}/meta-templates/marca_bienvenida_01"
+    bridge.routes[path] = (200, _envelope({"found": True}))
+    tools = _tools()
+    assert json.loads(tools.check_template_in_meta({"name": "marca_bienvenida_01"}))["data"]["found"] is True
+    bridge.routes[path] = (404, {"detail": "Not Found"})
+    assert json.loads(tools.check_template_in_meta({"name": "marca_bienvenida_01"})) == {
+        "error": "template_submit_not_enabled"}
+    seen = len(bridge.seen)
+    for name in ("../flow-store", "Con Espacios", None):
+        assert json.loads(tools.check_template_in_meta({"name": name})) == {"error": "invalid_query"}
+    assert len(bridge.seen) == seen
