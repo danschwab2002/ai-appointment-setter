@@ -7,7 +7,7 @@ sus herramientas.
 
 from .approval_button import ACTION_ID, ack_only
 from .template_confirmation import block_send_by_voice, correct_false_send, remember_turn
-from . import voice_notes
+from . import local_times, voice_notes
 from .schemas import (
     ADD_CHATWOOT_LABEL_TO_CONVERSATION,
     CREATE_CHATWOOT_LABEL,
@@ -134,10 +134,14 @@ from .tools import (  # noqa: E402
     validate_template_media,
 )
 
+# automation-expert-local-times-v1 (DAN-278): una hora de un lugar, escrita en los demás.
+from .schemas import CONVERTIR_HORA  # noqa: E402
+from .tools import convertir_hora  # noqa: E402
+
 _TEMPLATE_TOOLS = frozenset({"propose_template", "validate_template", "list_template_requests",
                              "get_template_request", "submit_template_to_meta", "check_template_in_meta"})
 _TOOLS = frozenset({"get_flow_definitions", "propose_flow_change", "validate_flow_change", "get_flow_change",
-                    "list_flow_changes", "list_templates",
+                    "list_flow_changes", "list_templates", "convertir_hora",
                     # automation-expert-chatwoot-v1 (F-143): la herramienta acotada de Chatwoot.
                     "list_chatwoot_labels", "create_chatwoot_label", "add_chatwoot_label_to_conversation",
                     "list_chatwoot_macros", "create_chatwoot_label_macro",
@@ -184,6 +188,11 @@ def make_profile_guard(profile_name):
         return None
 
     return refuse_outside_profile
+
+
+def finish_reply(**kwargs):
+    """transform_llm_output: Hermes usa el primer texto que vuelve, así que las dos correcciones van en orden acá."""
+    return correct_false_send(**kwargs) or local_times.correct_reply(**kwargs)
 
 
 def register(ctx):
@@ -246,13 +255,16 @@ def register(ctx):
         ("validate_template_media", VALIDATE_TEMPLATE_MEDIA, validate_template_media),
         ("get_template_media", GET_TEMPLATE_MEDIA, get_template_media),
         ("list_template_media", LIST_TEMPLATE_MEDIA, list_template_media),
+        ("convertir_hora", CONVERTIR_HORA, convertir_hora),
     ):
         ctx.register_tool(name=name, toolset="automation_expert_change", schema=schema, handler=handler)
     ctx.register_hook("pre_tool_call", make_profile_guard(getattr(ctx, "profile_name", None)))
     # DAN-269: qué leyó y qué contestó la persona, para comprobar su sí antes de mandar una plantilla a Meta.
     if getattr(ctx, "profile_name", None) == PROFILE_NAME:
         ctx.register_hook("pre_llm_call", remember_turn)
-        ctx.register_hook("transform_llm_output", correct_false_send)
+        ctx.register_hook("pre_llm_call", local_times.remember_turn)
+        ctx.register_hook("transform_llm_output", finish_reply)
+        ctx.register_hook("transform_tool_result", local_times.annotate)
         # automation-expert-voice-v1: los audios por Slack.
         ctx.register_hook("pre_gateway_dispatch", voice_notes.drop_other_files)
         ctx.register_hook("pre_tool_call", block_send_by_voice)

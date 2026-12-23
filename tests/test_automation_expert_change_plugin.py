@@ -58,7 +58,9 @@ TOOLS = ["get_flow_definitions", "propose_flow_change", "validate_flow_change", 
          "get_knowledge", "preview_knowledge_change", "propose_knowledge_change",
          "get_knowledge_change", "list_knowledge_changes",
          "propose_offer", "validate_offer", "get_offer", "list_offers",
-         "propose_template_media", "validate_template_media", "get_template_media", "list_template_media"]
+         "propose_template_media", "validate_template_media", "get_template_media", "list_template_media",
+         # automation-expert-local-times-v1 (DAN-278): convierte una hora; no llama al bridge.
+         "convertir_hora"]
 
 
 def _load_plugin() -> ModuleType:
@@ -667,20 +669,21 @@ def test_the_temporary_instruction_tools_go_to_their_routes_with_who_asks_from_t
 
     bridge.routes[f"POST {PREFIX}/temporary-instructions/preview"] = respond(200, {"ok": True})
     bridge.routes[f"POST {PREFIX}/temporary-instructions"] = respond(201, {"instruction_id": PROPOSAL})
-    params = {"texto": "Hoy no ofrezcas cupón.", "hasta": "2026-11-28T23:59:00-06:00"}
+    params = {"texto": "Hoy no ofrezcas cupón.", "hasta": "2026-11-28T23:59", "lugar": "México"}
+    instruction = {"texto": params["texto"], "hasta": "2026-11-28T23:59:00-06:00"}
     assert json.loads(tools.preview_temporary_instruction(params))["data"]["ok"] is True
-    assert json.loads(str(bridge.seen[-1]["body"])) == {"instruction": params}
+    assert json.loads(str(bridge.seen[-1]["body"])) == {"instruction": instruction}
     proposed = json.loads(tools.propose_temporary_instruction({**params, "purpose": "Black sin cupón"}))
     assert proposed["data"]["instruction_id"] == PROPOSAL
     sent = json.loads(str(bridge.seen[-1]["body"]))
-    assert sent == {"instruction": params, "purpose": "Black sin cupón", "requested_by": {"slack_user": "U0123456789"}}
+    assert sent == {"instruction": instruction, "purpose": "Black sin cupón", "requested_by": {"slack_user": "U0123456789"}}
 
 
 def test_a_blocked_instruction_comes_back_with_its_blocks(bridge: type[_Bridge]) -> None:
     bridge.routes[f"POST {PREFIX}/temporary-instructions"] = (422, {
         "detail": "temporary_instruction_blocked",
         "data": {"blocks": [{"code": "temporary_instruction_amount", "field": "texto"}], "warnings": []}})
-    out = json.loads(_tools().propose_temporary_instruction({"texto": "USD 37", "hasta": "2026-11-28T23:59:00Z",
+    out = json.loads(_tools().propose_temporary_instruction({"texto": "USD 37", "hasta": "2026-11-28T23:59", "lugar": "México",
                                                              "purpose": "x"}))
     assert out == {"error": "temporary_instruction_blocked",
                    "blocks": [{"code": "temporary_instruction_amount", "field": "texto"}], "warnings": []}
@@ -690,7 +693,7 @@ def test_the_temporary_instruction_tools_never_publish_nor_retire_and_never_send
     bridge: type[_Bridge],
 ) -> None:
     tools = _tools()
-    assert json.loads(tools.propose_temporary_instruction({"texto": "x", "hasta": "2026-11-28T23:59:00Z",
+    assert json.loads(tools.propose_temporary_instruction({"texto": "x", "hasta": "2026-11-28T23:59", "lugar": "México",
                                                            "purpose": "Llamar al 5512345678"})) == {
         "error": "identifier_not_allowed"}
     assert json.loads(tools.get_temporary_instruction({"instruction_id": "no"})) == {"error": "invalid_instruction_id"}

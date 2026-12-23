@@ -2,6 +2,31 @@
 
 _FLOW_ID = {"type": "string", "format": "uuid"}
 
+# automation-expert-local-times-v1 (DAN-278): la hora va como la dijo la persona, y la convierte el sistema.
+_PLACE = {"type": "string", "maxLength": 60,
+          "description": "El país o la ciudad de esa hora, como lo dijo la persona (Argentina, Miami). Si no lo dijo, preguntalo."}
+
+CONVERTIR_HORA = {
+    "name": "convertir_hora",
+    "description": (
+        "La única forma de saber qué hora es en otro país. Usala siempre antes de escribir una hora en más de un lugar, "
+        "antes de un resumen que lleve una hora, y si la persona discute una conversión. Devuelve texto (cópialo tal "
+        "cual), cuanto_falta y ahora (el día y la hora de este momento). Sin fecha_hora, solo ahora. Nunca hagas la cuenta."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "fecha_hora": {"type": "string", "maxLength": 40,
+                           "description": "Como la dijo la persona, sin convertir y sin zona: AAAA-MM-DDTHH:MM, "
+                                          "«hoy 16:00» o «mañana 16:00»."},
+            "lugar": _PLACE,
+            "en": {"type": "array", "items": {"type": "string"}, "maxItems": 6,
+                   "description": "Otros lugares. Argentina, Colombia y México van siempre."},
+        },
+        "additionalProperties": False,
+    },
+}
+
 GET_FLOW_DEFINITIONS = {
     "name": "get_flow_definitions",
     "description": (
@@ -409,8 +434,8 @@ _CAMPAIGN = {
     "type": "object",
     "description": (
         "La campaña: clave (corta, minúsculas y guiones), nombre (lo que titula el bloque), etiqueta y "
-        "macro_etiqueta (de create_chatwoot_label_macro), desde y hasta (fecha y hora con zona, por ejemplo "
-        "2026-11-20T00:00:00-06:00; hasta es exclusivo), palabras_clave (lista de 1 a 8) y/o pregunta_entrada "
+        "macro_etiqueta (de create_chatwoot_label_macro), desde y hasta (AAAA-MM-DDTHH:MM, sin zona y sin convertir; "
+        "hasta es exclusivo) y lugar (el país o la ciudad de esas horas, también las de las fases), palabras_clave (lista de 1 a 8) y/o pregunta_entrada "
         "(una línea). entra_por_etiqueta (true: entra quien recibe la etiqueta de la campaña por un flujo que la "
         "pone, por ejemplo al comprar o al dejar el carrito; con esto las palabras clave y la pregunta son "
         "opcionales, y si las lleva va igual. Sin esto, la compra puede pausar al agente y no le contesta. Si "
@@ -435,6 +460,7 @@ _CAMPAIGN = {
         "macro_etiqueta": {"type": "integer", "description": "El id del macro: un número, sin comillas."},
         "desde": {"type": "string"},
         "hasta": {"type": "string"},
+        "lugar": _PLACE,
         "palabras_clave": _TEXTS,
         "pregunta_entrada": {"type": "string"},
         "entra_por_etiqueta": {"type": "boolean"},
@@ -447,7 +473,7 @@ _CAMPAIGN = {
         "faq": _QUESTIONS,
         "preguntas_del_alta": _QUESTIONS,
     },
-    "required": ["clave", "nombre", "etiqueta", "macro_etiqueta", "desde", "hasta", "asesoramiento"],
+    "required": ["clave", "nombre", "etiqueta", "macro_etiqueta", "desde", "hasta", "lugar", "asesoramiento"],
 }
 
 PREVIEW_CAMPAIGN = {
@@ -641,8 +667,9 @@ PROPOSE_BULK_SEND = {
         "«No más mensajes»; si no la tiene, vuelve bulk_send_template_without_opt_out y next dice qué ofrecer "
         "(pedirla a Meta con pedir-plantilla-a-meta). template_variables va en el orden de los marcadores "
         "del cuerpo: un texto fijo o {\"de\": \"nombre\"} para el primer nombre de cada persona de la lista. "
-        "scheduled_at es la hora central del envío, ISO 8601 con zona (al menos 1 hora y como mucho 30 días "
-        "adelante); el envío se reparte alrededor de esa hora (window_mode centrada, el default) o arranca a "
+        "fecha_hora es la hora central del envío y lugar, de dónde es esa hora: los dos como los dijo la persona, sin "
+        "convertir (al menos 1 hora y como mucho 30 días adelante). La persona tiene que haber leído esa hora antes: "
+        "sale de convertir_hora. cuando.texto es la hora guardada: cópialo. El envío se reparte alrededor de esa hora (window_mode centrada, el default) o arranca a "
         "esa hora (desde_la_hora). header_image_url (o header_media_url, es lo mismo) solo si la plantilla tiene "
         "imagen o video en el encabezado: el link https del archivo. Si la plantilla tiene video y vuelve "
         "bulk_send_template_header_unsupported, esta instancia no tiene el video prendido. "
@@ -672,7 +699,9 @@ PROPOSE_BULK_SEND = {
                                  "description": "https de la imagen o del video (MP4) del encabezado."},
             "header_media_url": {"type": "string",
                                  "description": "Lo mismo que header_image_url, con otro nombre."},
-            "scheduled_at": {"type": "string", "description": "La hora central, ISO 8601 con zona."},
+            "fecha_hora": {"type": "string", "maxLength": 40,
+                           "description": "La hora central, como la dijo la persona: AAAA-MM-DDTHH:MM, sin zona."},
+            "lugar": _PLACE,
             "campaign_label": {"type": "string",
                                "description": "La etiqueta de la campaña que se le pone a cada conversación."},
             "product_refs": {"type": "array", "items": {"type": "string"},
@@ -682,7 +711,7 @@ PROPOSE_BULK_SEND = {
                          "description": ("A quién va: prospectos (default) o compradoras (un envío para quienes "
                                          "ya compraron; no se saltean ni las que compraron ni las clientas).")},
         },
-        "required": ["template_name", "scheduled_at"],
+        "required": ["template_name", "fecha_hora", "lugar"],
         "additionalProperties": False,
     },
 }
@@ -725,8 +754,8 @@ PAUSAR_AGENTE = {
         "tienen una etiqueta de Chatwoot (alcance etiqueta, valor = la etiqueta) o en las de un producto "
         "(alcance producto, valor = la clave del producto). No manda nada a nadie y no toca los flujos, que "
         "tienen su propia pausa en la página. Lo que entre durante la pausa queda en Chatwoot para el equipo. "
-        "Solo a pedido de un aprobador: con not_an_approver, quien te habla no lo es. hasta es opcional (ISO con "
-        "zona, entre 5 minutos y 7 días): sin hasta, sigue hasta que alguien la saque. motivo, siempre."
+        "Solo a pedido de un aprobador: con not_an_approver, quien te habla no lo es. hasta es opcional (con "
+        "lugar, entre 5 minutos y 7 días): sin hasta, sigue hasta que alguien la saque. motivo, siempre."
     ),
     "parameters": {
         "type": "object",
@@ -735,7 +764,8 @@ PAUSAR_AGENTE = {
             "valor": {"type": "string", "maxLength": 64,
                       "description": "La etiqueta o la clave del producto. Con todas, no va."},
             "hasta": {"type": "string", "maxLength": 40,
-                      "description": "Cuándo se levanta sola, ISO 8601 con zona (2026-11-29T21:00:00-06:00)."},
+                      "description": "Cuándo se levanta sola: AAAA-MM-DDTHH:MM o «hoy 21:00», sin zona. Va con lugar."},
+            "lugar": _PLACE,
             "motivo": {"type": "string", "maxLength": 500, "description": "Por qué, en una frase."},
         },
         "required": ["alcance", "motivo"],
@@ -782,7 +812,7 @@ _INSTRUCTION_TEXT = {
 }
 _INSTRUCTION_UNTIL = {
     "type": "string",
-    "description": ("Hasta cuándo vale: fecha y hora con zona (por ejemplo 2026-11-28T23:59:00-06:00). "
+    "description": ("Hasta cuándo vale: AAAA-MM-DDTHH:MM, como lo dijo la persona, sin zona y sin convertir. "
                     "Obligatorio, en el futuro y a lo sumo 7 días desde ahora. Después el agente la deja de usar solo."),
 }
 
@@ -795,8 +825,8 @@ PREVIEW_TEMPORARY_INSTRUCTION = {
     ),
     "parameters": {
         "type": "object",
-        "properties": {"texto": _INSTRUCTION_TEXT, "hasta": _INSTRUCTION_UNTIL},
-        "required": ["texto", "hasta"],
+        "properties": {"texto": _INSTRUCTION_TEXT, "hasta": _INSTRUCTION_UNTIL, "lugar": _PLACE},
+        "required": ["texto", "hasta", "lugar"],
         "additionalProperties": False,
     },
 }
@@ -813,10 +843,11 @@ PROPOSE_TEMPORARY_INSTRUCTION = {
         "properties": {
             "texto": _INSTRUCTION_TEXT,
             "hasta": _INSTRUCTION_UNTIL,
+            "lugar": _PLACE,
             "purpose": {"type": "string", "minLength": 1, "maxLength": 500,
                         "description": "Para qué es, en una línea, como lo pidió la persona. Sin teléfonos ni mails."},
         },
-        "required": ["texto", "hasta", "purpose"],
+        "required": ["texto", "hasta", "lugar", "purpose"],
         "additionalProperties": False,
     },
 }
@@ -892,10 +923,11 @@ EXPORT_CONTACTS = {
                                              "no esperan el primer mensaje. Va solo con desde y hasta."},
                     "desde": {"type": "string",
                               "description": "Con lista: desde AAAA-MM-DD (el día entero, en la zona de la "
-                                             "instancia) o un instante ISO 8601 con zona. Obligatorio."},
+                                             "instancia) o una hora exacta, AAAA-MM-DDTHH:MM, con lugar. Obligatorio."},
                     "hasta": {"type": "string",
-                              "description": "Con lista: hasta AAAA-MM-DD (incluido) o un instante ISO 8601 con "
-                                             "zona (no incluido). Sin hasta, hasta ahora."},
+                              "description": "Con lista: hasta AAAA-MM-DD (incluido) o una hora exacta, "
+                                             "AAAA-MM-DDTHH:MM, con lugar (no incluida). Sin hasta, hasta ahora."},
+                    "lugar": {**_PLACE, "description": "Solo si desde o hasta llevan hora: el lugar de esa hora."},
                 },
                 "additionalProperties": False,
             },

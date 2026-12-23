@@ -246,7 +246,7 @@ def test_the_ae_plugin_takes_header_media_url_as_an_alias(monkeypatch: pytest.Mo
     sent: list[dict[str, Any]] = []
     monkeypatch.setattr(tools, "_requested_by", lambda: {"slack_user": "U0PIDEALAE1"})
     monkeypatch.setattr(tools, "_request", lambda method, path, body: sent.append(body) or {"data": {}})
-    base = {"template_name": "att1_entrevista_vouch_fija_01", "scheduled_at": "2026-12-12T19:00:00-06:00"}
+    base = {"template_name": "att1_entrevista_vouch_fija_01", "fecha_hora": "2026-12-12T19:00", "lugar": "México"}
     tools.propose_bulk_send({**base, "header_media_url": LINK})
     assert sent[-1]["header_image_url"] == LINK and "header_media_url" not in sent[-1]
     tools.propose_bulk_send({**base, "header_media_url": LINK, "header_image_url": LINK})

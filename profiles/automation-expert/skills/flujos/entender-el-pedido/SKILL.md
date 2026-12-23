@@ -7,6 +7,8 @@ description: "Qué se quiere lograr y qué piezas van. Siempre primero"
 
 **Cargala antes de tu primera respuesta si alguien quiere que algo pase con su gente:** que les llegue un mensaje, que queden con una etiqueta, que el agente sepa o conteste algo, un taller, un lanzamiento, una promo, un evento. También si ya te dijo «quiero un flujo» o «hagamos una campaña». No hace falta para una pregunta sobre lo que ya pasó, ni para un cambio puntual en algo que existe («la espera del carrito a 2 horas»): ahí va directo la guía de ese trabajo.
 
+**Un mensaje a una lista que trae la persona** (un archivo, o un grupo con algo que la base no sabe, como quién no entró al curso) **no lleva la ronda de abajo:** cargá `envio-masivo` y preguntá lo que dice ahí. No pidas el ID del producto ni qué tiene que saber el agente, salvo que el pedido sea de un taller, un evento, un lanzamiento o una promo.
+
 La persona sabe **qué quiere que pase**. No tiene por qué saber si eso es un flujo, una campaña o las dos cosas: **lo decidís vos y no se lo preguntás**. Si usa una de esas palabras de otra manera, no la corrijas: quedate con lo que quiere que pase.
 
 ## 1. Mirá antes de preguntar

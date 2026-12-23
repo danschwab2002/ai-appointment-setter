@@ -8,6 +8,20 @@ Cada versión dice qué cambia y **qué tiene que hacer quien actualiza una inst
 
 Cada tag `vX.Y.Z` publica tres imágenes en GHCR con ese tag: `ghcr.io/danschwab2002/setter-bridge`, `setter-slack-connector` y `setter-daily-feedback`. La release de GitHub lleva el digest de cada una. Cómo se pasa un servicio a la imagen y cómo se vuelve atrás: [docs/operations/release-por-imagen-v1.md](docs/operations/release-por-imagen-v1.md).
 
+## [1.57.2] - sin publicar
+
+Solo el profile del Automation Expert: ni bridge, ni migración, ni variables.
+
+### Arreglado (el Automation Expert, solo al instalar el profile)
+
+- **El Automation Expert no convierte horas (DAN-278).** Recibe la hora y el lugar como los dice la persona y el código arma el instante, en masivos, campañas y sus fases, flujos con fecha, la pausa, la instrucción temporal y la exportación. Nada se guarda con una hora que la persona no leyó. Suma `convertir_hora`, y una equivalencia mal escrita se corrige antes de mandarla. Contrato: [automation-expert-local-times-v1](docs/contracts/automation-expert-local-times-v1.md).
+- **Para un masivo pregunta solo lo necesario (DAN-279).** Mira las plantillas, los productos y el tope del día antes de contestar, propone la plantilla que sirve en su primera respuesta, no pide un ID y resume en cuatro líneas. El tope por persona se dice en un masivo solo si está prendido.
+
+### Qué hace quien actualiza
+
+- **Instalar el profile y reiniciar su gateway.** La imagen del bridge puede seguir en `v1.57.1`.
+- **Volver atrás:** instalar el profile anterior.
+
 ## [1.57.1] - sin publicar
 
 Un parche sobre la 1.57.0, sin migraciones, flags ni variables nuevas. **Quien compra mientras charla con el agente recibe la bienvenida** (DAN-276).
