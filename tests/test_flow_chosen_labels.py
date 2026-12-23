@@ -20,6 +20,9 @@ from typing import Any
 
 import httpx
 import pytest
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from fastapi.testclient import TestClient
 from test_agent_campaign_label_paths_wiring import _settings
 from test_agent_campaigns import CAMPAIGN, FINGERPRINT, LABEL, MACRO, NOW, _context, _Db, _draft, _live
 from test_flow_engine_native_dispatch import _dispatcher, _run, _step, _templates
@@ -28,9 +31,11 @@ from test_purchase_agent_pause_after_native_welcome import ACTION_ID, _maribel_p
 from test_segment_labels import SEGMENT_MACRO_ID, _segment, _SegmentAuthority, _SegmentChatwoot
 
 from bridge import app as app_module
+from bridge.agent_campaign_api import register_agent_campaign_routes
 from bridge.agent_campaigns import CampaignInvalid, expected_check_sha, parse_campaign
 from bridge.app import Settings
 from bridge.campaign_approval import render_campaign
+from bridge.flow_change_api import EntryRefused
 from bridge.flow_definition import InstanceView
 from bridge.native_flows import NATIVE_PURCHASE_PERMISSION, apply_native_tail
 from bridge.product_label import ProductLabeler
@@ -321,6 +326,78 @@ def test_a_campaign_can_be_entered_only_by_its_label() -> None:
         with pytest.raises(CampaignInvalid) as caught:
             parse_campaign(draft, label_entry=True)
         assert (caught.value.reason["field"], caught.value.reason["problem"]) == (field, problem)
+
+
+class _Store:
+    def __init__(self, draft: dict[str, Any]) -> None:
+        self.row = {"revision": 1, "status": "borrador", "segment_version": 1, "draft": draft}
+        self.saved: list[dict[str, Any]] = []
+        self.validated = 0
+
+    async def save_campaign(self, _refs: object, *, draft: dict[str, Any], **_: Any) -> dict[str, Any]:
+        self.saved.append(draft)
+        return {"ok": True, "campaign_id": CAMPAIGN, "revision": 1, "status": "borrador"}
+
+    async def get_campaign(self, _refs: object, _campaign_id: str) -> dict[str, Any]:
+        return self.row
+
+    async def record_validation(self, *_: Any, **__: Any) -> dict[str, Any]:
+        self.validated += 1
+        return {"ok": True, "status": "validada"}
+
+
+class _Chatwoot:
+    async def get_macro_actions(self, *, macro_id: int) -> list[dict[str, Any]]:
+        return [{"action_name": "add_label", "action_params": [LABEL]}]
+
+    async def get_inbox(self, *, inbox_id: int) -> dict[str, Any]:
+        return {}
+
+
+def _routes(context: Any, store: _Store) -> TestClient:
+    app = FastAPI()
+
+    @app.exception_handler(EntryRefused)
+    async def refused(_request: Request, error: EntryRefused) -> JSONResponse:
+        return JSONResponse(status_code=422, content={"detail": error.code, "reason": error.reason})
+
+    register_agent_campaign_routes(app, token="c" * 48, store=store, chatwoot=_Chatwoot(), context=context,
+                                   approval_origin="https://bridge.example.org", git_sha="a" * 40)
+    return TestClient(app, headers={"Authorization": "Bearer " + "c" * 48})
+
+
+def test_writing_a_campaign_has_to_say_if_a_flow_brings_people_in(tmp_path: Path) -> None:
+    # Con el modelo real: el flujo de la compra ponia la etiqueta y la campana no lo decia, y la compra pausaba al agente.
+    store = _Store({})
+    context = replace(_context(tmp_path), label_entry_enabled=True)
+    client = _routes(context, store)
+    body = {"purpose": "El taller", "requested_by": {"slack_user": "U01ASKER00"}}
+    for path, extra in (("campaigns/preview", {}), ("campaigns", body)):
+        url = f"/internal/automation-expert/v1/{path}"
+        refused = client.post(url, json={"campaign": _draft(), **extra})
+        assert refused.status_code == 422 and refused.json()["detail"] == "campaign_invalid"
+        assert refused.json()["reason"] == {"field": "entra_por_etiqueta", "problem": "say_true_or_false"}
+        for value in (True, False):
+            assert client.post(url, json={"campaign": _draft(entra_por_etiqueta=value), **extra}).status_code < 300
+    assert [draft.get("entra_por_etiqueta") for draft in store.saved] == [True, None]
+    # Con el flag apagado no se pide.
+    off = _routes(replace(context, label_entry_enabled=False), store)
+    assert off.post("/internal/automation-expert/v1/campaigns/preview", json={"campaign": _draft()}).status_code == 200
+
+
+def test_a_campaign_saved_without_saying_it_still_validates_and_serves(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SETTER_VERSION", "1.57.0")
+    monkeypatch.setenv("GIT_SHA", "a" * 40)
+    context = replace(_context(tmp_path), label_entry_enabled=True)
+    store = _Store(parse_campaign(_draft()))
+    answer = _routes(context, store).post(f"/internal/automation-expert/v1/campaigns/{CAMPAIGN}/validate", json={
+        "revision": 1, "requested_by": {"slack_user": "U01ASKER00"}})
+    assert answer.status_code == 200 and store.validated == 1, answer.text
+    body = parse_campaign(_draft())
+    row = {**_label_row(context), "draft": body, "check_sha": expected_check_sha(body, version=1, context=context)}
+    live = _live(context, _Db([row]))
+    asyncio.run(live.refresh())
+    assert "served=1" in live.status_line()
 
 
 def test_with_the_flag_off_the_campaign_says_why() -> None:

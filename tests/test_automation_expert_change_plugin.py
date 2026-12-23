@@ -533,6 +533,19 @@ def test_the_campaign_tools_go_to_their_routes_with_who_asks_from_the_session(br
     assert json.loads(tools.validate_campaign({"campaign_id": PROPOSAL, "revision": 1}))["data"]["status"] == "validada"
 
 
+def test_a_campaign_without_its_label_entry_says_what_happens_in_each_case(bridge: type[_Bridge]) -> None:
+    tools = _tools()
+    refused = (422, {"detail": "campaign_invalid", "reason": {"field": "entra_por_etiqueta", "problem": "say_true_or_false"}})
+    other = (422, {"detail": "campaign_invalid", "reason": {"field": "hasta", "problem": "required"}})
+    for route, call in (("campaigns/preview", tools.preview_campaign), ("campaigns", tools.propose_campaign)):
+        bridge.routes[f"POST {PREFIX}/{route}"] = refused
+        out = json.loads(call({"campaign": {"clave": "x"}, "purpose": "El taller"}))
+        assert out["reason"]["problem"] == "say_true_or_false"
+        assert "les sigue contestando" in out["note"] and "deja de contestarles" in out["note"]
+        bridge.routes[f"POST {PREFIX}/{route}"] = other
+        assert "note" not in json.loads(call({"campaign": {"clave": "x"}, "purpose": "El taller"}))
+
+
 def test_the_keyword_rule_tools_go_to_their_routes_and_say_when_they_are_off(bridge: type[_Bridge]) -> None:
     # keyword-rules-v1 (Z1 3.9): sin KEYWORD_RULES_ENABLED las rutas no existen (el 404 generico de FastAPI).
     tools = _tools()
