@@ -12,6 +12,9 @@ Cada tag `vX.Y.Z` publica tres imágenes en GHCR con ese tag: `ghcr.io/danschwab
 
 Lo que ya está en `main` y todavía no tiene versión. El número se elige al publicar.
 
+- **El Automation Expert pregunta primero qué se quiere lograr y decide él qué armar (DAN-268).** Guía nueva `entender-el-pedido`: una primera ronda corta (qué tiene que pasar, el ID del producto, qué información nueva necesita el agente y hasta cuándo) y un solo armado, sea un flujo, una campaña o las dos cosas. No repite lo que ya le contestaron, no copia el voseo de sus guías, pone en el resumen toda condición que haga que un mensaje no salga y dice el tope por persona al final del armado, no como apertura. `list_flows` suma `products`, con el ID de Hotmart de cada producto ([automation-expert-read-v1](docs/contracts/automation-expert-read-v1.md) 1.6.0). Sin flag ni migración: el bridge y el profile suben juntos.
+- **Automation Expert: sin simulación por juntar cambios, los separa él** (reemplaza al #589). Antes mandaba a la persona al equipo técnico aunque alcanzara con una propuesta por cambio.
+
 ## [1.56.0] - sin publicar
 
 Una menor sobre la 1.55.0, sin migraciones y con una variable opcional del bridge. **Una instancia puede recibir los avisos de dos cuentas de Hotmart.**

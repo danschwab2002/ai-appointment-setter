@@ -43,13 +43,13 @@ def _flows_body(reader: FakeReader) -> dict[str, object]:
 def test_the_contract_is_1_4_0() -> None:
     # 1.5.0 (E-316): los segmentos y las etiquetas de etiquetar, sobre la 1.4.0 (F-151: el permiso de WhatsApp
     # declarado) y la 1.3.0 (E-208: la ficha del legado, business_flows y el motor v1).
-    assert CONTRACT_VERSION == "1.5.0"
+    assert CONTRACT_VERSION == "1.6.0"
 
 
 def test_list_flows_shows_the_native_flow_with_its_cohort_and_sales() -> None:
     reader = _reader()
     body = _flows_body(reader)
-    assert body["contract_version"] == "1.5.0"
+    assert body["contract_version"] == "1.6.0"
     assert body["source"] == "mixed"
     flows = {flow["flow_key"]: flow for flow in body["data"]["flows"]}
     # Los cinco de siempre siguen, y la bienvenida se suma.
@@ -210,7 +210,7 @@ def test_the_preview_says_it_goes_back_to_the_cohort() -> None:
 READ_PLUGIN = Path(__file__).resolve().parents[1] / "profiles" / "automation-expert" / "plugins" / "automation-expert-read"
 SKILLS = READ_PLUGIN.parents[1] / "skills"
 SKILL_NAMES = ("armar-una-campana", "cambiar-un-flujo", "chatwoot-whatsapp", "crear-un-flujo", "editar-el-conocimiento",
-               "envio-masivo", "exportar-contactos", "ghl-formularios", "hotmart", "instruccion-temporal",
+               "entender-el-pedido", "envio-masivo", "exportar-contactos", "ghl-formularios", "hotmart", "instruccion-temporal",
                "link-con-palabra-clave", "pasar-flujo-al-sistema-nuevo", "pausar-el-agente", "pedir-plantilla-a-meta",
                "poner-imagen-o-video", "programar-un-envio", "sumar-una-oferta")
 

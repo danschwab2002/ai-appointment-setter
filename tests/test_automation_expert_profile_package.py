@@ -142,7 +142,7 @@ def _skill(path: str) -> str:
     return (PROFILE / "skills" / path / "SKILL.md").read_text(encoding="utf-8")
 
 
-SKILLS = ("flujos/armar-una-campana", "flujos/instruccion-temporal", "flujos/crear-un-flujo", "flujos/cambiar-un-flujo", "flujos/pasar-flujo-al-sistema-nuevo",
+SKILLS = ("flujos/entender-el-pedido", "flujos/armar-una-campana", "flujos/instruccion-temporal", "flujos/crear-un-flujo", "flujos/cambiar-un-flujo", "flujos/pasar-flujo-al-sistema-nuevo",
           "flujos/pedir-plantilla-a-meta", "flujos/programar-un-envio", "flujos/envio-masivo",
           "flujos/pausar-el-agente",
           "flujos/exportar-contactos",

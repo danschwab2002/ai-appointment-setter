@@ -36,7 +36,8 @@ CONTRACT = "automation-expert-read-v1"
 # negocio (business_flows) y las rutas, divergencias y rechazos del motor v1.
 # 1.5.0 (E-316, segment-labels-v1): con FLOW_ENGINE_SEGMENT_LABELS_ENABLED, los
 # segmentos de la instancia y las etiquetas que acepta etiquetar.
-CONTRACT_VERSION = "1.5.0"
+# 1.6.0 (DAN-268): ``products``, con el ID de Hotmart de cada producto.
+CONTRACT_VERSION = "1.6.0"
 # Las claves del legado que la lectura proyecta desde read_automation_expert_flows_v1.
 # Un flujo nativo nunca usa una (D1 del mapa M16): la lectura de los nativos las
 # rechaza, y desde E-207 la base no las deja publicar (flow_key_reserved_for_legacy,
@@ -2208,6 +2209,22 @@ def apply_executors(
             gaps.append(_gap("engine_rejections_alertable_only", f"flow:{kind}"))
     out = {**data, "flows": flows, "business_flows": build_business_flows(flows)}
     return out, _dedupe(gaps)
+
+
+def instance_products(manifest: Any) -> list[dict[str, object]]:
+    """Los productos de la instancia, para que el agente reconozca el ID de Hotmart que le dan (1.6.0).
+
+    ``product_ref`` es el ``producto`` de un item de una propuesta. El principal va primero.
+    """
+    products: list[dict[str, object]] = [{
+        "product_ref": manifest.funnel_ref, "name": manifest.product_name,
+        "hotmart_product_id": str(manifest.hotmart_product_id), "principal": True,
+    }]
+    products += [{
+        "product_ref": product.commerce.funnel_ref, "name": product.commerce.product_name,
+        "hotmart_product_id": str(product.commerce.hotmart_product_id), "principal": False,
+    } for product in manifest.products if product.commerce is not None]
+    return products
 
 
 def _coupon_upcoming(number: int, opens: datetime, closes: datetime, decision: str,
