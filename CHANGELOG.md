@@ -8,14 +8,24 @@ Cada versión dice qué cambia y **qué tiene que hacer quien actualiza una inst
 
 Cada tag `vX.Y.Z` publica tres imágenes en GHCR con ese tag: `ghcr.io/danschwab2002/setter-bridge`, `setter-slack-connector` y `setter-daily-feedback`. La release de GitHub lleva el digest de cada una. Cómo se pasa un servicio a la imagen y cómo se vuelve atrás: [docs/operations/release-por-imagen-v1.md](docs/operations/release-por-imagen-v1.md).
 
-## [Sin publicar]
+## [1.57.1] - sin publicar
 
-Lo que ya está en `main` y todavía no tiene versión. El número se elige al publicar.
+Un parche sobre la 1.57.0, sin migraciones, flags ni variables nuevas. **Quien compra mientras charla con el agente recibe la bienvenida** (DAN-276).
+
+### Arreglado (el bridge, sin migración ni variables)
+
+- **La bienvenida de una compra sale aunque la persona esté charlando (DAN-276).** `FIRST_TOUCH_ACTIVE_CONVERSATION_GUARD_SECONDS` frenaba cualquier primer mensaje a quien escribió dentro de la ventana, también la bienvenida de quien compra mientras habla con el agente. Esa bienvenida ya no mira la ventana y, con `FIRST_TOUCH_REUSE_OPEN_CONVERSATION_ENABLED`, sale en la conversación abierta. El carrito, el pago rechazado, el formulario, los seguimientos, los masivos y los envíos a una audiencia siguen igual, y una conversación que tiene el equipo sigue frenando la bienvenida.
+- **El motivo de un envío frenado llega al log del contenedor:** `followup_sender_blocked reason=<motivo> policy_key=<política> action_id=<acción>`. Antes se escribía y el filtro del log lo descartaba.
 
 ### Arreglado (el Automation Expert, solo al instalar el profile)
 
 - **El resumen antes del sí trae las condiciones del envío** (cuántas veces sale y cuándo vence), armadas desde la definición del flujo. Un flujo nuevo no se guarda si la persona no las leyó; frena como mucho un turno.
 - **Menos rechazos de formato:** esquemas completos de campañas y flujos, y lo que llega casi bien (número como texto, texto donde va una lista, clave en otro nivel) se acomoda antes de mandarlo.
+
+### Qué hace quien actualiza
+
+- **Nada en la base ni en las variables:** alcanza con pasar el bridge a la imagen `v1.57.1`. Los arreglos del Automation Expert llegan al instalar su profile y reiniciar su gateway.
+- **Volver atrás:** la imagen `v1.57.0`.
 
 ## [1.57.0] - sin publicar
 
