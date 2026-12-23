@@ -68,7 +68,7 @@ def _lines(definition: Mapping) -> list[tuple[str, tuple[str, ...]]]:
         need = (rf"una (sola )?vez {_plain(per)}",)
     elif not wait:
         line = f"{subject} cada vez que a la persona le vuelve a pasar: se repite."
-        need = (r"cada vez que|se repite|vuelve a (salir|pasar)",)
+        need = (r"cada vez que|(?<!no )se repite|vuelve a (salir|pasar)",)
     else:
         line = f"{subject} como mucho una vez {per} cada {_words(wait)}."
         need = (rf"cada {_plain(_words(wait))}",)
