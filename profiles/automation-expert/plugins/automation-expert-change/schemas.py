@@ -46,8 +46,17 @@ PROPOSE_FLOW_CHANGE = {
                                "permiso: compra, ok_del_cliente {quien, medio, fecha}. producto y flujo son el "
                                "product_ref y el flow_key del almacén. En las variables de un paso plantilla va "
                                "un nombre por marcador o, si la cuenta lo tiene prendido, un texto fijo "
-                               "{texto: \"…\"} (1 a 400 caracteres, una línea, sin links, teléfonos ni mails).",
+                               "{texto: \"…\"} (1 a 400 caracteres, una línea, sin links, teléfonos ni mails). "
+                               "En cada lugar: definicion lleva producto (el del ítem), pasos [{etiquetar}, {esperar}, "
+                               "{plantilla, idioma, variables}], termina {si, vence} y topes {repeticion}; idioma va al "
+                               "lado de plantilla y es obligatorio con {a_crear}; ok_del_cliente va en el ítem, con "
+                               "quien, medio y fecha, los tres.",
                 "items": {"type": "object"},
+            },
+            "solo_resumen": {
+                "type": "boolean",
+                "description": "true: no guarda nada; devuelve en conditions_text las condiciones del envío para "
+                               "copiar en el resumen. Úsalo antes de resumir un flujo nuevo.",
             },
             "base": {
                 "type": "object",
@@ -373,6 +382,29 @@ CREATE_CHATWOOT_LABEL_MACRO = {
     },
 }
 
+_TEXTS = {"type": "array", "items": {"type": "string"}}
+_QUESTIONS = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "properties": {"pregunta": {"type": "string"}, "respuesta": {"type": "string"},
+                       "fuente": {"type": "string", "description": "Quién lo dijo y cuándo."}},
+        "required": ["pregunta", "respuesta", "fuente"],
+        "additionalProperties": False,
+    },
+}
+_CAMPAIGN_OFFER = {
+    "type": "object",
+    "description": "Los precios van como texto. producto es la clave del producto, no su nombre.",
+    "properties": {
+        "producto": {"type": "string"}, "precio": {"type": "string"}, "moneda": {"type": "string"},
+        "precio_antes": {"type": "string"}, "cupon": {"type": "string"}, "codigo_oferta": {"type": "string"},
+        "frenar_descuento_carrito": {"type": "boolean"}, "incluye": _TEXTS, "garantia": {"type": "string"},
+        "medios": _TEXTS, "reemplaza": _TEXTS,
+    },
+    "additionalProperties": False,
+}
+
 _CAMPAIGN = {
     "type": "object",
     "description": (
@@ -396,6 +428,26 @@ _CAMPAIGN = {
         "(asesoramiento y, opcional, instruccion, oferta sin cupon ni codigo_oferta, se_puede_decir, no_confirmado, "
         "promesas_prohibidas, faq): lo que el agente sabe fuera de toda fase y con la campaña pausada."
     ),
+    "properties": {
+        "clave": {"type": "string"},
+        "nombre": {"type": "string"},
+        "etiqueta": {"type": "string"},
+        "macro_etiqueta": {"type": "integer", "description": "El id del macro: un número, sin comillas."},
+        "desde": {"type": "string"},
+        "hasta": {"type": "string"},
+        "palabras_clave": _TEXTS,
+        "pregunta_entrada": {"type": "string"},
+        "entra_por_etiqueta": {"type": "boolean"},
+        "instruccion": {"type": "string"},
+        "oferta": _CAMPAIGN_OFFER,
+        "asesoramiento": _TEXTS,
+        "se_puede_decir": _TEXTS,
+        "no_confirmado": _TEXTS,
+        "promesas_prohibidas": _TEXTS,
+        "faq": _QUESTIONS,
+        "preguntas_del_alta": _QUESTIONS,
+    },
+    "required": ["clave", "nombre", "etiqueta", "macro_etiqueta", "desde", "hasta", "asesoramiento"],
 }
 
 PREVIEW_CAMPAIGN = {

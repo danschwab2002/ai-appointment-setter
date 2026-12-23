@@ -118,7 +118,7 @@ from urllib.parse import urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import UUID
 
-from . import approval_button, template_confirmation
+from . import approval_button, payload_shapes, send_conditions, template_confirmation
 
 CONTRACT_MAJOR = "1"
 PROFILE_NAME = "automation-expert"
@@ -555,9 +555,32 @@ def get_flow_definitions(params: dict[str, object], **kwargs: object) -> str:
     return _dumps(_request("GET", f"{PREFIX}/flow-store"))
 
 
+_CONDITIONS_NOTE = (
+    "Copia estas líneas en el resumen, sin cambiarles los números, y pide el sí. No se guardó nada todavía."
+)
+
+
+def _template_language() -> str | None:
+    data = _request("GET", f"{PREFIX}/templates").get("data")
+    templates = data.get("templates") if isinstance(data, dict) else None
+    found = {t.get("idioma") for t in templates or [] if isinstance(t, dict)}
+    return found.pop() if len(found) == 1 else None
+
+
 def propose_flow_change(params: dict[str, object], **kwargs: object) -> str:
-    """Guarda (o rehace) un borrador. Con bloqueos no guarda y los devuelve."""
-    del kwargs
+    """Guarda (o rehace) un borrador. Con bloqueos no guarda y los devuelve.
+
+    Con ``solo_resumen`` no guarda: devuelve las condiciones del envío. Un flujo nuevo no se guarda si la persona
+    no las leyó en el último mensaje (``send_conditions``).
+    """
+    conditions = send_conditions.for_items(params.get("items"))
+    if params.get("solo_resumen") is True:
+        return _dumps({"conditions_text": send_conditions.text(conditions), "note": _CONDITIONS_NOTE} if conditions
+                      else {"conditions_text": "", "note": "Este cambio no suma condiciones de envío."})
+    turn = template_confirmation._turn(kwargs.get("session_id"))
+    if conditions and turn is not None and send_conditions.missing(turn.shown, conditions):
+        return _dumps({"error": send_conditions.NOT_SHOWN, "conditions_text": send_conditions.text(conditions),
+                       "note": _CONDITIONS_NOTE})
     try:
         requested_by = _requested_by()
     except ValueError as exc:
@@ -567,7 +590,8 @@ def propose_flow_change(params: dict[str, object], **kwargs: object) -> str:
         return _dumps({"error": "invalid_body"})
     if looks_like_identifier(purpose):
         return _dumps({"error": "identifier_not_allowed"})
-    body: dict[str, object] = {"items": params.get("items"), "base": params.get("base"),
+    items = payload_shapes.flow_items(params.get("items"), _template_language)
+    body: dict[str, object] = {"items": items, "base": params.get("base"),
                                "purpose": purpose.strip(), "requested_by": requested_by}
     if params.get("proposal_id") is not None or params.get("revision") is not None:
         proposal_id = _uuid(params.get("proposal_id"))
@@ -934,7 +958,7 @@ def _with_label_entry_note(out: dict[str, object]) -> dict[str, object]:
 
 def preview_campaign(params: dict[str, object], **kwargs: object) -> str:
     del kwargs
-    return _dumps(_with_label_entry_note(_request("POST", f"{CAMPAIGNS}/preview", {"campaign": params.get("campaign")})))
+    return _dumps(_with_label_entry_note(_request("POST", f"{CAMPAIGNS}/preview", {"campaign": payload_shapes.campaign(params.get("campaign"))})))
 
 
 def propose_campaign(params: dict[str, object], **kwargs: object) -> str:
@@ -947,7 +971,7 @@ def propose_campaign(params: dict[str, object], **kwargs: object) -> str:
         return _dumps({"error": "invalid_body"})
     if looks_like_identifier(purpose):
         return _dumps({"error": "identifier_not_allowed"})
-    body: dict[str, object] = {"campaign": params.get("campaign"), "purpose": purpose.strip(),
+    body: dict[str, object] = {"campaign": payload_shapes.campaign(params.get("campaign")), "purpose": purpose.strip(),
                                "requested_by": requested}
     for key in ("campaign_id", "revision"):
         if params.get(key) is not None:
