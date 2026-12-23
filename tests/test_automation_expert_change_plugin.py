@@ -920,6 +920,64 @@ def test_the_last_thing_read_is_the_last_answer_with_text_not_a_tool_call(bridge
         "s1", "U0123456789", VALIDATED["validation"]["preview"]["burbuja"]) == "confirmation_text_not_shown"
 
 
+SAID = "Listo, ya la mandé a Meta. Suele tardar minutos y puede llegar a 24 horas."
+
+
+def _validating(bridge: type[_Bridge], *, warnings: list[object] | None = None, **turn: Any) -> tuple[ModuleType, dict[str, Any], str]:
+    tools, text = _confirming(bridge, **turn)
+    bridge.routes[f"POST {PREFIX}/template-requests/{REQUEST}/validate"] = (200, _tpl({
+        "request_id": REQUEST, "status": "validada", "blocks": [], "warnings": warnings or [],
+        "preview": VALIDATED["validation"]["preview"], "can_submit": True}))
+    out = json.loads(tools.validate_template({"request_id": REQUEST, "revision": REVISION}, session_id="s1"))
+    return tools, out["data"], text
+
+
+def test_validating_says_it_was_not_sent_and_whether_the_yes_is_there(bridge: type[_Bridge]) -> None:
+    _, data, text = _validating(bridge)
+    assert "TODAVÍA NO SE MANDÓ" in data["note"] and "llamá ahora submit_template_to_meta" in data["note"]
+    for case in ({"shown": "¿La armo?"}, {"reply": "sí, pero cambia el botón"}, {"warnings": [{"code": "x"}]}):
+        _, data, text = _validating(bridge, **case)
+        assert "TODAVÍA NO SE MANDÓ" in data["note"] and "llamá ahora" not in data["note"], case
+        assert data["confirmation_text"] == text
+
+
+def test_saying_it_was_sent_without_sending_it_is_corrected(bridge: type[_Bridge]) -> None:
+    # Pasó con el modelo real: despues de un rechazo valido la nueva, no la mando y dijo que la habia mandado.
+    tools, _, text = _validating(bridge)
+    confirmation = tools.template_confirmation
+    corrected = confirmation.correct_false_send(session_id="s1", response_text=SAID)
+    assert "todavía no la mandé" in corrected and corrected.endswith(text)
+    # El historial guarda lo que escribió el modelo: el turno siguiente vale lo que leyó la persona.
+    context = confirmation.remember_turn(session_id="s1", user_message="sí", sender_id="U0123456789", conversation_history=[
+        {"role": "assistant", "content": SAID}, {"role": "user", "content": "sí"}])
+    assert "NO se mandó" in context["context"] and text in context["context"]
+    assert confirmation.check("s1", "U0123456789", VALIDATED["validation"]["preview"]["burbuja"]) is None
+    assert confirmation.correct_false_send(session_id="s1", response_text=SAID) is not None
+    bridge.routes[f"POST {SUBMIT}"] = (200, _envelope({"result": "enviada", "notice_in_thread": True}))
+    json.loads(tools.submit_template_to_meta({"request_id": REQUEST, "revision": REVISION}, session_id="s1"))
+    assert confirmation.correct_false_send(session_id="s1", response_text=SAID) is None
+
+
+def test_a_true_answer_is_never_touched(bridge: type[_Bridge]) -> None:
+    tools, _, text = _validating(bridge)
+    correct = tools.template_confirmation.correct_false_send
+    for said in (text, "Todavía no la mandé a Meta.", "Si quieres la mando.", "Queda el botón para que la mande alguien de tu equipo."):
+        assert correct(session_id="s1", response_text=said) is None, said
+    assert correct(session_id="s2", response_text=SAID) is None
+    # Otra charla sobre una anterior que sí se mandó.
+    tools.template_confirmation.remember_turn(session_id="s1", user_message="¿y la primera?", sender_id="U0123456789",
+                                              conversation_history=[{"role": "assistant", "content": text}])
+    assert correct(session_id="s1", response_text="Esa ya la mandé ayer.") is None
+
+
+@pytest.mark.parametrize("result,corrected", [("no_llego_a_meta", True), ("ya_enviada", False), ("meta_rechazada", False)])
+def test_only_a_send_that_reached_meta_counts(bridge: type[_Bridge], result: str, corrected: bool) -> None:
+    tools, _, _ = _validating(bridge)
+    bridge.routes[f"POST {SUBMIT}"] = (200, _envelope({"result": result}))
+    tools.submit_template_to_meta({"request_id": REQUEST, "revision": REVISION}, session_id="s1")
+    assert (tools.template_confirmation.correct_false_send(session_id="s1", response_text=SAID) is not None) is corrected
+
+
 def test_the_turn_is_remembered_only_in_this_profile() -> None:
     plugin = _load_plugin()
     for profile, expected in (("automation-expert", True), ("otro", False)):

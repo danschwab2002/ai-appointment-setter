@@ -688,9 +688,9 @@ def validate_template(params: dict[str, object], **kwargs: object) -> str:
     """Valida un borrador de plantilla. No lo manda a Meta.
 
     Si quien pide la puede mandar desde el chat (``can_submit``), no hay boton: la manda con
-    ``submit_template_to_meta``. Si no, queda el boton de la pagina.
+    ``submit_template_to_meta``, y ``note`` le dice si ya tiene el si para esta version. Si no, queda el boton de la
+    pagina.
     """
-    del kwargs
     try:
         requested_by = _requested_by()
     except ValueError as exc:
@@ -701,19 +701,23 @@ def validate_template(params: dict[str, object], **kwargs: object) -> str:
         return _dumps({"error": "invalid_body"})
     out = _request("POST", f"{PREFIX}/template-requests/{request_id}/validate",
                    {"revision": revision, "requested_by": requested_by})
-    _maybe_post_template_button(request_id, out)
+    _maybe_post_template_button(request_id, out, kwargs.get("session_id"), requested_by["slack_user"])
     return _dumps(out)
 
 
-def _maybe_post_template_button(request_id: str, out: dict[str, object]) -> None:
+def _maybe_post_template_button(request_id: str, out: dict[str, object], session_id: object, sender: str) -> None:
     """Con la solicitud validada y sin bloqueos, el boton de la pagina de la plantilla (template-request-v1)."""
     data = out.get("data")
     if "error" in out or not isinstance(data, dict) or data.get("status") != "validada" or data.get("blocks"):
         return
     if data.get("can_submit") is True:
-        text = template_confirmation.render(_bubble(data.get("preview")))
+        bubble = _bubble(data.get("preview"))
+        text = template_confirmation.render(bubble)
         if text is not None:
             data["confirmation_text"] = text
+            confirmed = not data.get("warnings") and template_confirmation.check(session_id, sender, bubble) is None
+            data["note"] = _NOT_SENT_CONFIRMED if confirmed else _NOT_SENT_YET
+            template_confirmation.validated_not_sent(session_id, bubble)
         return
     button = approval_button.post_template_after_validation(request_id, setting=_profile_setting, session=_session)
     if button is not None:
@@ -725,6 +729,11 @@ def _bubble(preview: object) -> dict[str, object]:
     return bubble if isinstance(bubble, dict) else {}
 
 
+# Con el modelo real, despues de un rechazo de Meta, una vez valido la nueva, no la mando y dijo que la habia mandado.
+_NOT_SENT_CONFIRMED = ("Validada, pero TODAVÍA NO SE MANDÓ a Meta. La persona ya leyó esta versión y dijo que sí: llamá ahora "
+                       "submit_template_to_meta, antes de contestarle. No digas que la mandaste sin su result.")
+_NOT_SENT_YET = ("Validada, pero TODAVÍA NO SE MANDÓ a Meta: no digas que la mandaste. Contá los warnings, si hay, cerrá tu "
+                 "respuesta con confirmation_text tal cual y mandala con su sí en el mensaje siguiente.")
 _CONFIRMATION_NOTES = {
     template_confirmation.NOT_SHOWN: "No se mandó. La persona todavía no leyó esta versión: cerrá tu respuesta con "
                                      "confirmation_text tal cual y esperá su sí en el mensaje siguiente.",
@@ -764,6 +773,9 @@ def submit_template_to_meta(params: dict[str, object], **kwargs: object) -> str:
     text = template_confirmation.render(bubble)
     if out.get("error") == "confirmation_required" and problem is not None and text is not None:
         return _dumps({"error": problem, "note": _CONFIRMATION_NOTES[problem], "confirmation_text": text})
+    result = out.get("data")
+    if isinstance(result, dict) and result.get("result") not in (None, "no_llego_a_meta"):
+        template_confirmation.sent(kwargs.get("session_id"))
     return _dumps(out)
 
 
