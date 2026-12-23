@@ -46,8 +46,10 @@ const results = {};
 const names = readdirSync(join(root, 'supabase/migrations')).filter((n) => n.endsWith('.sql')).sort();
 // Despues va solo la etiqueta que se elija (20261222100000, flow-chosen-labels-v1): no toca estas dos funciones.
 const CHOSEN = '20261222100000_flow_chosen_labels_v1.sql';
-if (JSON.stringify(names.slice(-3)) !== JSON.stringify([KEEP, VARIANTS, CHOSEN])) {
-  fail('las dos migraciones tienen que ser las ultimas de la cadena antes de la etiqueta', names.slice(-4));
+// Y la de los carritos sin mensaje (20261223200000, DAN-265).
+const CARTS = '20261223200000_carts_left_without_message_v1.sql';
+if (JSON.stringify(names.slice(-4)) !== JSON.stringify([KEEP, VARIANTS, CHOSEN, CARTS])) {
+  fail('las dos migraciones tienen que ser las ultimas de la cadena antes de la etiqueta', names.slice(-5));
 }
 
 // ---------------------------------------------------------------------------

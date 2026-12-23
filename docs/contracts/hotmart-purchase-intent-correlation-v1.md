@@ -71,7 +71,8 @@ Una intención candidata debe cumplir simultáneamente:
 - `provisional=false`;
 - `lifecycle_state=waiting_for_purchase`;
 - `submitted_at` entre `event_observed_at - max_lookback` y
-  `event_observed_at`, inclusive;
+  `event_observed_at`, inclusive (en el correlador portable, el de cualquiera de
+  sus formularios: §10);
 - coincidencia exacta por email normalizado o teléfono internacional normalizado.
 
 El email se normaliza con `trim + lower`. El adapter valida el teléfono E.164 y la
@@ -177,3 +178,12 @@ Prueba: `tests/sql/followup_engine/validate_whatsapp_phone_equivalence.mjs` (Mé
 Un `conflict / email_phone_conflict` de `PURCHASE_OUT_OF_SHOPPING_CART` con una sola candidata puede atarse después a esa intención, sin reescribir este ledger: lo decide el correlador que decide solo ([identity-link-decider-v1.md](identity-link-decider-v1.md)) y lo registra en sus propias tablas (`identity_link_decisions`, append-only). La fila de `hotmart_purchase_intent_correlations` queda como estaba (`conflict`), y la intención sigue en `identity_conflict` con `activation_authorized = false`. Lo único que cambia es que las puertas del carrito leen la intención con `_cart_event_intent_v1` (la resuelta, o la atada vigente) y que el chequeo del permiso deja de cortar por esas dos condiciones solo con una atadura vigente. Revocarla, o una compra posterior, la deja sin efecto.
 
 El nombre entra ahí como un número de parecido (0-100, pares de letras), nunca como texto, y nunca alcanza solo: la regla R2 exige además el mail exactamente igual, y el modelo, un rasgo fuerte (teléfono canónico o mail iguales).
+
+## 10. Formulario repetido y permiso apagado en el portable (migración `20261223200000`)
+
+Alcanza a `_correlate_portable_hotmart_purchase_intent` (carrito, pago rechazado y ficha) y a `admit_portable_hotmart_purchase_approved`. El correlador compartido (`correlate_hotmart_purchase_intent`, Johanna) queda como en §2 a §5.
+
+- **Ventana.** Una intención es candidata si `submitted_at` de alguno de sus envíos (`purchase_intent_submissions`), o el de la intención, cae en la ventana. La ventana no cambia.
+- **Permiso.** Un `PURCHASE_OUT_OF_SHOPPING_CART` resuelto por `email_and_phone` pone `activation_authorized=true` si `whatsapp_contact_authorized` sigue en `true`. Un evento de Hotmart con otro dato apaga solo `activation_authorized`; el conflicto entre formularios apaga los dos, así que sigue frenando. La baja se mira al arrancar y al enviar, como antes.
+
+Prueba: `tests/sql/followup_engine/validate_carts_left_without_message.mjs`.
