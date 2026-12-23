@@ -60,6 +60,8 @@ from test_flow_engine_native_dispatch import (
     _NativeChatwoot,
     _step,
 )
+from test_purchase_agent_pause import _PauseChatwoot
+from test_purchase_agent_pause_native import STARTED, _batch, _not_started, _PauseBase, _worker
 
 from bridge.messaging import (
     FIRST_TOUCH_CONTACT_ACTIVE_CONVERSATION,
@@ -335,6 +337,70 @@ def test_the_native_welcome_stops_when_the_team_has_the_open_conversation(
         assert f"reason={FIRST_TOUCH_CONTACT_CONVERSATION_WITH_TEAM}" in caplog.text
     else:
         _assert_sent(authority, chatwoot)
+
+
+# ------------------------------------- la pausa por compra (E-100), prendida
+
+
+class _PauseOnConversation6(_PauseChatwoot):
+    """La pausa por compra deja la conversacion 6 como la deja Chatwoot: etiquetada y con el equipo."""
+
+    def __init__(self, listing: dict[str, Any]) -> None:
+        super().__init__()
+        self.listing = listing
+
+    async def pause_purchased_conversation(self, **kwargs: object) -> str:
+        [conversation] = self.listing["payload"]
+        conversation["labels"] = ["automation_paused"]
+        conversation["meta"].update(team={"id": 3})
+        return await super().pause_purchased_conversation(**kwargs)
+
+
+@pytest.mark.parametrize("order", ["la compra termina antes", "la bienvenida sale antes"])
+def test_with_the_purchase_pause_on_the_welcome_goes_out_in_both_orders(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, order: str
+) -> None:
+    # Vanessa: PURCHASE_AGENT_PAUSE_ENABLED=true y la pausa despues de la bienvenida apagada. El
+    # despachador puede tomar el envio apenas la base lo admite, antes del paso de la pausa.
+    authority, chatwoot = _welcome_authority(), _LiveContactChatwoot(_listing())
+    dispatcher = _dispatcher(
+        authority, chatwoot, tmp_path, guard=MARIBEL_WINDOW, reuse=True, now=FOUR_MINUTES_LATER,
+    )
+
+    class _Base(_PauseBase):
+        async def admit_flow_engine_event(self, *args: Any, **kwargs: Any) -> tuple[Any, ...]:
+            rows = await super().admit_flow_engine_event(*args, **kwargs)
+            if order == "la bienvenida sale antes":
+                await dispatcher.dispatch_due(now=NOW)
+                assert authority.acceptances
+            return rows
+
+    pause = _PauseOnConversation6(chatwoot.listing)
+    worker, _ = _worker(_Base((STARTED,)), pause)
+    with caplog.at_level("INFO", logger="bridge"):
+        _batch(worker)
+        if order == "la compra termina antes":
+            _run(dispatcher)
+
+    _assert_sent(authority, chatwoot)
+    assert chatwoot.posts(f"{PREFIX}/conversations") == []
+    assert pause.paused == [] and pause.notes == []
+    assert "purchase_agent_pause_skipped" in caplog.text and "reason=native_flow_started" in caplog.text
+
+
+def test_a_purchase_pause_already_on_still_stops_the_welcome(tmp_path: Path) -> None:
+    # Si la pausa llegara primero (la compra que ningun flujo tomo), la conversacion ya es del equipo.
+    authority, chatwoot = _welcome_authority(), _LiveContactChatwoot(_listing())
+    pause = _PauseOnConversation6(chatwoot.listing)
+    worker, _ = _worker(_PauseBase((_not_started("ya_disparado"),)), pause)
+    _batch(worker)
+    assert len(pause.paused) == 1
+
+    _run(_dispatcher(
+        authority, chatwoot, tmp_path, guard=MARIBEL_WINDOW, reuse=True, now=FOUR_MINUTES_LATER,
+    ))
+
+    _assert_blocked(authority, chatwoot)
 
 
 # ------------------------------------------------------------ el caso sano
