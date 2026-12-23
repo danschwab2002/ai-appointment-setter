@@ -37,6 +37,10 @@ Los scopes del bot, cada uno con lo que lo usa en `plugins/platforms/slack/adapt
 
 - `chat:write`: contestar y editar (`chat_postMessage`, `chat_update`, `chat_delete`,
   `chat_postEphemeral` y los streams de respuesta).
+- `files:read`: bajar el audio que alguien le manda
+  ([automation-expert-voice-v1](../contracts/automation-expert-voice-v1.md)). Lo que no es audio se descarta antes
+  del modelo. En una app ya instalada se suma en **OAuth & Permissions** y Slack pide reinstalar; primero se
+  instala el profile que trae el contrato.
 - `files:write`: subir archivos con `files_upload_v2`. Lo usa el lienzo de `draw_flow` (el plugin
   devuelve un `MEDIA:` y Hermes lo adjunta); el CHANGELOG lo pide desde la v1.16.0 (#295).
 - `im:history`: recibir el evento `message.im` y leer el hilo del DM (`conversations_replies`).
@@ -53,8 +57,6 @@ Lo que el manifiesto de Hermes pide y este no, porque el profile no lo usa:
 - `channels:*`, `groups:*`, `mpim:*`, `app_mentions:read` y sus eventos (`message.channels`,
   `message.groups`, `message.mpim`, `app_mention`): el Automation Expert no atiende canales ni DMs de
   grupo.
-- `files:read`: leer archivos que alguien le manda. El profile tiene apagados los toolsets de archivos
-  y de visión; un adjunto llega sin su contenido y el texto se contesta igual.
 - `reactions:read`: las reacciones como señal de entrada no se usan.
 - `assistant:write` y la vista de asistente (`assistant_view`): el DM queda plano, como con
   `hermes slack manifest --no-assistant`.

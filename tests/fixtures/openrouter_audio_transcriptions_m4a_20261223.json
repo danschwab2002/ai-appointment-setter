@@ -1,0 +1,62 @@
+{
+  "_origen": "Respuestas reales de POST https://openrouter.ai/api/v1/audio/transcriptions, capturadas el 2026-12-23 con audios generados con say y ffmpeg (sin voz de ninguna persona). DAN-271.",
+  "respuestas": [
+    {
+      "audio": "si.m4a",
+      "model": "openai/whisper-large-v3",
+      "status": 200,
+      "body": {
+        "text": " Sí, dale, mándala.",
+        "usage": {
+          "seconds": 1.807,
+          "cost": 0.0000135525
+        }
+      }
+    },
+    {
+      "audio": "ruidoblanco.m4a",
+      "model": "openai/whisper-large-v3",
+      "status": 200,
+      "body": {
+        "text": "Gracias.",
+        "usage": {
+          "seconds": 5.013375,
+          "cost": 0.000125334375
+        }
+      }
+    },
+    {
+      "audio": "falso.m4a",
+      "model": "openai/whisper-large-v3",
+      "status": 400,
+      "body": {
+        "error": {
+          "message": "HTTP 400: Invalid or unsupported audio file.",
+          "code": 400
+        }
+      }
+    },
+    {
+      "audio": "vacio.m4a",
+      "model": "openai/whisper-large-v3-turbo",
+      "status": 400,
+      "body": {
+        "error": {
+          "message": "HTTP 400: Invalid transcription request (no_audio).",
+          "code": 400
+        }
+      }
+    },
+    {
+      "audio": "si.m4a",
+      "model": "microsoft/mai-transcribe-2",
+      "status": 400,
+      "body": {
+        "error": {
+          "message": "HTTP 400: MAI service returned an error: BadRequest - {\"error\":{\"code\":\"invalid_audio\",\"message\":\"Invalid or unsupported audio format: Error opening 89: Format not recognised.\"}}",
+          "code": 400
+        }
+      }
+    }
+  ]
+}

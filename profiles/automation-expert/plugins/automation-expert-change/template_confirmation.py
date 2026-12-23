@@ -25,6 +25,8 @@ from threading import Lock
 import unicodedata
 from urllib.parse import urlsplit
 
+from . import voice_notes
+
 MAX_SESSIONS = 200
 # Un sí es corto. Uno largo trae otra cosa adentro, y se vuelve a preguntar.
 MAX_REPLY = 400
@@ -57,6 +59,9 @@ class _Turn:
     reply: str
     sender: str
     links: frozenset[str]
+    by_voice: bool = False
+    # Audios transcriptos al empezar el turno: si sube, entró uno mientras el agente contestaba.
+    heard: int = 0
 
 
 @dataclass
@@ -140,7 +145,8 @@ def correct_false_send(**kwargs: object) -> str | None:
 def remember_turn(**kwargs: object) -> dict[str, str] | None:
     """pre_llm_call: lo último que leyó la persona y lo que contestó.
 
-    Solo agrega algo al pedido del modelo si la respuesta anterior se corrigió: su historial dice que la mandó.
+    Agrega algo al pedido del modelo si el mensaje fue hablado, o si la respuesta anterior se corrigió: su
+    historial dice que la mandó.
     """
     session = kwargs.get("session_id")
     if not isinstance(session, str) or not session:
@@ -156,6 +162,7 @@ def remember_turn(**kwargs: object) -> dict[str, str] | None:
         elif message.get("role") == "assistant" and not shown.strip():
             shown = _text(message.get("content"))
     context = None
+    by_voice = voice_notes.MARK in reply
     with _lock:
         unsent = _unsent.get(session)
         if unsent is not None:
@@ -166,11 +173,27 @@ def remember_turn(**kwargs: object) -> dict[str, str] | None:
                                       "submit_template_to_meta. En lugar de ese mensaje, la persona leyó esto:\n\n"
                                       f"{shown}\n\nSi ahora dice que sí, llamá submit_template_to_meta."}
         _turns[session] = _Turn(shown=shown, reply=reply, sender=str(kwargs.get("sender_id") or ""),
-                                links=frozenset(links))
+                                links=frozenset(links), by_voice=by_voice, heard=voice_notes.heard())
         _turns.move_to_end(session)
         while len(_turns) > MAX_SESSIONS:
             _turns.popitem(last=False)
+    if by_voice:
+        parts = [context["context"]] if context else []
+        context = {"context": "\n\n".join([*parts, voice_notes.VOICE_CONTEXT])}
     return context
+
+
+def spoken(session: object) -> bool:
+    """Si el turno en curso viene de un audio, o entró uno mientras corría."""
+    turn = _turn(session)
+    return turn is not None and (turn.by_voice or voice_notes.heard() != turn.heard)
+
+
+def block_send_by_voice(**kwargs: object) -> dict[str, str] | None:
+    """pre_tool_call: nada que mande mensajes sale de un audio."""
+    if kwargs.get("tool_name") in voice_notes.SENDING_TOOLS and spoken(kwargs.get("session_id")):
+        return {"action": "block", "message": voice_notes.SEND_BLOCKED}
+    return None
 
 
 def _turn(session: object) -> _Turn | None:
@@ -252,6 +275,6 @@ def check(session: object, sender: str, bubble: Mapping[str, object]) -> str | N
     if mistyped_link(session, bubble.get("botones")) is not None:
         return WRONG_LINK
     reply = _HARMLESS.sub("", _reply_words(turn.reply))
-    if len(turn.reply) > MAX_REPLY or not _YES.search(_QUESTION.sub("", reply)) or _BUT.search(reply):
+    if spoken(session) or len(turn.reply) > MAX_REPLY or not _YES.search(_QUESTION.sub("", reply)) or _BUT.search(reply):
         return UNCLEAR
     return None
