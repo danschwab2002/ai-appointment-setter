@@ -221,6 +221,7 @@ NATIVE_BRANCH_STALE = "flow_engine_native_branch_stale"
 NATIVE_CHECKOUT_UNAVAILABLE = "flow_engine_native_checkout_unavailable"
 # E-483: el toque siguiente de un flujo nativo con FLOW_ENGINE_NATIVE_MULTITOUCH_ENABLED apagado.
 NATIVE_MULTITOUCH_DISABLED = "flow_engine_native_multitouch_disabled"
+NATIVE_PURCHASE_REMINDER_DISABLED = "flow_engine_native_purchase_reminder_disabled"
 # El link de la ficha: el boton de C1 y C3 de la ficha nativa (el esquema, LINKS).
 NATIVE_PAYMENT_SLIP_BUTTON = {"link": "ficha"}
 
@@ -1046,6 +1047,7 @@ class DurableDispatcher:
         payment_failure_followup: PaymentFailureFollowupConfig | None = None,
         flow_engine_enabled: bool = False,
         native_multitouch_enabled: bool = False,
+        native_purchase_reminder_enabled: bool = False,
         native_literal_variables_enabled: bool = False,
         native_person_cap: NativePersonCap | None = None,
         native_personal_coupon: NativePersonalCouponConfig | None = None,
@@ -1189,6 +1191,8 @@ class DurableDispatcher:
         self._flow_engine_enabled = flow_engine_enabled
         # E-483: los toques siguientes de un flujo nativo (native_touch_2 y 3, 20261112210000).
         self._native_multitouch_enabled = native_multitouch_enabled
+        # DAN-272: el recordatorio de la compra (native_touch_2 de un flujo que entra con permiso compra).
+        self._native_purchase_reminder_enabled = native_purchase_reminder_enabled
         # F4 (20261127300000): FLOW_LITERAL_VARIABLES_ENABLED. Un paso nativo con un texto fijo
         # ({"texto": …}) lo manda en su marcador; sin el flag, cierra sin salir (flow_engine_step_unsupported).
         self._native_literal_variables_enabled = native_literal_variables_enabled
@@ -2226,7 +2230,19 @@ class DurableDispatcher:
                 step_template=step_template,
                 following=following,
             )
-        if following and not self._native_multitouch_enabled:
+        if following and step_template.entry_permission == NATIVE_PURCHASE_PERMISSION:
+            # DAN-272: el segundo mensaje de la compra sale solo con FLOW_ENGINE_PURCHASE_REMINDER_ENABLED; sin el,
+            # cierra sin salir (regla 17: la compra da permiso para un solo mensaje).
+            if not self._native_purchase_reminder_enabled:
+                logger.warning(
+                    "flow_engine_native_purchase_reminder_disabled action_id=%s step=%s",
+                    action.action_id,
+                    action.step_key,
+                )
+                return _ApprovedTemplateComposition(
+                    failure_reason=NATIVE_PURCHASE_REMINDER_DISABLED, retryable=False
+                )
+        elif following and not self._native_multitouch_enabled:
             # E-483: sin FLOW_ENGINE_NATIVE_MULTITOUCH_ENABLED el toque siguiente cierra sin salir.
             logger.warning(
                 "flow_engine_native_multitouch_disabled action_id=%s step=%s",

@@ -700,6 +700,9 @@ PORTABLE_RUNTIME_BOOLEAN_CAPABILITIES = frozenset({
     # E-483: los toques siguientes de un flujo nativo de varios toques
     # (20261112210000). Lo especifico (que flujos) es de la base.
     "flow_engine_native_multitouch_enabled",
+    # DAN-272 (20261223100000): el recordatorio despues del mensaje de la compra. Lo especifico (la plantilla y
+    # la espera) vive en el flujo; por instancia, solo prenderlo.
+    "flow_engine_purchase_reminder_enabled",
     # E-483 (pieza PF, 20261112210400): el pago rechazado sin formulario de una
     # oferta de campana entra con el telefono de Hotmart. Lo especifico (que
     # ofertas) sale de las campanas vigentes; por instancia, solo prenderlo.
@@ -1620,6 +1623,9 @@ class Settings:
     # toques. Apagado, el toque siguiente cierra sin salir
     # (flow_engine_native_multitouch_disabled) y lo de hoy no cambia.
     flow_engine_native_multitouch_enabled: bool = False
+    # DAN-272: FLOW_ENGINE_PURCHASE_REMINDER_ENABLED. Apagado por defecto: despues de la compra sale un solo
+    # mensaje (regla 17). Prenderlo cambia esa regla para la instancia y lo decide Dan.
+    flow_engine_purchase_reminder_enabled: bool = False
     # E-483 (pieza PF, 20261112210400): el pago rechazado de una oferta de una
     # campana vigente (las de FLOW_ENGINE_CAMPAIGN_ENTRY_ENABLED: [[campanas]] y,
     # con AGENT_CAMPAIGN_LABEL_PATHS_ENABLED, las del AE con codigo_oferta) abre
@@ -3482,6 +3488,10 @@ class Settings:
                 os.getenv("FLOW_ENGINE_NATIVE_MULTITOUCH_ENABLED", "false").lower()
                 == "true"
             ),
+            flow_engine_purchase_reminder_enabled=(
+                os.getenv("FLOW_ENGINE_PURCHASE_REMINDER_ENABLED", "false").strip().lower()
+                == "true"
+            ),
             flow_engine_native_payment_failure_by_phone_enabled=(
                 os.getenv("FLOW_ENGINE_NATIVE_PAYMENT_FAILURE_BY_PHONE_ENABLED", "false")
                 .strip()
@@ -4435,6 +4445,7 @@ def instance_runtime_from(
         cart_touches=flow_engine_cart_touches_enabled(settings),
         main_product=settings.instance_manifest.funnel_ref,
         native_multitouch=settings.flow_engine_native_multitouch_enabled,
+        native_purchase_reminder=settings.flow_engine_purchase_reminder_enabled,
         native_personal_coupon=settings.flow_engine_native_personal_coupon_enabled,
         native_payment_slip=settings.flow_engine_native_payment_slip_enabled,
         # Z2 3.9: el flujo de una regla de palabra clave, con los tres flags.
@@ -5185,6 +5196,22 @@ def native_person_cap(settings: Settings) -> NativePersonCap | None:
         max_sends=settings.flow_engine_native_person_cap_max_sends,
         window_hours=settings.flow_engine_native_person_cap_window_hours,
     )
+
+
+def _validate_purchase_reminder(settings: Settings) -> None:
+    """DAN-272: el recordatorio de la compra necesita el motor y el despachador, y no convive con la pausa al
+    comprar que corre despues de la bienvenida (pausaria la conversacion y el recordatorio no saldria nunca)."""
+    if not settings.flow_engine_purchase_reminder_enabled:
+        return
+    if not (settings.flow_engine_enabled and settings.dispatcher_enabled):
+        raise ValueError(
+            "FLOW_ENGINE_PURCHASE_REMINDER_ENABLED requires FLOW_ENGINE_ENABLED and DURABLE_DISPATCHER_ENABLED"
+        )
+    if settings.purchase_agent_pause_after_native_welcome_enabled:
+        raise ValueError(
+            "FLOW_ENGINE_PURCHASE_REMINDER_ENABLED is incompatible with "
+            "PURCHASE_AGENT_PAUSE_AFTER_NATIVE_WELCOME_ENABLED"
+        )
 
 
 def _validate_native_person_cap(settings: Settings) -> None:
@@ -6778,6 +6805,7 @@ def create_app(
     _validate_meta_delivery(settings)
     _validate_handoff_wait_alerts(settings)
     _validate_native_person_cap(settings)
+    _validate_purchase_reminder(settings)
     # Mandar un cupon es un efecto externo irreversible: sin plantilla, sin
     # cupon, sin producto, sin el AgentBot que la emite y sin la admision de
     # Corte B (el link sale del caso comercial que abre esa admision), el
@@ -8225,6 +8253,7 @@ def create_app(
         durable_dispatcher = DurableDispatcher(
             flow_engine_enabled=settings.flow_engine_enabled,
             native_multitouch_enabled=settings.flow_engine_native_multitouch_enabled,
+            native_purchase_reminder_enabled=settings.flow_engine_purchase_reminder_enabled,
             # F4: el texto fijo de un marcador en un paso nativo.
             native_literal_variables_enabled=settings.flow_literal_variables_enabled,
             native_person_cap=native_person_cap(settings),

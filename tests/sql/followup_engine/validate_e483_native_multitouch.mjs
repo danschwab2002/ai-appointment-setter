@@ -124,7 +124,8 @@ if (JSON.stringify(names.slice(position + 1)) !== JSON.stringify(['2026111221010
     // El mismo movil en dos formas (20261219100000 y 20261219200000, 1.54.3).
     '20261219100000_followup_acceptance_keeps_foreign_conversation_pointer_v1.sql', '20261219200000_flow_engine_native_identity_by_phone_variants_v1.sql',
     // El flujo pone la etiqueta que se elija (20261222100000, flow-chosen-labels-v1).
-    '20261222100000_flow_chosen_labels_v1.sql'])) {
+    '20261222100000_flow_chosen_labels_v1.sql',
+    '20261223100000_flow_engine_purchase_reminder_v1.sql'])) {
   fail(`despues de ${MIGRATION} van solo las de C8 y C7`, names.slice(position + 1));
 }
 
@@ -300,8 +301,10 @@ await dueNow(third.id);
 const PAY_CHAIN = { condicion: { dato: 'tipo_de_rechazo', es: ['sin_saldo'] }, entonces: [send()], si_no: [send()] };
 const cases = {
   sin_contesta: { ...CART, termina: { si: ['compra'], vence: '1d' } },
-  compra_dos: { ...CART, dispara: { evento: 'compra' }, entra: { permiso: 'compra', contesto_a: [] },
-    pasos: [send(), { esperar: '1m' }, send()] },
+  // Desde 20261223100000 (DAN-272) la compra abre dos (el recordatorio, detras de su flag: lo mide
+  // validate_flow_engine_purchase_reminder.mjs), nunca tres.
+  compra_tres: { ...CART, dispara: { evento: 'compra' }, entra: { permiso: 'compra', contesto_a: [] },
+    pasos: [send(), { esperar: '1m' }, send(), { esperar: '1m' }, send()] },
   cuatro: { ...CART, pasos: [...CART.pasos, { esperar: '3m' }, send()] },
   boton_segundo: { ...CART, dispara: { evento: 'pago_fallido' },
     pasos: [send(), { esperar: '1m' }, send(['nombre', 'producto'], { boton: { link: 'checkout' } })] },

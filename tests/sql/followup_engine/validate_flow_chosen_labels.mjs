@@ -20,7 +20,10 @@ const TAIL = 'flow_engine_native_step_tail_v1(uuid)';
 const DRAFT_VALID = '_agent_campaign_draft_is_valid(jsonb)';
 const LABEL = 'taller-ejemplo';
 const names = readdirSync(join(root, 'supabase/migrations')).filter((n) => n.endsWith('.sql')).sort();
-if (names.at(-1) !== MIGRATION) fail(`${MIGRATION} tiene que ser la ultima de la cadena`, names.slice(-2));
+// Despues va solo el recordatorio de la compra (20261223100000, DAN-272): no toca estas dos funciones.
+if (JSON.stringify(names.slice(-2)) !== JSON.stringify([MIGRATION, '20261223100000_flow_engine_purchase_reminder_v1.sql'])) {
+  fail(`despues de ${MIGRATION} va solo el recordatorio de la compra`, names.slice(-2));
+}
 const captured = JSON.parse(readFileSync(join(root,
   'tests/fixtures/hotmart_purchase_approved_att1_bienvenida_20261026.json'), 'utf8'));
 const maribel = JSON.parse(readFileSync(join(root,

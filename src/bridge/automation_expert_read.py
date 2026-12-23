@@ -346,6 +346,18 @@ class InstanceMark:
         }
 
 
+HOW_PURCHASE_REMINDER = (
+    "Después del mensaje de la compra puede salir un recordatorio, uno solo, en el mismo flujo: pasos "
+    "[mensaje, {esperar: 48h}, recordatorio] y termina {si: [contesta], vence: 7d}, con vence mayor que la espera "
+    "(si no, el recordatorio no sale). Las dos plantillas de utilidad y sin boton en la segunda. No armes un "
+    "segundo flujo. El sistema no sabe quién ya completó una encuesta o un formulario: decilo, y que el texto del "
+    "recordatorio lo contemple («si ya la respondiste, no tienes que hacer nada»). Lo frena que la persona "
+    "escriba, que pida no recibir más mensajes o que la conversación esté con alguien del equipo; un reembolso "
+    "hoy no lo frena. Si la bienvenida ya está publicada, es una versión de ese flujo y solo alcanza las compras "
+    "desde que se publica."
+)
+
+
 @dataclass(frozen=True)
 class FlowSettings:
     """Lo que la proyeccion de los flujos lee de las variables, de una lista cerrada."""
@@ -380,6 +392,7 @@ class FlowSettings:
     payment_failure_own_scope: ScopeRef | None = None
     # G1-16: el tope por persona del nativo (FLOW_ENGINE_NATIVE_PERSON_CAP_*), que cuenta el masivo y no el
     # registro (20261211100000).
+    purchase_reminder_enabled: bool = False
     native_person_cap_enabled: bool = False
     native_person_cap_max_sends: int = 4
     native_person_cap_window_hours: int = 120
@@ -974,6 +987,9 @@ def build_flows(
             },
             # G1-16: el tope de los flujos nativos y del masivo. El de arriba es el del legado (D-H5-6).
             "native_person_cap": _native_person_cap(settings),
+            # DAN-272: solo prendido, para que sin el flag la respuesta sea byte a byte la de antes.
+            **({"purchase_reminder": {"status": "on", "max_reminders": 1, "how": HOW_PURCHASE_REMINDER}}
+               if settings.purchase_reminder_enabled else {}),
             "test_settings": {
                 "coupon_test_phone_set": settings.coupon_test_phone_set,
                 "precheckout_test_phone_set": settings.precheckout_test_phone_set,
@@ -2338,6 +2354,7 @@ def flow_settings_from(
         resume_enabled=bool(settings.conversation_resume_enabled),
         precheckout_test_phone_set=settings.precheckout_test_phone_e164 is not None,
         allowed_jid_set=settings.allowed_jid is not None,
+        purchase_reminder_enabled=bool(getattr(settings, "flow_engine_purchase_reminder_enabled", False)),
         native_person_cap_enabled=bool(getattr(settings, "flow_engine_native_person_cap_enabled", False)),
         native_person_cap_max_sends=int(getattr(settings, "flow_engine_native_person_cap_max_sends", 4)),
         native_person_cap_window_hours=int(getattr(settings, "flow_engine_native_person_cap_window_hours", 120)),

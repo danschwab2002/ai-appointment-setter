@@ -101,6 +101,7 @@ from .flow_definition import (
 from .flow_audience import AUDIENCE_FORMS, PERMISSION_BY_STATUS
 from .flow_engine import (
     NATIVE_MULTITOUCH_TRIGGERS,
+    is_purchase_reminder,
     NATIVE_PAYMENT_SLIP_TRIGGER,
     NATIVE_SILENCE_TRIGGER,
     NATIVE_UNSUPPORTED_PERMISSION,
@@ -793,12 +794,16 @@ class NativeRuntime(InstanceRuntime):
     # T6 (4.3 parte 3, 20261128400000): OWN_FORMS_REGISTRATION_REMINDER_ENABLED con los cuatro del registro, el
     # recordatorio antes del evento en el mismo flujo de la confirmacion.
     native_registration_reminder: bool = False
+    # DAN-272 (20261223100000): FLOW_ENGINE_PURCHASE_REMINDER_ENABLED, un recordatorio despues del mensaje de la
+    # compra. Apagado, la compra manda un solo mensaje (regla 17).
+    native_purchase_reminder: bool = False
 
     def __post_init__(self) -> None:
         super().__post_init__()
         if not isinstance(self.native_multitouch, bool) or not isinstance(self.native_personal_coupon, bool) \
                 or not isinstance(self.native_payment_slip, bool) or not isinstance(self.native_keyword, bool) or not isinstance(self.native_registration, bool) \
-                or not isinstance(self.native_registration_reminder, bool):
+                or not isinstance(self.native_registration_reminder, bool) \
+                or not isinstance(self.native_purchase_reminder, bool):
             raise ValueError("instance_runtime_invalid")
 
     def to_json(self) -> dict[str, Any]:
@@ -811,12 +816,18 @@ class NativeRuntime(InstanceRuntime):
                 **({"native_keyword_enabled": True} if self.native_keyword else {}),
                 **({"native_registration_enabled": True} if self.native_registration else {}),
                 # T6: native_registration_reminder_enabled solo prendido (apagado, /ready byte a byte el de hoy).
-                **({"native_registration_reminder_enabled": True} if self.native_registration_reminder else {})}
+                **({"native_registration_reminder_enabled": True} if self.native_registration_reminder else {}),
+                **({"native_purchase_reminder_enabled": True} if self.native_purchase_reminder else {})}
 
 
 def runtime_runs_multitouch(runtime: InstanceRuntime | None) -> bool:
     """Si el bridge manda los toques siguientes de un nativo (E-483); un runtime sin el dato, no."""
     return isinstance(runtime, NativeRuntime) and runtime.native_multitouch
+
+
+def runtime_runs_purchase_reminder(runtime: InstanceRuntime | None) -> bool:
+    """Si el bridge manda el recordatorio de la compra (DAN-272); un runtime sin el dato, no."""
+    return isinstance(runtime, NativeRuntime) and runtime.native_purchase_reminder
 
 
 def runtime_runs_keyword(runtime: InstanceRuntime | None) -> bool:
@@ -1684,6 +1695,9 @@ class _Run:
                 # E-528 (C4): C3 de la ficha nativa sale con FLOW_ENGINE_NATIVE_PAYMENT_SLIP_ENABLED, no con los
                 # toques siguientes de un nativo; sin ese flag la ficha ya es motor_nativo:disparador.
                 continue
+            if is_purchase_reminder(definition) and runtime_runs_purchase_reminder(runtime):
+                # DAN-272: el recordatorio de la compra sale con su propio flag.
+                continue
             self.blocks.append(NATIVE_MULTITOUCH_NOT_RUNNING.at(finding_path((index,))))
 
     def _cancel_without_multitouch(self) -> None:
@@ -1837,7 +1851,9 @@ class _Run:
         elif key == ("prioridad", "le_gana_a"):
             self._native_priority_wins(subject)
         elif key == ("termina", "si"):
-            if trigger in NATIVE_MULTITOUCH_TRIGGERS and _only_reply_exit_changed(active, subject.definition):
+            if (trigger in NATIVE_MULTITOUCH_TRIGGERS
+                    or (trigger == "compra" and runtime_runs_purchase_reminder(self.instance.runtime))) \
+                    and _only_reply_exit_changed(active, subject.definition):
                 # E-483: que conteste ahora lo lee el motor (corta el toque siguiente, 20261112210000).
                 return
             emitter.add(NATIVE_CHANGE_EXITS, key, reason=_NATIVE_EXITS_TEXT.get(trigger or ""))
@@ -2493,6 +2509,8 @@ class _Run:
                                      registration=runtime_runs_registration(self.instance.runtime),
                                      # T6 (20261128400000): el recordatorio antes del evento, solo con su flag.
                                      registration_reminder=runtime_runs_registration_reminder(self.instance.runtime),
+                                     # DAN-272 (20261223100000): el recordatorio de la compra, solo con su flag.
+                                     purchase_reminder=runtime_runs_purchase_reminder(self.instance.runtime),
                                      # U4 (20261128100000): el texto fijo como tercera del seguimiento.
                                      literal=self.instance.literal_variables)
         if self.actor == "automation_expert" and f"{NOT_SUPPORTED}:{TOO_MANY_SENDS}" in codes:
@@ -2549,7 +2567,10 @@ class _Run:
         if _get(definition, "entra", "permiso") != "compra":
             return
         steps = definition.get("pasos")
-        if _max_sends(steps) > 1:
+        # DAN-272: con FLOW_ENGINE_PURCHASE_REMINDER_ENABLED, el mensaje de la compra y un recordatorio, los dos de
+        # utilidad. Sin el flag, uno solo, como decidio Dan el 2026-10-15.
+        limit = 2 if runtime_runs_purchase_reminder(self.instance.runtime) and is_purchase_reminder(definition) else 1
+        if _max_sends(steps) > limit:
             emitter.add(PURCHASE_PERMISSION_REQUIRES_SINGLE_UTILITY_SEND, ("pasos",))
         for step, at, _, _, _, _ in _iter_steps(steps, ("pasos",)):
             kind = step_type(step)

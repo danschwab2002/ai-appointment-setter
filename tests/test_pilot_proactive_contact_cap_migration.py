@@ -265,6 +265,8 @@ def test_migration_comes_right_after_the_sck_one_and_creates_no_function() -> No
         "20261219200000",
         # El flujo pone la etiqueta que se elija (20261222100000, flow-chosen-labels-v1).
         "20261222100000",
+        # El recordatorio despues del mensaje de la compra (20261223100000, purchase-reminder-v1).
+        "20261223100000",
     ]
 
     sql = _sql()
