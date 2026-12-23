@@ -134,10 +134,12 @@ def instance_from_input(value: object) -> InstanceView:
                           # 4.3 (D-43.10): la confirmacion de un registro, opcional como las otras.
                           native_registration=raw_runtime.get("native_registration_enabled", False),
                           # T6 (20261128400000): el recordatorio antes del evento, opcional como las otras.
-                          native_registration_reminder=raw_runtime.get("native_registration_reminder_enabled", False))
+                          native_registration_reminder=raw_runtime.get("native_registration_reminder_enabled", False),
+                          # DAN-272: el recordatorio de la compra, opcional como las otras.
+                          native_purchase_reminder=raw_runtime.get("native_purchase_reminder_enabled", False))
             if {"native_multitouch_enabled", "native_personal_coupon_enabled",
                 "native_payment_slip_enabled", "native_keyword_enabled", "native_registration_enabled",
-                "native_registration_reminder_enabled"} & set(raw_runtime)
+                "native_registration_reminder_enabled", "native_purchase_reminder_enabled"} & set(raw_runtime)
             else InstanceRuntime(**fields))
     except (KeyError, TypeError, ValueError) as error:
         raise OperatorInputError("operator_instance_invalid") from error

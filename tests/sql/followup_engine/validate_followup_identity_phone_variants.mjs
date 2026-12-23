@@ -46,7 +46,8 @@ const results = {};
 const names = readdirSync(join(root, 'supabase/migrations')).filter((n) => n.endsWith('.sql')).sort();
 // Despues va solo la etiqueta que se elija (20261222100000, flow-chosen-labels-v1): no toca estas dos funciones.
 const CHOSEN = '20261222100000_flow_chosen_labels_v1.sql';
-if (JSON.stringify(names.slice(-3)) !== JSON.stringify([KEEP, VARIANTS, CHOSEN])) {
+const REMINDER = '20261223100000_flow_engine_purchase_reminder_v1.sql';
+if (JSON.stringify(names.slice(-4)) !== JSON.stringify([KEEP, VARIANTS, CHOSEN, REMINDER])) {
   fail('las dos migraciones tienen que ser las ultimas de la cadena antes de la etiqueta', names.slice(-4));
 }
 

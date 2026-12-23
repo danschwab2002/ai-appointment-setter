@@ -2895,13 +2895,24 @@ def test_flow_engine_native_identity_by_phone_variants_fingerprint() -> None:
     assert "position('public._whatsapp_phone_variants(p_destination)'indefinition)>0" in compact
 
 
-def test_flow_chosen_labels_fingerprint_is_last() -> None:
+def test_flow_chosen_labels_fingerprint() -> None:
     sql = INVENTORY.read_text(encoding="utf-8")
     # La fila de 20261222100000: la cola con todas las etiquetas y el borrador que se entra por etiqueta.
-    row = sql.split("'20261222100000'", 1)[1].split("select\n    version,", 1)[0]
+    row = sql.split("'20261222100000'", 1)[1].split("'20261223100000'", 1)[0].rsplit("union all", 1)[0]
     compact = re.sub(r"\s+", "", re.sub(r"--[^\n]*", "", row))
 
-    assert compact.endswith(",2,'flow_chosen_labels')")
+    assert compact.endswith(",2,'flow_chosen_labels'")
     assert "flow_engine_native_step_tail_v1(uuid)" in compact
     assert "_agent_campaign_draft_is_valid(jsonb)" in compact
     assert "position('flow_chosen_labels'indefinition)>0" in compact
+
+
+def test_flow_engine_purchase_reminder_fingerprint_is_last() -> None:
+    sql = INVENTORY.read_text(encoding="utf-8")
+    # La fila de 20261223100000 (DAN-272): los tres reemplazos y la funcion del freno por reembolso.
+    row = sql.split("'20261223100000'", 1)[1].split("select\n    version,", 1)[0]
+    compact = re.sub(r"\s+", "", re.sub(r"--[^\n]*", "", row))
+
+    assert compact.endswith(",4,'flow_engine_purchase_reminder')")
+    assert "_flow_engine_native_purchase_reminder_stop(uuid)" in compact
+    assert "position('purchase_re'indefinition)>0" in compact
