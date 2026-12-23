@@ -46,6 +46,15 @@ slack:
     - stop
     - status
 
+# Audios por mensaje directo (docs/contracts/automation-expert-voice-v1.md): los transcribe el plugin
+# automation-expert-change por OpenRouter, con la misma clave del modelo, y el gateway le muestra a la persona
+# lo que entendio antes de que el agente haga nada. Sin el scope files:read en la app de Slack el audio no se
+# puede bajar y esto no corre. provider va escrito: sin el, Hermes instala Whisper local en el momento.
+stt:
+  enabled: true
+  provider: automation-expert-voice
+  echo_transcripts: true
+
 platform_toolsets:
   slack:
     - automation_expert_read

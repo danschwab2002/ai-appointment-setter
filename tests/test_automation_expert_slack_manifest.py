@@ -32,6 +32,7 @@ CONFIG = ROOT / "profiles" / "automation-expert" / "config.yaml"
 
 SCOPES = {
     "chat:write",        # chat.postMessage, chat.update, chat.delete, chat.postEphemeral, los streams
+    "files:read",        # bajar el audio que le mandan (automation-expert-voice-v1); lo que no es audio se descarta
     "files:write",       # files_upload_v2: el lienzo de draw_flow (MEDIA:) y cualquier adjunto
     "im:history",        # el evento message.im y conversations.replies dentro del DM
     "im:read",           # conversations.info de un canal D
@@ -40,8 +41,8 @@ SCOPES = {
     "users:read",        # users.info (_resolve_user_name)
 }
 EVENTOS = {"message.im"}
-# Lo que el profile no usa: canales, DMs de grupo, archivos ajenos y la vista de asistente.
-PROHIBIDOS = ("channels:", "groups:", "mpim:", "app_mentions:", "files:read", "assistant:", "incoming-webhook")
+# Lo que el profile no usa: canales, DMs de grupo y la vista de asistente.
+PROHIBIDOS = ("channels:", "groups:", "mpim:", "app_mentions:", "assistant:", "incoming-webhook")
 
 
 def _manifiesto() -> dict:
