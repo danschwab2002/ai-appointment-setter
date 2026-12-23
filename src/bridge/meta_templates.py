@@ -45,7 +45,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import httpx
@@ -402,6 +402,19 @@ class MetaTemplatesClient:
         except httpx.HTTPError:
             raise MetaTemplatesError("meta_unreachable") from None
         raise MetaTemplatesError("meta_list_too_long")
+
+    async def find_by_name(self, name: str) -> list[MetaTemplate]:
+        """La plantilla con ese nombre en cada idioma que tenga, con su estado de ahora (DAN-269). Vacia si no esta.
+
+        Sin llamadas nuevas: la lista de ``list_categories`` dice el id y el idioma, y ``read`` el estado y el motivo.
+        """
+        found = []
+        for row in await self.list_categories():
+            if row["name"] == name:
+                if row["id"] is None:
+                    raise MetaTemplatesError("meta_unexpected_answer")
+                found.append(replace(await self.read(row["id"]), name=name, language=row["language"]))
+        return found
 
     async def read(self, template_id: str) -> MetaTemplate:
         """El estado de una plantilla por su id. Solo lee."""

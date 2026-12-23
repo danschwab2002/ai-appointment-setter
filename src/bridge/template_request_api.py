@@ -70,7 +70,7 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 CONTRACT = rules.CONTRACT
-CONTRACT_VERSION = "1.3.1"
+CONTRACT_VERSION = "1.4.0"
 LIST_DEFAULT_LIMIT = 20
 LIST_MAX_LIMIT = 50
 LIST_STATES = {"abiertas": True, "todas": False}
@@ -246,7 +246,9 @@ def register_template_request_routes(app: FastAPI, *, token: str, store: Templat
                                      ally_slack_channel: str | None = None,
                                      utility_brake: Callable[[], str | None] | None = None,
                                      header_media: Callable[[Mapping[str, str], str], Awaitable[Mapping[str, Any]]]
-                                     | None = None) -> None:
+                                     | None = None,
+                                     chat_submitters: frozenset[str] | None = None,
+                                     notices_ready: bool = False) -> None:
     """Las rutas, detras del flag (lo mira quien llama: con el flag apagado no existen).
 
     El manejador de ``EntryRefused`` es el de las rutas de cambio de flujos, que
@@ -266,6 +268,13 @@ def register_template_request_routes(app: FastAPI, *, token: str, store: Templat
     (``get_template_header_media_v1``). Con ella, un borrador con ``encabezado_medio`` arma el pedido con
     encabezado de imagen o video; sin ella, ``encabezado_medio`` se bloquea
     (``template_header_media_not_enabled``).
+
+    ``chat_submitters`` (DAN-269, ``META_TEMPLATES_CHAT_SUBMIT_ENABLED``): la lista de aprobadores. Con ella,
+    validar contesta ``can_submit``: si quien pide puede mandarla a Meta desde el chat. Con imagen o video, falso:
+    la manda la pagina, donde se ve el medio. None: no se nombra.
+
+    ``notices_ready`` (DAN-269): si el aviso de cuando Meta contesta puede salir en el hilo. Va como
+    ``notice_in_thread`` al validar y al leer una solicitud: sin el, el agente no promete el aviso.
     """
     if ally_slack_channel is not None and not _ALLY_SLACK_CHANNEL.fullmatch(ally_slack_channel):
         logger.warning("template_request ally_slack_channel=invalid fallback=off")
@@ -505,7 +514,10 @@ def register_template_request_routes(app: FastAPI, *, token: str, store: Templat
             raise refused
         logger.info("template_request route=validate request_id=%s status=200 blocks=%s warnings=%s",
                     checked, len(result.blocks), len(result.warnings))
-        return envelope({"request_id": checked, "status": recorded.get("status"),
+        submit = {} if chat_submitters is None else {
+            "can_submit": requested_by in chat_submitters and draft.header_media is None}
+        submit["notice_in_thread"] = notices_ready
+        return envelope({"request_id": checked, "status": recorded.get("status"), **submit,
                          "fingerprint": recorded.get("fingerprint"), "expires_at": recorded.get("expires_at"),
                          **findings(result), "preview": preview})
 
@@ -569,4 +581,5 @@ def register_template_request_routes(app: FastAPI, *, token: str, store: Templat
         data["result"] = validation.get("result") if isinstance(validation, Mapping) else None
         data["send_error_text"] = send_error_text(stored)
         data["resolved"] = rules.resolve_state(stored, templates)
+        data["notice_in_thread"] = notices_ready
         return envelope(data)

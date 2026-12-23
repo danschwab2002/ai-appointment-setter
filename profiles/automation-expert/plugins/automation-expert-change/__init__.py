@@ -6,6 +6,7 @@ sus herramientas.
 """
 
 from .approval_button import ACTION_ID, ack_only
+from .template_confirmation import remember_turn
 from .schemas import (
     ADD_CHATWOOT_LABEL_TO_CONVERSATION,
     CREATE_CHATWOOT_LABEL,
@@ -47,6 +48,10 @@ from .tools import (
 # template-request-v1 (F-146, parte 5): pedirle una plantilla a Meta. Guardan y validan; ninguna manda.
 from .schemas import GET_TEMPLATE_REQUEST, LIST_TEMPLATE_REQUESTS, PROPOSE_TEMPLATE, VALIDATE_TEMPLATE  # noqa: E402
 from .tools import get_template_request, list_template_requests, propose_template, validate_template  # noqa: E402
+
+# DAN-269 (template-request-v1 1.4.0): mandarla con el si de un aprobador, y mirarla en Meta.
+from .schemas import CHECK_TEMPLATE_IN_META, SUBMIT_TEMPLATE_TO_META  # noqa: E402
+from .tools import check_template_in_meta, submit_template_to_meta  # noqa: E402
 
 # E-465: el link de la pagina de aprobacion, sin propuesta (ver los flujos, pausar, cargar un telefono).
 from .schemas import GET_APPROVAL_PAGE  # noqa: E402
@@ -129,7 +134,7 @@ from .tools import (  # noqa: E402
 )
 
 _TEMPLATE_TOOLS = frozenset({"propose_template", "validate_template", "list_template_requests",
-                             "get_template_request"})
+                             "get_template_request", "submit_template_to_meta", "check_template_in_meta"})
 _TOOLS = frozenset({"get_flow_definitions", "propose_flow_change", "validate_flow_change", "get_flow_change",
                     "list_flow_changes", "list_templates",
                     # automation-expert-chatwoot-v1 (F-143): la herramienta acotada de Chatwoot.
@@ -192,6 +197,8 @@ def register(ctx):
         ("validate_template", VALIDATE_TEMPLATE, validate_template),
         ("list_template_requests", LIST_TEMPLATE_REQUESTS, list_template_requests),
         ("get_template_request", GET_TEMPLATE_REQUEST, get_template_request),
+        ("submit_template_to_meta", SUBMIT_TEMPLATE_TO_META, submit_template_to_meta),
+        ("check_template_in_meta", CHECK_TEMPLATE_IN_META, check_template_in_meta),
         ("list_chatwoot_labels", LIST_CHATWOOT_LABELS, list_chatwoot_labels),
         ("create_chatwoot_label", CREATE_CHATWOOT_LABEL, create_chatwoot_label),
         ("add_chatwoot_label_to_conversation", ADD_CHATWOOT_LABEL_TO_CONVERSATION,
@@ -241,6 +248,9 @@ def register(ctx):
     ):
         ctx.register_tool(name=name, toolset="automation_expert_change", schema=schema, handler=handler)
     ctx.register_hook("pre_tool_call", make_profile_guard(getattr(ctx, "profile_name", None)))
+    # DAN-269: qué leyó y qué contestó la persona, para comprobar su sí antes de mandar una plantilla a Meta.
+    if getattr(ctx, "profile_name", None) == PROFILE_NAME:
+        ctx.register_hook("pre_llm_call", remember_turn)
     # El clic en el boton de URL «Revisar y aprobar»: Slack lo avisa igual, y se reconoce sin hacer nada.
     register_action = getattr(ctx, "register_slack_action_handler", None)
     if callable(register_action):

@@ -256,7 +256,8 @@ def test_the_plugin_acks_the_url_button_click_and_adds_no_tool(world: SimpleName
     ))
     assert tools == ["get_flow_definitions", "propose_flow_change", "validate_flow_change", "get_flow_change",
                      "list_flow_changes", "list_templates", "propose_template", "validate_template",
-                     "list_template_requests", "get_template_request", "list_chatwoot_labels", "create_chatwoot_label",
+                     "list_template_requests", "get_template_request", "submit_template_to_meta",
+                     "check_template_in_meta", "list_chatwoot_labels", "create_chatwoot_label",
                      "add_chatwoot_label_to_conversation", "list_chatwoot_macros",
                      "create_chatwoot_label_macro", "preview_campaign", "propose_campaign",
                      "validate_campaign", "get_campaign", "list_campaigns", "get_approval_page",
@@ -323,6 +324,19 @@ def test_a_template_with_blocks_gets_no_button(world: SimpleNamespace) -> None:
     _slack()
     out = _validate_template(world.tools)
     assert "approval_button" not in out["data"] and _slack_calls() == []
+
+
+@pytest.mark.parametrize("can_submit,posted", [(True, 0), (False, 1)])
+def test_the_button_is_only_for_who_cannot_send_it_from_the_chat(
+    world: SimpleNamespace, can_submit: bool, posted: int,
+) -> None:
+    # DAN-269: un aprobador la manda en el chat; dos caminos a la vez confunden.
+    payload = _validated_template()
+    payload["data"]["can_submit"] = can_submit  # type: ignore[index]
+    _template_route(payload)
+    _slack()
+    assert ("approval_button" in _validate_template(world.tools)["data"]) is bool(posted)
+    assert len(_slack_calls()) == posted
 
 
 def test_slack_refusing_a_template_button_reports_not_posted(world: SimpleNamespace) -> None:

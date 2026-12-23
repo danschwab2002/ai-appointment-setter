@@ -60,7 +60,9 @@ logger = logging.getLogger(__name__)
 POLL_INTERVAL_SECONDS = 60.0
 POLL_PAGE = 20
 NOTICE_PAGE = 20
-SYNC_EVERY = timedelta(minutes=30)
+SYNC_EVERY = timedelta(minutes=5)
+# Las esperas a que Chatwoot traiga la recien aprobada, en la misma vuelta: el aviso sale ya con «se puede usar».
+CATALOG_WAITS = (3.0, 7.0, 15.0)
 # Graph contesta 100/33 cuando el id no existe, y tambien cuando el token perdio acceso: por eso se confirma en la lista.
 META_NOT_FOUND = "meta:100:33"
 META_GONE_STATUS = "DELETED"
@@ -119,6 +121,36 @@ def _notice_body(notice: Mapping[str, Any]) -> str:
     raise ValueError("notice_kind_invalid")
 
 
+async def read_catalog(chatwoot: Any, inbox_id: int) -> list[Mapping[str, Any]] | None:
+    """El catalogo de la bandeja, o None si Chatwoot no contesto."""
+    try:
+        inbox = await chatwoot.get_inbox(inbox_id=inbox_id)
+        return list(TemplateCatalog.from_inbox_payload({"message_templates": inbox["message_templates"]}).templates)
+    except Exception as error:  # noqa: BLE001 - sin catalogo se sigue y se vuelve a mirar
+        logger.info("meta_template_status step=catalog error=%s", type(error).__name__)
+        return None
+
+
+async def wait_for_catalog(chatwoot: Any, inbox_id: int, ready: Callable[[list[Mapping[str, Any]]], bool],
+                           waits: tuple[float, ...]) -> list[Mapping[str, Any]] | None:
+    """Pide la sincronizacion y relee el catalogo hasta que este ``ready`` o se acaben las esperas.
+
+    Chatwoot sincroniza aparte: sin esperarlo, la plantilla aparece recien en una vuelta siguiente del sondeo.
+    """
+    try:
+        await chatwoot.sync_inbox_templates(inbox_id=inbox_id)
+    except Exception as error:  # noqa: BLE001 - el programador de Chatwoot la trae igual, con hasta 3 h
+        logger.info("meta_template_status step=sync error=%s", type(error).__name__)
+        return None
+    catalog = None
+    for seconds in waits:
+        await asyncio.sleep(seconds)
+        catalog = await read_catalog(chatwoot, inbox_id)
+        if catalog is not None and ready(catalog):
+            break
+    return catalog
+
+
 def slack_token_problem(token: str | None) -> str | None:
     """Lo que ``/ready`` dice si el token no sirve; None si sirve. Un secreto mal cargado no tumba el bridge."""
     if token is None:
@@ -158,6 +190,7 @@ class MetaTemplateStatusWorker:
     def __init__(self, *, store: TemplateStatusStore, meta: MetaTemplatesClient, chatwoot: Any, inbox_id: int,
                  instance: Mapping[str, str], slack: SlackClient | None, slack_problem: str = "sin_token",
                  poll_interval_seconds: float = POLL_INTERVAL_SECONDS,
+                 catalog_waits: tuple[float, ...] = (),
                  clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> None:
         if not math.isfinite(poll_interval_seconds) or poll_interval_seconds <= 0:
             raise ValueError("invalid poll interval")
@@ -169,6 +202,7 @@ class MetaTemplateStatusWorker:
         self._slack = slack
         self._slack_problem = slack_problem
         self._interval = poll_interval_seconds
+        self._catalog_waits = catalog_waits
         self._clock = clock
         self._task: asyncio.Task[None] | None = None
         self._last_sync_at: datetime | None = None
@@ -262,11 +296,14 @@ class MetaTemplateStatusWorker:
             in_catalog = False
             if template.status == "APPROVED":
                 if not catalog_read:
-                    catalog, catalog_read = await self._read_catalog(), True
+                    catalog, catalog_read = await read_catalog(self._chatwoot, self._inbox_id), True
                 in_catalog = catalog is not None and rules.approved_in_catalog(row, catalog)
                 if not in_catalog and not synced:
                     synced = True
-                    await self._sync_catalog()
+                    refreshed = await self._sync_catalog(row)
+                    if refreshed is not None:
+                        catalog = refreshed
+                        in_catalog = rules.approved_in_catalog(row, catalog)
             reason = template.rejected_reason if template.status == "REJECTED" else None
             if reason is not None and _REJECTED_REASON_CODE.fullmatch(reason) is None:
                 reason = None
@@ -308,24 +345,14 @@ class MetaTemplateStatusWorker:
             return None
         return found
 
-    async def _read_catalog(self) -> list[Mapping[str, Any]] | None:
-        try:
-            inbox = await self._chatwoot.get_inbox(inbox_id=self._inbox_id)
-            return list(TemplateCatalog.from_inbox_payload({"message_templates": inbox["message_templates"]}).templates)
-        except Exception as error:  # noqa: BLE001 - sin catalogo se anota aprobada y se vuelve a mirar
-            logger.info("meta_template_status step=catalog error=%s", type(error).__name__)
-            return None
-
-    async def _sync_catalog(self) -> None:
-        """Pide la sincronizacion, espaciada. Corre aparte en Chatwoot: la plantilla aparece en una vuelta siguiente."""
+    async def _sync_catalog(self, row: Mapping[str, Any]) -> list[Mapping[str, Any]] | None:
+        """Pide la sincronizacion, espaciada, y espera un rato a que traiga la plantilla de ``row``."""
         now = self._clock()
         if self._last_sync_at is not None and now - self._last_sync_at < SYNC_EVERY:
-            return
+            return None
         self._last_sync_at = now
-        try:
-            await self._chatwoot.sync_inbox_templates(inbox_id=self._inbox_id)
-        except Exception as error:  # noqa: BLE001 - el programador de Chatwoot la trae igual, con hasta 3 h
-            logger.info("meta_template_status step=sync error=%s", type(error).__name__)
+        return await wait_for_catalog(self._chatwoot, self._inbox_id,
+                                      lambda catalog: rules.approved_in_catalog(row, catalog), self._catalog_waits)
 
     async def _notify(self) -> int:
         if self._slack is None:

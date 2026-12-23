@@ -95,6 +95,12 @@ Desde la 0.21.0 (template-header-media-v1 §10, G1-17 E5) pide a Meta una planti
 propone con ``para_crear`` (``IMAGE`` o ``VIDEO``) para el nombre que va a llevar, y su ``media_id`` va en
 ``encabezado_medio`` del borrador de ``propose_template``. Sin ``META_TEMPLATES_MEDIA_ENABLED`` el bridge lo bloquea.
 
+Desde la 0.22.0 (template-request-v1 1.4.0, DAN-269) manda a Meta una plantilla ya validada, con el si de un aprobador
+al texto en el chat (``submit_template_to_meta``; el bridge compara la sesion de Slack con la lista: ``not_an_approver``),
+y mira en Meta como esta una plantilla, la haya pedido quien la haya pedido (``check_template_in_meta``). Mandarla a
+revision no le escribe a nadie. Sin ``META_TEMPLATES_CHAT_SUBMIT_ENABLED`` el bridge no tiene esas rutas:
+``template_submit_not_enabled``, y queda el boton de la pagina.
+
 Con el canal del link prendido (ciclo 1.9.0), una validacion que deja la
 propuesta ``validada`` postea el boton «Revisar y aprobar» en el mismo DM
 (``approval_button.py``). El boton es un link a la pagina del bridge: tampoco
@@ -112,11 +118,14 @@ from urllib.parse import urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import UUID
 
-from . import approval_button
+from . import approval_button, template_confirmation
 
 CONTRACT_MAJOR = "1"
 PROFILE_NAME = "automation-expert"
 TIMEOUT_SECONDS = 15
+# Mandar a Meta busca el nombre en la cuenta, sube el medio si lleva y crea; mirarla espera al catalogo.
+SUBMIT_TIMEOUT_SECONDS = 120
+CHECK_TIMEOUT_SECONDS = 60
 PREFIX = "/internal/automation-expert/v1"
 _SLACK_USER_RE = re.compile(r"[UW][A-Z0-9]{8,20}")
 _SLACK_CHANNEL_RE = re.compile(r"[CDG][A-Z0-9]{8,20}")
@@ -166,6 +175,14 @@ _BRIDGE_ERRORS = frozenset({
     "meta_template_request_expired",
     "meta_template_name_taken",
     "meta_template_request_not_found",
+    # Mandarla desde el chat (template-request-v1 1.4.0, DAN-269).
+    "meta_template_not_validated",
+    "meta_template_not_approved",
+    "meta_template_not_sending",
+    "meta_template_daily_cap",
+    "meta_template_send_in_progress",
+    "meta_template_send_attempts_exhausted",
+    "meta_templates_unavailable",
     "automation_expert_change_unavailable",
     "automation_expert_change_busy",
     # La herramienta acotada de Chatwoot (automation-expert-chatwoot-v1, F-143).
@@ -209,6 +226,8 @@ _BRIDGE_ERRORS = frozenset({
     "agent_knowledge_base_changed",
     # E-486 (8d): sumar un telefono al grupo de prueba de un flujo.
     "not_an_approver",
+    "template_submit_page_only",
+    "confirmation_required",
     "flow_cohort_phone_invalid",
     "flow_cohort_contact_not_found",
     "flow_cohort_contact_ambiguous",
@@ -413,7 +432,8 @@ def _reason(value: object) -> dict[str, object] | None:
     return out or None
 
 
-def _request(method: str, path: str, body: dict[str, object] | None = None) -> dict[str, object]:
+def _request(method: str, path: str, body: dict[str, object] | None = None, *,
+             timeout: float = TIMEOUT_SECONDS) -> dict[str, object]:
     try:
         base_url = _validated_base_url()
         token = _profile_setting("AUTOMATION_EXPERT_CHANGE_API_TOKEN").strip()
@@ -428,7 +448,7 @@ def _request(method: str, path: str, body: dict[str, object] | None = None) -> d
         headers["Content-Type"] = "application/json"
     request = Request(f"{base_url}{path}", method=method, data=data, headers=headers)
     try:
-        with build_opener(_NoRedirectHandler()).open(request, timeout=TIMEOUT_SECONDS) as response:
+        with build_opener(_NoRedirectHandler()).open(request, timeout=timeout) as response:
             payload = json.loads(response.read().decode("utf-8"))
     except HTTPError as exc:
         try:
@@ -450,6 +470,11 @@ def _request(method: str, path: str, body: dict[str, object] | None = None) -> d
             return out
         if exc.code == 401:
             return {"error": "automation_expert_change_authentication_required"}
+        # Mandarla desde el chat y mirarla en Meta: sin META_TEMPLATES_CHAT_SUBMIT_ENABLED no existen.
+        if exc.code == 404 and detail == "Not Found" and (
+                path.startswith(f"{PREFIX}/meta-templates/")
+                or path.startswith(f"{PREFIX}/template-requests/") and path.endswith("/submit")):
+            return {"error": "template_submit_not_enabled"}
         # Las rutas de plantillas solo existen con META_TEMPLATES_ENABLED: sin el flag, el 404 generico.
         if exc.code == 404 and detail == "Not Found" and path.startswith(f"{PREFIX}/template-requests"):
             return {"error": "template_requests_not_enabled"}
@@ -628,7 +653,6 @@ def _slack_thread() -> dict[str, object] | None:
 
 def propose_template(params: dict[str, object], **kwargs: object) -> str:
     """Guarda (o rehace) el borrador de una plantilla. Con bloqueos no guarda y los devuelve. No habla con Meta."""
-    del kwargs
     try:
         requested_by = _requested_by()
     except ValueError as exc:
@@ -651,11 +675,21 @@ def propose_template(params: dict[str, object], **kwargs: object) -> str:
         if request_id is None or type(revision) is not int:
             return _dumps({"error": "invalid_body"})
         body.update(request_id=request_id, revision=revision)
+    template = params.get("template")
+    wrong = template_confirmation.mistyped_link(
+        kwargs.get("session_id"), template.get("botones") if isinstance(template, dict) else None)
+    if wrong is not None:
+        return _dumps({"error": template_confirmation.WRONG_LINK, "link": wrong,
+                       "note": _CONFIRMATION_NOTES[template_confirmation.WRONG_LINK]})
     return _dumps(_request("POST", f"{PREFIX}/template-requests", body))
 
 
 def validate_template(params: dict[str, object], **kwargs: object) -> str:
-    """Valida un borrador de plantilla y deja el boton de la pagina. No lo manda a Meta."""
+    """Valida un borrador de plantilla. No lo manda a Meta.
+
+    Si quien pide la puede mandar desde el chat (``can_submit``), no hay boton: la manda con
+    ``submit_template_to_meta``. Si no, queda el boton de la pagina.
+    """
     del kwargs
     try:
         requested_by = _requested_by()
@@ -676,9 +710,73 @@ def _maybe_post_template_button(request_id: str, out: dict[str, object]) -> None
     data = out.get("data")
     if "error" in out or not isinstance(data, dict) or data.get("status") != "validada" or data.get("blocks"):
         return
+    if data.get("can_submit") is True:
+        text = template_confirmation.render(_bubble(data.get("preview")))
+        if text is not None:
+            data["confirmation_text"] = text
+        return
     button = approval_button.post_template_after_validation(request_id, setting=_profile_setting, session=_session)
     if button is not None:
         data["approval_button"] = button
+
+
+def _bubble(preview: object) -> dict[str, object]:
+    bubble = preview.get("burbuja") if isinstance(preview, dict) else None
+    return bubble if isinstance(bubble, dict) else {}
+
+
+_CONFIRMATION_NOTES = {
+    template_confirmation.NOT_SHOWN: "No se mandó. La persona todavía no leyó esta versión: cerrá tu respuesta con "
+                                     "confirmation_text tal cual y esperá su sí en el mensaje siguiente.",
+    template_confirmation.UNCLEAR: "No se mandó. Su último mensaje no fue un sí claro. Si pidió un cambio, hacelo; si no, "
+                                   "cerrá tu respuesta con confirmation_text tal cual y esperá su sí.",
+    template_confirmation.WRONG_LINK: "No se guardó ni se mandó. El link del botón no es el que pegó la persona: copiá el suyo "
+                                      "(de_la_persona) letra por letra. Si de verdad quiere otro, que lo pegue en el chat.",
+}
+
+
+def submit_template_to_meta(params: dict[str, object], **kwargs: object) -> str:
+    """Manda a Meta una plantilla ya validada, con el si de un aprobador. Lo que va es lo congelado al validar.
+
+    El si lo comprueba ``template_confirmation`` contra el pedido guardado, nunca contra lo que diga el modelo.
+    """
+    try:
+        requested_by = _requested_by()
+    except ValueError as exc:
+        return _dumps({"error": str(exc)})
+    request_id = _uuid(params.get("request_id"))
+    revision = params.get("revision")
+    if request_id is None or type(revision) is not int:
+        return _dumps({"error": "invalid_body"})
+    stored = _request("GET", f"{PREFIX}/template-requests/{request_id}")
+    if "error" in stored:
+        return _dumps(stored)
+    data = stored.get("data")
+    data = data if isinstance(data, dict) else {}
+    if data.get("revision") != revision:
+        return _dumps({"error": "meta_template_revision_mismatch"})
+    bubble = _bubble(data.get("preview"))
+    problem = template_confirmation.check(kwargs.get("session_id"), requested_by["slack_user"], bubble)
+    # Sin el sí también se le pregunta al bridge: así un no aprobador se entera sin que antes le pidan confirmar.
+    out = _request("POST", f"{PREFIX}/template-requests/{request_id}/submit",
+                   {"revision": revision, "requested_by": requested_by, "confirmed": problem is None},
+                   timeout=SUBMIT_TIMEOUT_SECONDS)
+    text = template_confirmation.render(bubble)
+    if out.get("error") == "confirmation_required" and problem is not None and text is not None:
+        return _dumps({"error": problem, "note": _CONFIRMATION_NOTES[problem], "confirmation_text": text})
+    return _dumps(out)
+
+
+_TEMPLATE_NAME_RE = re.compile(r"[a-z0-9][a-z0-9_]{0,511}")
+
+
+def check_template_in_meta(params: dict[str, object], **kwargs: object) -> str:
+    """Como esta una plantilla en Meta ahora, tambien una pedida por fuera. Solo lee."""
+    del kwargs
+    name = params.get("name")
+    if not isinstance(name, str) or not _TEMPLATE_NAME_RE.fullmatch(name):
+        return _dumps({"error": "invalid_query"})
+    return _dumps(_request("GET", f"{PREFIX}/meta-templates/{name}", timeout=CHECK_TIMEOUT_SECONDS))
 
 
 def list_template_requests(params: dict[str, object], **kwargs: object) -> str:

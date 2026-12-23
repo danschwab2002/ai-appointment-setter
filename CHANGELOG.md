@@ -17,6 +17,18 @@ Lo que ya está en `main` y todavía no tiene versión. El número se elige al p
 
 - **Un flujo pone la etiqueta que se elija y suma a la persona a una campaña (DAN-267, `FLOW_CHOSEN_LABELS_ENABLED`, apagado por defecto).** La compra, el carrito, el pago rechazado y el formulario pueden poner cualquier etiqueta de Chatwoot con un macro que solo la sume, antes del mensaje. Una campaña con `entra_por_etiqueta: true` recibe a quien tiene su etiqueta, sin palabra clave, y comprar no apaga al agente mientras no termine. La campaña muestra sus flujos en el Automation Expert y en la página. **Para usarlo:** la migración `20261222100000`, después el flag, con `FLOW_ENGINE_SEGMENT_LABELS_ENABLED` y `AGENT_CAMPAIGN_LABEL_PATHS_ENABLED` prendidos. Contrato: [flow-chosen-labels-v1](docs/contracts/flow-chosen-labels-v1.md).
 
+### Agregado (apagado por defecto)
+
+- **El Automation Expert manda la plantilla a Meta (DAN-269).** Con `META_TEMPLATES_CHAT_SUBMIT_ENABLED`, un aprobador confirma en el chat el texto, el tipo y los botones, y el AE la manda (`submit_template_to_meta`), con el mismo envío y el mismo tope por día que la página. El sistema comprueba quién confirmó y que haya dicho que sí a esa versión; sin eso no sale nada. Quien no es aprobador recibe el botón de siempre. Suma `check_template_in_meta`: cómo está en Meta una plantilla, también una pedida por fuera, y si ya se puede usar. Contrato: [template-request-v1](docs/contracts/template-request-v1.md), §8.
+
+### Cambiado
+
+- **Una plantilla recién aprobada queda disponible antes.** El sondeo espera a que Chatwoot actualice su catálogo en la misma vuelta (hasta 25 segundos) y lo puede pedir cada 5 minutos en vez de cada 30.
+
+### Qué hace quien actualiza
+
+- **Para prender el envío desde el chat:** `META_TEMPLATES_CHAT_SUBMIT_ENABLED=true` en el bridge y el profile del AE de esta versión. Sin migración. Para que el aviso de Meta salga en el hilo, `META_TEMPLATES_SLACK_BOT_TOKEN` con el mismo `SLACK_BOT_TOKEN` del AE.
+
 ## [1.56.0] - sin publicar
 
 Una menor sobre la 1.55.0, sin migraciones y con una variable opcional del bridge. **Una instancia puede recibir los avisos de dos cuentas de Hotmart.**

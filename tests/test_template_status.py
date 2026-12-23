@@ -645,3 +645,23 @@ def test_the_lifespan_runs_the_worker_for_real_and_stops_it() -> None:
     lists = store.lists
     time.sleep(0.05)
     assert store.lists == lists
+
+
+def test_a_just_approved_template_reaches_the_catalog_in_the_same_round(monkeypatch: pytest.MonkeyPatch) -> None:
+    # DAN-269: sin esperar a Chatwoot, el aviso decia «hasta 3 horas» y la plantilla quedaba para otra vuelta.
+    class Arriving(Chatwoot):
+        async def sync_inbox_templates(self, *, inbox_id: int) -> None:
+            await super().sync_inbox_templates(inbox_id=inbox_id)
+            self.templates = [_catalog_row()]
+
+    waited: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        waited.append(seconds)
+
+    monkeypatch.setattr(template_status.asyncio, "sleep", sleep)
+    store = Store([_row()])
+    worker = _worker(store, Graph(BORDE["read_approved"]), chatwoot=Arriving())
+    worker._catalog_waits = template_status.CATALOG_WAITS
+    _run(worker)
+    assert store.recorded[0]["in_catalog"] is True and waited == [3.0]
