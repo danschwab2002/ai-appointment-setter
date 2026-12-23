@@ -32,7 +32,9 @@ Deja una nota privada con el producto y la fecha, y el agente la lee como «ya c
 
 ## 2. La campaña se entra por su etiqueta
 
-La campaña lleva `entra_por_etiqueta: true`. Con eso `palabras_clave` y `pregunta_entrada` son opcionales; las tres puertas se combinan. `false` es lo mismo que no ponerlo.
+La campaña lleva `entra_por_etiqueta: true`. Con eso `palabras_clave` y `pregunta_entrada` son opcionales; las tres puertas se combinan. `false` es lo mismo que no ponerlo en una campaña guardada.
+
+**Al escribirla hay que decirlo:** con el flag prendido, `POST …/campaigns` y `…/campaigns/preview` rechazan una campaña sin el campo (`campaign_invalid`, `say_true_or_false`); el plugin del Automation Expert le suma una `note` con lo que pasa en cada caso. Con el modelo real, el Automation Expert a veces lo omitía cuando sumaba también una pregunta, y la compra pausaba al agente. Las ya guardadas sin el campo se siguen leyendo igual.
 
 - **Con la etiqueta y la campaña vigente**, el agente contesta con el bloque de la campaña desde el primer mensaje. Es la lectura de etiquetas de siempre: no importa quién la puso.
 - **Antes de empezar**, contesta sin el bloque; cuando empieza, lo usa solo. **Al terminar**, deja de usarlo.
