@@ -917,9 +917,24 @@ def _campaign_requester() -> dict[str, str] | str:
         return _dumps({"error": str(exc)})
 
 
+_LABEL_ENTRY_NOTE = (
+    "No se guardó: falta decir entra_por_etiqueta. true: un flujo pone esta etiqueta (compra, carrito, pago rechazado o "
+    "formulario); entran sin escribir nada y, si compran, el agente les sigue contestando hasta que termine la campaña. "
+    "false: entran solo por la palabra clave o la pregunta; si compran y la instancia pausa al agente con la compra, deja de "
+    "contestarles. Elegí según lo que acordaste con la persona y contáselo en palabras simples."
+)
+
+
+def _with_label_entry_note(out: dict[str, object]) -> dict[str, object]:
+    reason = out.get("reason")
+    if isinstance(reason, dict) and reason.get("field") == "entra_por_etiqueta" and reason.get("problem") == "say_true_or_false":
+        out["note"] = _LABEL_ENTRY_NOTE
+    return out
+
+
 def preview_campaign(params: dict[str, object], **kwargs: object) -> str:
     del kwargs
-    return _dumps(_request("POST", f"{CAMPAIGNS}/preview", {"campaign": params.get("campaign")}))
+    return _dumps(_with_label_entry_note(_request("POST", f"{CAMPAIGNS}/preview", {"campaign": params.get("campaign")})))
 
 
 def propose_campaign(params: dict[str, object], **kwargs: object) -> str:
@@ -937,7 +952,7 @@ def propose_campaign(params: dict[str, object], **kwargs: object) -> str:
     for key in ("campaign_id", "revision"):
         if params.get(key) is not None:
             body[key] = params[key]
-    return _dumps(_request("POST", CAMPAIGNS, body))
+    return _dumps(_with_label_entry_note(_request("POST", CAMPAIGNS, body)))
 
 
 def validate_campaign(params: dict[str, object], **kwargs: object) -> str:
