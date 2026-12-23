@@ -534,6 +534,7 @@ def register_flow_change_routes(app: FastAPI, *, token: str, store: FlowChangeSt
                                 tenant_ref: str, ally_ref: str, time_zone: str | None, inbox_id: int,
                                 git_sha: str | None = None,
                                 segment_labels: Callable[[], list[dict[str, str]]] | None = None,
+                                refresh_labels: Callable[[], Awaitable[None]] | None = None,
                                 runtime: InstanceRuntime | None = None,
                                 template_images: frozenset[str] = frozenset(),
                                 literal_variables: bool = False,
@@ -546,7 +547,8 @@ def register_flow_change_routes(app: FastAPI, *, token: str, store: FlowChangeSt
     flujo con ``dispara.palabra_clave`` nombre una regla andando (``keyword_rule_unknown``). Sin el, no se mira.
 
     ``segment_labels`` (E-316): las etiquetas de segmento que acepta etiquetar, con su estado al
-    validar. Sin el, solo cliente, como antes.
+    validar. Sin el, solo cliente, como antes. ``refresh_labels`` (flow-chosen-labels-v1) las relee de
+    Chatwoot antes de validar, para ver una recien creada.
 
     ``runtime`` (E-353): lo que ejecuta el bridge de la instancia. Sin el, no se bloquea por eso.
 
@@ -678,6 +680,8 @@ def register_flow_change_routes(app: FastAPI, *, token: str, store: FlowChangeSt
             # bandeja (el default del esquema). Sin catalogo, el borrador lo pide como hoy.
             catalog = await _draft_catalog(chatwoot, context.inbox_id) if any(
                 item.is_new_flow for item in items) else None
+            if refresh_labels is not None:
+                await refresh_labels()
             try:
                 snapshot = await store.read_store(context.instance)
                 world = world_from_store(snapshot)
@@ -740,6 +744,8 @@ def register_flow_change_routes(app: FastAPI, *, token: str, store: FlowChangeSt
             if not isinstance(inbox, Mapping) or not isinstance(inbox.get("message_templates"), list):
                 raise HTTPException(status_code=503, detail="template_catalog_unavailable")
             simulation_inputs = await _simulation_inputs(store, context.instance, proposal.get("items"), snapshot)
+            if refresh_labels is not None:
+                await refresh_labels()
             try:
                 view = _instance_view(context, snapshot)
                 out = validate_proposal({

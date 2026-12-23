@@ -2131,6 +2131,7 @@ def register_flow_approval_routes(app: FastAPI, *, config: FlowApprovalConfig, s
                                   environ: Mapping[str, str] | None = None,
                                   clock: Callable[[], datetime] | None = None,
                                   segment_labels: Callable[[], list[dict[str, str]]] | None = None,
+                                  refresh_labels: Callable[[], Awaitable[None]] | None = None,
                                   runtime: InstanceRuntime | None = None,
                                   template_images: frozenset[str] = frozenset(),
                                   literal_variables: bool = False,
@@ -2141,7 +2142,8 @@ def register_flow_approval_routes(app: FastAPI, *, config: FlowApprovalConfig, s
     """Las rutas de la pagina. Solo se llama con el flag prendido.
 
     ``segment_labels`` (E-316, segment-labels-v1): las etiquetas de segmento que acepta etiquetar,
-    con su estado al revalidar. Sin el, solo cliente, como antes.
+    con su estado al revalidar. Sin el, solo cliente, como antes. ``refresh_labels``
+    (flow-chosen-labels-v1) las relee de Chatwoot antes de revalidar.
 
     ``runtime`` (E-353): lo que ejecuta el bridge de la instancia, para que un flag apagado despues de
     validar no publique sin efecto. Sin el, no se bloquea por eso.
@@ -2649,6 +2651,8 @@ def register_flow_approval_routes(app: FastAPI, *, config: FlowApprovalConfig, s
             catalog = await _catalog()
             if catalog is None:
                 return _back(secret, page, hecho="template_catalog_unavailable")
+            if refresh_labels is not None:
+                await refresh_labels()
             # 3. Valida de nuevo en fase publish, con la clase de quien pidio. Con bloqueos, no aprueba.
             try:
                 checked_now = _revalidate(found, proposal_id, snapshot, catalog)

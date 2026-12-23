@@ -27,6 +27,7 @@ from fastapi.responses import HTMLResponse, Response
 
 from . import agent_campaigns as rules
 from .flow_approval import (
+    _ESTADO_FLUJO,
     _FINGERPRINT,
     DISCARD_REASON_MAX,
     PREFIX,
@@ -46,6 +47,7 @@ from .flow_approval import (
     _when,
 )
 from .segment_check import ChequeoError, SegmentCheckError
+from .segment_labels import flows_that_label
 
 __all__ = ["render_campaign", "routes"]
 
@@ -174,11 +176,27 @@ def _entry_lines(draft: Mapping[str, Any], preview: Mapping[str, Any]) -> str:
         lines += f"<li>Quien empieza la conversación con {said}.</li>"
     if draft.get("pregunta_entrada"):
         lines += f"<li>Quien escribe por su cuenta y contesta que sí a «{_esc(draft.get('pregunta_entrada'))}».</li>"
+    if draft.get("entra_por_etiqueta"):
+        lines += f"<li>Quien recibe la etiqueta «{_esc(draft.get('etiqueta'))}» por un flujo.</li>"
     link = preview.get("wa_me")
     link_html = ""
     if isinstance(link, str) and link.startswith("https://wa.me/"):
         link_html = f'<p class="meta">Link para el botón de la landing: <code>{_esc(link)}</code></p>'
     return f'<ul class="meta">{lines}</ul>{link_html}'
+
+
+def _flows_html(flows: list[dict[str, Any]] | None) -> str:
+    """Los flujos de la campana (flow-chosen-labels-v1): los que ponen su etiqueta. None: no se miro."""
+    if flows is None:
+        return ""
+    rows = "".join(
+        f'<li>{_esc(flow.get("nombre") or flow.get("flujo"))}: '
+        f'{_esc(_ESTADO_FLUJO.get(str(flow.get("estado")), flow.get("estado")))}.</li>' for flow in flows)
+    body = f'<ul class="meta">{rows}</ul>' if rows else (
+        '<p class="empty">Todavía ningún flujo publicado pone la etiqueta de esta campaña.</p>')
+    return ('<section class="panel"><div class="panel-heading"><h2>Los flujos de la campaña</h2>'
+            "<p>Le ponen la etiqueta a la persona y la suman a la campaña.</p></div>"
+            f'<div class="panel-body">{body}</div></section>')
 
 
 _PIECE_KIND = {"fase": "Fase", "campana": "Toda la campaña", "minimo": "Bloque mínimo"}
@@ -209,7 +227,7 @@ def _pieces_html(pieces: Any, time_zone: str | None) -> str:
 
 def render_campaign(found: Mapping[str, Any], campaign_id: str, *, serving: str | None, can_publish: bool,
                     check_stale: bool, csrf: str = "", done: Mapping[str, str] | None = None,
-                    time_zone: str | None = None) -> str:
+                    time_zone: str | None = None, flows: list[dict[str, Any]] | None = None) -> str:
     """El cuerpo de la pagina. Sin el id, la huella ni el ID de Slack a la vista."""
     status = str(found.get("effective_status") or found.get("status"))
     label, chip, meaning = _STATE.get(status, ("—", None, ""))
@@ -240,6 +258,7 @@ def render_campaign(found: Mapping[str, Any], campaign_id: str, *, serving: str 
             '<div class="layout"><div class="stack">'
             f'<section class="panel"><div class="panel-heading"><h2>Cuándo corre y quién entra</h2></div>'
             f'<div class="panel-body"><p>{window}</p>{_entry_lines(draft, preview)}{coupon_html}</div></section>'
+            f"{_flows_html(flows)}"
             '<section class="panel"><div class="panel-heading"><h2>Lo que el agente va a saber</h2></div>'
             f'<div class="panel-body">{knows}</div></section>'
             f"</div>{side}</div>")
@@ -251,7 +270,8 @@ def routes(*, live: rules.LiveSegmentCatalog) -> Callable[[FastAPI, PageTools], 
     def expected(found: Mapping[str, Any]) -> str | None:
         """El chequeo_sha de hoy para esta fila, o None si la fila ya no se puede armar."""
         try:
-            draft = rules.parse_campaign(found.get("draft"), phases=live.context.phases_enabled)
+            draft = rules.parse_campaign(found.get("draft"), phases=live.context.phases_enabled,
+                                         label_entry=live.context.label_entry_enabled)
             return rules.expected_check_sha(draft, version=int(found.get("segment_version") or 0), context=live.context)
         except (rules.CampaignInvalid, ChequeoError, SegmentCheckError, TypeError, ValueError):
             return None
@@ -286,9 +306,17 @@ def routes(*, live: rules.LiveSegmentCatalog) -> Callable[[FastAPI, PageTools], 
             sha = found.get("check_sha")
             stale = isinstance(sha, str) and sha != expected(found)
             csrf = tools.config.csrf_token(secret)
+            flows: list[dict[str, Any]] | None = None
+            if live.context.label_entry_enabled:
+                try:
+                    flows = flows_that_label(await store.read_store(instance, session_hash=_sha(secret)),
+                                             (found.get("draft") or {}).get("etiqueta"))
+                except (SessionInvalid, StoreRejected, StoreUnavailable):
+                    flows = None  # un dato de mas: la pagina de la campana sale igual
             body = render_campaign(found, campaign_id, serving=live.serving_state(campaign_id),
                                    can_publish=isinstance(sha, str) and not stale, check_stale=stale, csrf=csrf,
-                                   done=_done_from_query(request, tools.config, secret), time_zone=tools.time_zone)
+                                   done=_done_from_query(request, tools.config, secret), time_zone=tools.time_zone,
+                                   flows=flows)
             return HTMLResponse(_shell("Campaña", body, user=user, csrf=csrf, show_user_id=False))
 
         async def run(request: Request, campaign_id: str, *, title: str, fields: set[str], optional: frozenset[str],

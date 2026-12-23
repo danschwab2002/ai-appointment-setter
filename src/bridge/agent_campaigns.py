@@ -117,6 +117,9 @@ _KEY_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-")
 _REQUIRED = {"clave", "nombre", "etiqueta", "macro_etiqueta", "desde", "hasta", "asesoramiento"}
 _OPTIONAL = {"palabras_clave", "pregunta_entrada", "instruccion", "oferta", "se_puede_decir", "no_confirmado",
              "promesas_prohibidas", "faq", "preguntas_del_alta"}
+# flow-chosen-labels-v1: la campana se entra tambien (o solo) por la etiqueta que pone un flujo. Un
+# si/no; solo se guarda en true, asi una campana sin el campo es la de siempre.
+LABEL_ENTRY = "entra_por_etiqueta"
 _OFFER_KEYS = {"producto", "precio", "moneda", "precio_antes", "cupon", "codigo_oferta", "frenar_descuento_carrito",
                "incluye", "garantia", "medios", "reemplaza"}
 _LIST_SECTIONS = ("se_puede_decir", "no_confirmado", "promesas_prohibidas")
@@ -246,14 +249,17 @@ def _qa(raw: Any, field: str) -> list[dict[str, str]]:
     return out
 
 
-def parse_campaign(raw: Any, *, phases: bool = False) -> dict[str, Any]:
+def parse_campaign(raw: Any, *, phases: bool = False, label_entry: bool = False) -> dict[str, Any]:
     """Lo que manda el agente, normalizado. Lo que no cierra se rechaza con el campo, sin el valor.
 
     ``phases`` es ``AGENT_CAMPAIGN_PHASES_ENABLED``: sin el, ``fases`` y ``bloque_minimo`` son
     claves de mas (D-48.1: una campana con fases no se guarda ni se sirve con el flag apagado)."""
     if not isinstance(raw, Mapping):
         raise _refused("campaign", "not_an_object")
-    optional = _OPTIONAL | ({"fases", "bloque_minimo"} if phases else set())
+    if LABEL_ENTRY in raw and not label_entry:
+        # flow-chosen-labels-v1: sin FLOW_CHOSEN_LABELS_ENABLED ningun flujo pone la etiqueta.
+        raise _refused(LABEL_ENTRY, "label_entry_not_enabled")
+    optional = _OPTIONAL | {LABEL_ENTRY} | ({"fases", "bloque_minimo"} if phases else set())
     missing, extra = _REQUIRED - set(raw), set(raw) - _REQUIRED - optional
     if missing or extra:
         reason: dict[str, Any] = {"field": "campaign"}
@@ -290,7 +296,12 @@ def parse_campaign(raw: Any, *, phases: bool = False) -> dict[str, Any]:
         draft["palabras_clave"] = keywords
     if "pregunta_entrada" in raw:
         draft["pregunta_entrada"] = _line(raw, "pregunta_entrada", "pregunta_entrada", limit=MAX_QUESTION_CHARS)
-    if "palabras_clave" not in draft and "pregunta_entrada" not in draft:
+    if LABEL_ENTRY in raw:
+        if type(raw[LABEL_ENTRY]) is not bool:
+            raise _refused(LABEL_ENTRY, "not_a_boolean")
+        if raw[LABEL_ENTRY]:
+            draft[LABEL_ENTRY] = True
+    if not {"palabras_clave", "pregunta_entrada", LABEL_ENTRY} & set(draft):
         raise _refused("palabras_clave", "keyword_or_question_required")
     if "instruccion" in raw:
         draft["instruccion"] = _text(raw, "instruccion", "instruccion", limit=MAX_INSTRUCTION_CHARS)
@@ -574,6 +585,9 @@ class CampaignContext:
     # 4.8: AGENT_CAMPAIGN_PHASES_ENABLED. Sin el, una campana con fases o bloque minimo
     # no se valida, no se guarda y no se sirve (D-48.1).
     phases_enabled: bool = False
+    # flow-chosen-labels-v1: FLOW_CHOSEN_LABELS_ENABLED. Sin el, una campana con
+    # entra_por_etiqueta no se guarda ni se sirve.
+    label_entry_enabled: bool = False
     # G1-06 E3 (instance-offer-additions-v1): la capa de ofertas sumadas, solo con
     # AGENT_OFFER_ADDITIONS_ENABLED. None (el default): las ofertas del manifiesto.
     offer_overlay: Any = None
@@ -1117,7 +1131,8 @@ class LiveSegmentCatalog:
             macro = item.macro
             label = SegmentLabel(key=item.key, label=item.label, macro_id=macro,
                                  valid_from=item.valid_from,
-                                 valid_until=item.valid_until, origin=ORIGIN_AGENT_CAMPAIGN)
+                                 valid_until=item.valid_until, origin=ORIGIN_AGENT_CAMPAIGN,
+                                 keeps_agent=item.draft.get(LABEL_ENTRY) is True)
             segments.append(label)
             if macro is not None:
                 labelers[item.label] = self._labeler(item.label, int(macro))
@@ -1153,6 +1168,8 @@ class LiveSegmentCatalog:
         draft = item.draft
         keywords = tuple(normalize_entry_text(keyword) for keyword in draft.get("palabras_clave", ()))
         question = draft.get("pregunta_entrada")
+        if not keywords and question is None:
+            return []
         if not item.pieced:
             return [EntrySegment(key=item.key, label=item.label, name=item.name, version=item.version,
                                  valid_from=item.valid_from, valid_until=item.valid_until,
@@ -1171,7 +1188,8 @@ class LiveSegmentCatalog:
         campaign_id = str(row.get("campaign_id"))
         phases = self._context.phases_enabled
         try:
-            draft = parse_campaign(row["draft"], phases=phases)
+            draft = parse_campaign(row["draft"], phases=phases,
+                                   label_entry=self._context.label_entry_enabled)
             approved = datetime.fromisoformat(str(row["approved_at"])).date()
             check_sha = row["check_sha"]
             if not isinstance(check_sha, str):

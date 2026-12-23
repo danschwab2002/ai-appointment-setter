@@ -8505,6 +8505,22 @@ fingerprints(version, filename, present_markers, total_markers, classification) 
         )::int,
         1,
         'flow_engine_native_identity_by_phone_variants'
+    union all
+    select
+        '20261222100000',
+        '20261222100000_flow_chosen_labels_v1.sql',
+        -- La cola del paso con todas las etiquetas del camino, y el borrador de campana que se entra por etiqueta.
+        (
+            select count(*)
+            from functions
+            where oid in (
+                to_regprocedure('public.flow_engine_native_step_tail_v1(uuid)'),
+                to_regprocedure('public._agent_campaign_draft_is_valid(jsonb)')
+            )
+              and position('flow_chosen_labels' in definition) > 0
+        )::int,
+        2,
+        'flow_chosen_labels'
 )
 select
     version,

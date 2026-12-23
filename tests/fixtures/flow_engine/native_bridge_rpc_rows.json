@@ -38,7 +38,10 @@
     "momento": "2026-10-24T12:00:00.000000Z",
     "version": 1,
     "producto": "Alimenta tu Tiroides",
-    "etiquetar": "cliente"
+    "etiquetar": "cliente",
+    "etiquetas": [
+      "cliente"
+    ]
   },
   "rejections_unnotified": {
     "rejections": [

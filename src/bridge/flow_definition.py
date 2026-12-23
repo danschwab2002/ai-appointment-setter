@@ -175,7 +175,8 @@ LABELS = ("cliente",)
 # La etiqueta de un segmento (E-316, PR-C, segment-labels-v1): ademas de cliente, la de cada
 # [[agente.segmentos]] con macro, si la instancia la pasa en InstanceView.segment_labels. La pone el motor
 # nativo antes del primer envio, con cualquier disparador. Sus estados, calculados por quien arma la vista.
-SEGMENT_LABEL_STATES = ("por_empezar", "vigente", "vencido", "sin_vigencia")
+# libre (flow-chosen-labels-v1): una etiqueta de Chatwoot con su macro, que no es de un segmento vivo.
+SEGMENT_LABEL_STATES = ("por_empezar", "vigente", "vencido", "sin_vigencia", "libre")
 # nuevo (ciclo 1.7.0, flow-engine-v2 §7): crea un flujo nativo y lo publica en cohorte. No lleva flow_id.
 ITEM_TYPES = ("version", "volver", "prender", "apagar", "nuevo")
 # Ciclo 1.8.0: el unico valor de la clave a de un prender.

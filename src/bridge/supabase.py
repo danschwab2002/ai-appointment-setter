@@ -1445,6 +1445,8 @@ class FlowEngineNativeStepTail:
     etiquetar: str | None
     producto: str | None
     momento: str | None
+    # 20261222100000: todas las etiquetas del camino, en orden. Vacio en una base sin la migracion.
+    etiquetas: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -8377,12 +8379,16 @@ class SupabaseClient:
             value = payload.get(key)
             if value is not None and not isinstance(value, str):
                 raise SupabaseError(f"{operation}_invalid_row")
+        labels = payload.get("etiquetas") or []
+        if not isinstance(labels, list) or not all(isinstance(item, str) for item in labels):
+            raise SupabaseError(f"{operation}_invalid_row")
         return FlowEngineNativeStepTail(
             flow_id=_required_string(payload, "flow_id", operation=operation),
             version=_required_positive_int(payload, "version", operation=operation),
             etiquetar=label,
             producto=payload.get("producto"),
             momento=payload.get("momento"),
+            etiquetas=tuple(labels),
         )
 
     async def get_flow_engine_native_campaign_origin(

@@ -148,7 +148,7 @@ def run_conversation(job: ConversationJob, campaign_id: str,
             "operator_get_agent_campaign_v1", {"p_instance": instance, "p_campaign_id": campaign_id})
         if row.get("status") != "validada":
             return "error", base, "agent_campaign_conversation_not_validated"
-        draft = parse_campaign(row.get("draft"), phases=True)
+        draft = parse_campaign(row.get("draft"), phases=True, label_entry=True)
         piece = campaign_pieces(draft)[0] if has_pieces(draft) else None
         segment = load_campaign_segment(piece.draft if piece is not None else draft,
                                         version=int(row["segment_version"]), context=job.context)

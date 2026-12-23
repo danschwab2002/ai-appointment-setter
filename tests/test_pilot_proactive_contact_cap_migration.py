@@ -263,6 +263,8 @@ def test_migration_comes_right_after_the_sck_one_and_creates_no_function() -> No
         # El mismo movil en dos formas (20261219100000 y 20261219200000, 1.54.3).
         "20261219100000",
         "20261219200000",
+        # El flujo pone la etiqueta que se elija (20261222100000, flow-chosen-labels-v1).
+        "20261222100000",
     ]
 
     sql = _sql()

@@ -124,6 +124,8 @@ class _Chatwoot(Protocol):
         idempotency_marker: str,
     ) -> bool: ...
 
+    async def get_conversation_labels(self, *, conversation_id: int) -> list[str]: ...
+
 
 @dataclass(frozen=True)
 class PurchaseAgentPause:
@@ -143,6 +145,32 @@ class PurchaseAgentPause:
     sleep: Callable[[float], Awaitable[None]] = field(
         default=asyncio.sleep, compare=False, repr=False
     )
+    # flow-chosen-labels-v1: las etiquetas de las campanas con entra_por_etiqueta que no
+    # terminaron. Una conversacion que tiene una no se pausa al comprar. None: apagado.
+    agent_labels: Callable[[], frozenset[str]] | None = field(
+        default=None, compare=False, repr=False
+    )
+
+    async def _campaign_keeps(self, conversation_id: int) -> bool:
+        """Si la conversacion esta en una de esas campanas. Sin respuesta, no: se pausa como siempre."""
+        labels = self.agent_labels() if self.agent_labels is not None else frozenset()
+        if not labels:
+            return False
+        try:
+            present = await self.chatwoot.get_conversation_labels(conversation_id=conversation_id)
+        except Exception as exc:  # noqa: BLE001 - falla blanda, el log lleva el tipo
+            logger.warning(
+                "purchase_agent_pause_campaign_unknown conversation=%s error_type=%s",
+                conversation_id,
+                type(exc).__name__,
+            )
+            return False
+        if labels.isdisjoint(present):
+            return False
+        logger.info(
+            "purchase_agent_pause_skipped conversation=%s reason=campaign_label", conversation_id
+        )
+        return True
 
     async def pause_buyer(
         self, *, webhook_event_id: str, purchase: HotmartPurchaseData
@@ -150,7 +178,8 @@ class PurchaseAgentPause:
         """Pausa las conversaciones del comprador. Devuelve el resultado, para el log.
 
         ``paused`` (al menos una), ``not_found``, ``ambiguous``, ``no_contact``
-        (la compra no trae mail ni telefono) o ``failed``. Nunca levanta.
+        (la compra no trae mail ni telefono), ``campaign`` (todas siguen con el agente por
+        su campana, flow-chosen-labels-v1) o ``failed``. Nunca levanta.
         """
         if purchase.buyer_email is None and purchase.buyer_phone is None:
             logger.info(
@@ -188,8 +217,11 @@ class PurchaseAgentPause:
                 lookup.outcome,
             )
             return lookup.outcome
-        paused = 0
+        paused = kept = 0
         for conversation_id in lookup.conversation_ids:
+            if await self._campaign_keeps(conversation_id):
+                kept += 1
+                continue
             try:
                 assignment = await self.chatwoot.pause_purchased_conversation(
                     conversation_id=conversation_id,
@@ -240,7 +272,9 @@ class PurchaseAgentPause:
                 conversation_id,
                 assignment,
             )
-        return "paused" if paused else "failed"
+        if paused:
+            return "paused"
+        return "campaign" if kept == len(lookup.conversation_ids) else "failed"
 
     async def pause_after_native_welcome(
         self,
@@ -324,8 +358,11 @@ class PurchaseAgentPause:
                 )
                 return lookup.outcome
             conversation_ids = tuple(lookup.conversation_ids)
-        paused = 0
+        paused = kept = 0
         for target in conversation_ids:
+            if await self._campaign_keeps(target):
+                kept += 1
+                continue
             assignment = await self._pause_with_retries(action_id, target)
             if assignment is None:
                 await self._leave_pending_note(action_id, target, pending_marker)
@@ -353,7 +390,9 @@ class PurchaseAgentPause:
                 target,
                 assignment,
             )
-        if paused == len(conversation_ids):
+        if kept == len(conversation_ids):
+            return "campaign"
+        if paused + kept == len(conversation_ids):
             return "paused"
         return "partial" if paused else "failed"
 
