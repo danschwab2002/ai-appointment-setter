@@ -63,7 +63,9 @@ if (JSON.stringify(names.slice(position + 1)) !== JSON.stringify(['2026112680000
     '20261211100000_person_cap_bulk_and_registration_v1.sql',
     '20261211200000_template_header_media_v1.sql', '20261211300000_meta_template_request_media_header_v1.sql',
     // El mismo movil en dos formas (20261219100000 y 20261219200000, 1.54.3).
-    '20261219100000_followup_acceptance_keeps_foreign_conversation_pointer_v1.sql', '20261219200000_flow_engine_native_identity_by_phone_variants_v1.sql'])) {
+    '20261219100000_followup_acceptance_keeps_foreign_conversation_pointer_v1.sql', '20261219200000_flow_engine_native_identity_by_phone_variants_v1.sql',
+    // El flujo pone la etiqueta que se elija (20261222100000, flow-chosen-labels-v1).
+    '20261222100000_flow_chosen_labels_v1.sql'])) {
   fail(`despues de ${MIGRATION} van solo la de las fases del lanzamiento, la de los frenos ante Meta, la del texto fijo y la de la palabra clave`, names.slice(position + 1));
 }
 

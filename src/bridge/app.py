@@ -545,6 +545,9 @@ PORTABLE_RUNTIME_BOOLEAN_CAPABILITIES = frozenset({
     # oferta leen tambien las campanas del AE. Exige AGENT_CAMPAIGNS_ENABLED;
     # cada camino sigue detras de su flag. Por instancia, solo prenderlo.
     "agent_campaign_label_paths_enabled",
+    # flow-chosen-labels-v1: un flujo pone la etiqueta que se elija y una campana
+    # del AE se puede entrar solo por su etiqueta. Por instancia, solo prenderlo.
+    "flow_chosen_labels_enabled",
     # 5.3 de Z1 (agent-temporary-instruction-v1): la instruccion temporal para
     # todas las conversaciones, redactada por el AE y aprobada en la pagina.
     # Portable: por instancia, solo prenderlo; apagado no existen las rutas, no
@@ -1300,6 +1303,9 @@ class Settings:
     # tres caminos de la etiqueta leen la fuente viva (manifiesto mas campanas
     # del AE). Apagado, las fuentes fijas de hoy.
     agent_campaign_label_paths_enabled: bool = False
+    # flow-chosen-labels-v1: FLOW_CHOSEN_LABELS_ENABLED. Pide los dos flags de la
+    # etiqueta (el del motor y el de las campanas del AE). Apagado, lo de siempre.
+    flow_chosen_labels_enabled: bool = False
     # 5.3 de Z1 (bridge/temporary_instruction.py, contrato
     # agent-temporary-instruction-v1): AGENT_TEMPORARY_INSTRUCTION_ENABLED. Con
     # el flag, la instruccion publicada va como `system` en todos los turnos,
@@ -3036,6 +3042,9 @@ class Settings:
             ),
             meta_app_secret=(os.getenv(meta_enforcement.APP_SECRET_ENV, "").strip() or None),
             agent_campaign_offer_link_enabled=agent_campaign_offer_link_enabled,
+            flow_chosen_labels_enabled=(
+                os.getenv("FLOW_CHOSEN_LABELS_ENABLED", "false").strip().lower() == "true"
+            ),
             agent_campaign_label_paths_enabled=(
                 os.getenv("AGENT_CAMPAIGN_LABEL_PATHS_ENABLED", "false").strip().lower()
                 == "true"
@@ -6090,6 +6099,7 @@ def create_app(
             manifest_catalog=settings.agent_segment_catalog,
             offer_link_enabled=settings.agent_campaign_offer_link_enabled,
             phases_enabled=settings.agent_campaign_phases_enabled,
+            label_entry_enabled=settings.flow_chosen_labels_enabled,
             offer_overlay=offer_overlay,
             reserved_macros=frozenset(
                 macro
@@ -8017,6 +8027,11 @@ def create_app(
                 inbound_scope_key=settings.instance_manifest.inbound_scope_key,
                 team_id=settings.instance_manifest.handoff_team_id,
                 time_zone=settings.instance_manifest.time_zone,
+                agent_labels=(
+                    segment_labels_setup.agent_labels
+                    if settings.flow_chosen_labels_enabled
+                    else None
+                ),
             )
         resolution_worker = ResolutionWorker(
             supabase=shared_supabase,
@@ -12703,6 +12718,7 @@ def create_app(
             time_zone=change_manifest.time_zone,
             inbox_id=change_manifest.chatwoot_inbox_id,
             segment_labels=lambda: segment_labels_setup.validator_labels(datetime.now(UTC)),
+            refresh_labels=segment_labels_setup.refresh,
             template_images=change_manifest.template_image_names,
             # G1-17 E4: con la capa, las imagenes y los videos de ahora en cada validacion.
             template_media=_template_media_names if header_media_refresher is not None else None,
@@ -13116,6 +13132,7 @@ def create_app(
             time_zone=settings.instance_manifest.time_zone,
             producer=slack_runtime.producer if slack_runtime is not None else None,
             segment_labels=lambda: segment_labels_setup.validator_labels(datetime.now(UTC)),
+            refresh_labels=segment_labels_setup.refresh,
             template_images=settings.instance_manifest.template_image_names,
             # G1-17 E4: con la capa, las imagenes y los videos de ahora al revalidar.
             template_media=_template_media_names if header_media_refresher is not None else None,
@@ -13423,12 +13440,14 @@ def create_app(
             # FLOW_ENGINE_SEGMENT_LABELS_ENABLED; apagado, la respuesta es la
             # de siempre.
             if segment_labels_setup.validator_enabled:
+                await segment_labels_setup.refresh()
                 data = {
                     **data,
                     **automation_expert_segments(
                         segment_labels_setup.current_segments(),
                         data.get("flows") or [],  # type: ignore[arg-type]
                         now=datetime.now(UTC),
+                        chosen=segment_labels_setup.chosen_labels(),
                     ),
                 }
             body = automation_expert_envelope(

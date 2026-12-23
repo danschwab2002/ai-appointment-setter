@@ -134,6 +134,10 @@ Con `AGENT_CAMPAIGN_LABEL_PATHS_ENABLED` (apagado por defecto; exige `AGENT_CAMP
 - **Un etiquetador por campaña** para los cuatro caminos (palabra clave, herencia, `etiquetar`, entrada por oferta): el mismo `ProductLabeler` entre recargas.
 - **Sin el flag:** las fuentes fijas del manifiesto; el bridge llama a los armados como antes.
 
+## 7c. La etiqueta que se elija (`FLOW_CHOSEN_LABELS_ENABLED`)
+
+Con ese flag, `etiquetar` acepta además cualquier etiqueta de Chatwoot con un macro que solo la sume, puede ir junto con `cliente` en la compra, y la etiqueta de una campaña del AE se pone también antes de que empiece y después de que termine: [flow-chosen-labels-v1](flow-chosen-labels-v1.md).
+
 ## 8. Decisiones (con su default)
 
 - **D-E316-1.** La etiqueta de un segmento va antes de la plantilla en la definición (arriba de todo), porque es lo que hace el motor. Un `etiquetar` de segmento después del envío es un error de forma, no se corre solo.

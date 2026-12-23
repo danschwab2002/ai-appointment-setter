@@ -41,6 +41,7 @@ Chatwoot), la clave y la etiqueta del segmento.
 from __future__ import annotations
 
 import logging
+import re
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -59,12 +60,18 @@ STATE_ACTIVE = "vigente"
 STATE_EXPIRED = "vencido"
 STATE_UNKNOWN = "sin_vigencia"
 SEGMENT_STATES = frozenset({STATE_NOT_STARTED, STATE_ACTIVE, STATE_EXPIRED, STATE_UNKNOWN})
+# Una etiqueta elegida (flow-chosen-labels-v1): la puede poner un flujo y no es de ningun segmento vivo.
+STATE_FREE = "libre"
 # Las etiquetas que nunca son de un segmento: la de cliente (sigue por
 # customer_status, D13 del diseno) y las de la automatizacion.
 NOT_SEGMENT_LABELS = frozenset({CUSTOMER_LABEL, "automation_paused", "automation_opted_out"})
 # Cuantas conversaciones recuerda la herencia. Al reiniciar se olvidan, y la primera
 # vuelta las vuelve a leer (una llamada por conversacion).
 DEFAULT_REMEMBERED_CONVERSATIONS = 4096
+
+
+# La misma forma que acepta ``etiquetar`` (flow_definition._SEGMENT_LABEL).
+_CHOSEN_LABEL = re.compile(r"[a-z0-9][a-z0-9_-]{0,254}")
 
 
 class SegmentLabelsConfigError(ValueError):
@@ -75,6 +82,7 @@ class SegmentLabelsConfigError(ValueError):
 # campana del Automation Expert servida por el catalogo vivo de la base.
 ORIGIN_MANIFEST = "manifiesto"
 ORIGIN_AGENT_CAMPAIGN = "campana_ae"
+ORIGIN_CHOSEN = "etiqueta_elegida"
 
 
 @dataclass(frozen=True)
@@ -87,6 +95,9 @@ class SegmentLabel:
     valid_from: datetime | None = None
     valid_until: datetime | None = None
     origin: str = ORIGIN_MANIFEST
+    # flow-chosen-labels-v1: una campana con ``entra_por_etiqueta``. Mientras no termine, quien
+    # tiene la etiqueta y compra sigue con el agente.
+    keeps_agent: bool = False
 
     def state_at(self, now: datetime) -> str:
         """``hasta`` es exclusivo, como en PR-A (D-E311-2)."""
@@ -243,6 +254,14 @@ class NativeSegmentLabelPlan:
     segment: SegmentLabel
     labeler: _Labeler
     before_outcome: str | None = None
+    # flow-chosen-labels-v1: la etiqueta es de una campana con entra_por_etiqueta que no termino. Con
+    # ella puesta, el agente sigue atendiendo a quien compro.
+    campaign_open: bool = False
+    after_outcome: str | None = None
+
+    @property
+    def agent_keeps(self) -> bool:
+        return self.campaign_open and bool({self.before_outcome, self.after_outcome} & LABEL_DONE)
 
     async def before_send(self, conversation_id: int) -> str:
         self.before_outcome = await self.labeler.ensure(
@@ -263,6 +282,7 @@ class NativeSegmentLabelPlan:
         if self.before_outcome in LABEL_DONE:
             return self.before_outcome
         outcome = await self.labeler.ensure(conversation_id, source="flow_engine_native_segment")
+        self.after_outcome = outcome
         log = logger.info if outcome in LABEL_DONE else logger.warning
         log(
             "flow_engine_native_segment_label when=after_send action_id=%s conversation=%s "
@@ -277,6 +297,82 @@ class NativeSegmentLabelPlan:
         return outcome
 
 
+class _MacroClient(Protocol):
+    async def list_macros(self) -> list[dict[str, object]]: ...
+
+
+def label_macros(macros: Iterable[Mapping[str, object]]) -> dict[str, int]:
+    """Etiqueta -> macro, solo de los macros que suman esa etiqueta y nada mas.
+
+    Las reservadas (cliente y las de la automatizacion) quedan afuera. Con dos
+    macros iguales, el de id menor: el que reusa ``create_chatwoot_label_macro``.
+    """
+    found: dict[str, int] = {}
+    for macro in macros:
+        actions, macro_id = macro.get("actions"), macro.get("id")
+        if not isinstance(actions, list) or len(actions) != 1 or type(macro_id) is not int:
+            continue
+        action = actions[0]
+        params = action.get("action_params") if isinstance(action, Mapping) else None
+        if (
+            not isinstance(params, list)
+            or len(params) != 1
+            or not isinstance(params[0], str)
+            or action != {"action_name": "add_label", "action_params": params}
+        ):
+            continue
+        label = params[0]
+        if (
+            _CHOSEN_LABEL.fullmatch(label) is None
+            or label in NOT_SEGMENT_LABELS
+            or label.startswith("automation_")
+        ):
+            continue
+        found[label] = min(macro_id, found.get(label, macro_id))
+    return found
+
+
+class ChosenLabels:
+    """Las etiquetas de Chatwoot que un flujo puede poner sin ser de un segmento.
+
+    Contrato ``flow-chosen-labels-v1``. Una etiqueta sirve si la cuenta tiene un
+    macro que solo la suma. La lista se lee al proponer, validar, publicar y listar
+    flujos, y en el envio de una etiqueta que no esta en memoria. Nunca lanza: sin
+    respuesta queda la ultima lista.
+    """
+
+    def __init__(self, *, client: _MacroClient, make_labeler: Callable[[str, int], _Labeler]) -> None:
+        self._client = client
+        self._make_labeler = make_labeler
+        self._macros: dict[str, int] = {}
+        self._labelers: dict[tuple[str, int], _Labeler] = {}
+
+    @property
+    def labels(self) -> tuple[str, ...]:
+        return tuple(sorted(self._macros))
+
+    async def refresh(self) -> bool:
+        try:
+            self._macros = label_macros(await self._client.list_macros())
+        except Exception as exc:  # noqa: BLE001 - falla blanda, el log lleva el tipo
+            logger.warning("chosen_labels_refresh_failed error=%s", type(exc).__name__)
+            return False
+        return True
+
+    async def labeler(self, label: str) -> _Labeler | None:
+        if label in NOT_SEGMENT_LABELS or label.startswith("automation_"):
+            return None
+        if label not in self._macros:
+            await self.refresh()
+        macro_id = self._macros.get(label)
+        if macro_id is None:
+            return None
+        key = (label, macro_id)
+        if key not in self._labelers:
+            self._labelers[key] = self._make_labeler(label, macro_id)
+        return self._labelers[key]
+
+
 class NativeSegmentLabels:
     """Las etiquetas de segmento que el motor nativo pone antes del primer envio."""
 
@@ -287,7 +383,9 @@ class NativeSegmentLabels:
         labelers: Mapping[str, _Labeler] | None = None,
         source: SegmentLabelSource | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        chosen: ChosenLabels | None = None,
     ) -> None:
+        self._chosen = chosen
         if source is None:
             # La fuente fija de hoy: se valida al construir, como siempre.
             labelers = dict(labelers or {})
@@ -334,6 +432,8 @@ class NativeSegmentLabels:
             )
             return None
         label = getattr(tail, "etiquetar", None) if tail is not None else None
+        if self._chosen is not None and isinstance(label, str):
+            return await self._chosen_plan(self._chosen, label, action_id=action_id)
         segments, labelers = self._labelable()
         if not isinstance(label, str) or label not in labelers:
             return None
@@ -349,6 +449,35 @@ class NativeSegmentLabels:
             return None
         return NativeSegmentLabelPlan(
             action_id=action_id, segment=segment, labeler=labelers[label]
+        )
+
+    async def _chosen_plan(
+        self, chosen: ChosenLabels, label: str, *, action_id: str
+    ) -> NativeSegmentLabelPlan | None:
+        """Con ``FLOW_CHOSEN_LABELS_ENABLED``: la etiqueta del flujo se pone siempre.
+
+        Tambien antes de que empiece la campana (quien compra antes entra igual: el
+        agente usa su bloque recien cuando empieza) y despues de que termino.
+        """
+        segments = {segment.label: segment for segment in self._source.segments()}
+        labeler = self._source.labeler(label) or await chosen.labeler(label)
+        if labeler is None:
+            if label != CUSTOMER_LABEL:
+                logger.warning(
+                    "flow_engine_native_chosen_label_skipped action_id=%s label=%s reason=sin_macro",
+                    action_id,
+                    label,
+                )
+            return None
+        segment = segments.get(label)
+        return NativeSegmentLabelPlan(
+            action_id=action_id,
+            segment=segment
+            or SegmentLabel(key=label, label=label, macro_id=None, origin=ORIGIN_CHOSEN),
+            labeler=labeler,
+            campaign_open=segment is not None
+            and segment.keeps_agent
+            and segment.state_at(self._clock()) != STATE_EXPIRED,
         )
 
 
@@ -582,8 +711,37 @@ def _labels_in(steps: object) -> list[str]:
     return found
 
 
+def flows_that_label(store: Mapping[str, Any], label: object) -> list[dict[str, Any]]:
+    """Los flujos del almacen cuya version activa pone esta etiqueta: los de una campana."""
+    flows = store.get("flows") if isinstance(store.get("flows"), list) else []
+    out: list[dict[str, Any]] = []
+    for flow in flows:
+        if not isinstance(flow, Mapping) or flow.get("active_version") is None:
+            continue
+        versions = flow.get("versions") if isinstance(flow.get("versions"), Mapping) else {}
+        active = versions.get(str(flow.get("active_version")))
+        if not isinstance(active, Mapping) or label not in _labels_in(active.get("pasos")):
+            continue
+        trigger = active.get("dispara")
+        out.append(
+            {
+                "nombre": active.get("nombre") if isinstance(active.get("nombre"), str) else None,
+                "producto": flow.get("product_ref"),
+                "flujo": flow.get("flow_key"),
+                "dispara": trigger.get("evento") if isinstance(trigger, Mapping) else None,
+                "estado": flow.get("state"),
+                "version": flow.get("active_version"),
+            }
+        )
+    return out
+
+
 def automation_expert_segments(
-    segments: Iterable[SegmentLabel], flows: Iterable[object], *, now: datetime
+    segments: Iterable[SegmentLabel],
+    flows: Iterable[object],
+    *,
+    now: datetime,
+    chosen: Iterable[str] = (),
 ) -> dict[str, object]:
     """``segments`` y ``allowed_labels`` del sobre de ``/flows`` (E-316).
 
@@ -616,6 +774,7 @@ def automation_expert_segments(
         for segment in segments
     ]
     allowed = [CUSTOMER_LABEL, *(str(item["label"]) for item in items if item["labelable"])]
+    allowed += [label for label in chosen if label not in allowed]
     return {"segments": items, "allowed_labels": allowed}
 
 
@@ -634,6 +793,8 @@ class SegmentLabelsSetup:
     # E-411: con AGENT_CAMPAIGN_LABEL_PATHS_ENABLED, la fuente viva (el manifiesto
     # mas las campanas del AE). None: los segmentos fijos de arriba, lo de hoy.
     source: SegmentLabelSource | None = None
+    # FLOW_CHOSEN_LABELS_ENABLED: las etiquetas que no son de un segmento. None: apagado.
+    chosen: ChosenLabels | None = None
 
     @property
     def validator_enabled(self) -> bool:
@@ -645,7 +806,34 @@ class SegmentLabelsSetup:
         return self.source.segments() if self.source is not None else self.segments
 
     def validator_labels(self, now: datetime) -> list[dict[str, str]]:
-        return validator_segment_labels(self.current_segments(), now=now) if self.validator_enabled else []
+        if not self.validator_enabled:
+            return []
+        out = validator_segment_labels(self.current_segments(), now=now)
+        taken = {entry["etiqueta"] for entry in out}
+        return out + [
+            {"etiqueta": label, "segmento": label, "estado": STATE_FREE}
+            for label in self.chosen_labels()
+            if label not in taken
+        ]
+
+    def chosen_labels(self) -> tuple[str, ...]:
+        return self.chosen.labels if self.chosen is not None else ()
+
+    def agent_labels(self) -> frozenset[str]:
+        """Las etiquetas con las que una compra no apaga al agente (flow-chosen-labels-v1)."""
+        if self.chosen is None:
+            return frozenset()
+        now = datetime.now(UTC)
+        return frozenset(
+            segment.label
+            for segment in self.current_segments()
+            if segment.keeps_agent and segment.state_at(now) != STATE_EXPIRED
+        )
+
+    async def refresh(self) -> None:
+        """Lee de nuevo los macros de Chatwoot, para ver una etiqueta recien creada."""
+        if self.chosen is not None:
+            await self.chosen.refresh()
 
 
 def segment_labels_setup(settings: Any, control_client: Any, *, live: Any = None) -> SegmentLabelsSetup:
@@ -668,6 +856,12 @@ def segment_labels_setup(settings: Any, control_client: Any, *, live: Any = None
 
     motor = bool(getattr(settings, "flow_engine_segment_labels_enabled", False))
     inherit = bool(getattr(settings, "segment_label_inheritance_enabled", False))
+    choose = bool(getattr(settings, "flow_chosen_labels_enabled", False))
+    if choose and (not motor or live is None):
+        raise ValueError(
+            "FLOW_CHOSEN_LABELS_ENABLED requires FLOW_ENGINE_SEGMENT_LABELS_ENABLED "
+            "and AGENT_CAMPAIGN_LABEL_PATHS_ENABLED"
+        )
     if not motor and not inherit:
         return SegmentLabelsSetup()
     manifest = getattr(settings, "instance_manifest", None)
@@ -709,12 +903,22 @@ def segment_labels_setup(settings: Any, control_client: Any, *, live: Any = None
             ),
         )
         source = live.label_source()
+    chosen = (
+        ChosenLabels(
+            client=control_client,
+            make_labeler=lambda label, macro_id: ProductLabeler(
+                client=control_client, label=label, macro_id=macro_id
+            ),
+        )
+        if choose
+        else None
+    )
     native = None
     if motor:
         if not getattr(settings, "flow_engine_enabled", False):
             raise ValueError("FLOW_ENGINE_SEGMENT_LABELS_ENABLED requires FLOW_ENGINE_ENABLED")
         if source is not None:
-            native = NativeSegmentLabels(source=source)
+            native = NativeSegmentLabels(source=source, chosen=chosen)
         else:
             if not labelers:
                 raise ValueError(
@@ -735,4 +939,6 @@ def segment_labels_setup(settings: Any, control_client: Any, *, live: Any = None
                 client=control_client, inbox_id=inbox_id, segments=segments, labelers=labelers
             )
         )
-    return SegmentLabelsSetup(segments=segments, native=native, inheritance=inheritance, source=source)
+    return SegmentLabelsSetup(
+        segments=segments, native=native, inheritance=inheritance, source=source, chosen=chosen
+    )

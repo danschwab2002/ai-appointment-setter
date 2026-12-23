@@ -32,6 +32,7 @@ from fastapi import FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 
 from . import agent_campaigns as rules
+from .segment_labels import flows_that_label
 from .flow_change_api import (
     PREFIX,
     EntryRefused,
@@ -209,6 +210,8 @@ def register_agent_campaign_routes(app: FastAPI, *, token: str, store: CampaignS
                  "etiqueta": draft["etiqueta"], "palabras_clave": list(draft.get("palabras_clave", ())),
                  "pregunta_entrada": draft.get("pregunta_entrada"), "cupon": draft.get("oferta", {}).get("cupon"),
                  "wa_me": link}
+        if draft.get("entra_por_etiqueta"):
+            shown["entra_por_etiqueta"] = True
         pieces = rules.pieces_preview(draft, context=context, version=version)
         if pieces is not None:
             # 4.8: cada fase y el bloque minimo, con su ventana y su render (se aprueban juntos).
@@ -232,7 +235,8 @@ def register_agent_campaign_routes(app: FastAPI, *, token: str, store: CampaignS
         authenticate(authorization)
         body = _check_keys(await _body(request), required={"campaign"}, allowed={"campaign"})
         try:
-            draft = rules.parse_campaign(body["campaign"], phases=context.phases_enabled)
+            draft = rules.parse_campaign(body["campaign"], phases=context.phases_enabled,
+                                         label_entry=context.label_entry_enabled)
         except rules.CampaignInvalid as error:
             raise _refused(error) from None
         blocks, warnings, segment = rules.instance_blocks(draft, context=context, now=datetime.now(UTC))
@@ -261,7 +265,8 @@ def register_agent_campaign_routes(app: FastAPI, *, token: str, store: CampaignS
         if campaign_id is not None:
             campaign_id = _campaign_id(campaign_id) if isinstance(campaign_id, str) else _campaign_id("")
         try:
-            draft = rules.parse_campaign(body["campaign"], phases=context.phases_enabled)
+            draft = rules.parse_campaign(body["campaign"], phases=context.phases_enabled,
+                                         label_entry=context.label_entry_enabled)
         except rules.CampaignInvalid as error:
             raise _refused(error) from None
         blocks, warnings, segment = rules.instance_blocks(draft, context=context, now=datetime.now(UTC))
@@ -311,7 +316,8 @@ def register_agent_campaign_routes(app: FastAPI, *, token: str, store: CampaignS
             if stored.get("status") != "borrador":
                 raise HTTPException(status_code=409, detail="agent_campaign_not_draft")
             try:
-                draft = rules.parse_campaign(stored.get("draft"), phases=context.phases_enabled)
+                draft = rules.parse_campaign(stored.get("draft"), phases=context.phases_enabled,
+                                         label_entry=context.label_entry_enabled)
             except rules.CampaignInvalid:
                 raise failure(StoreUnavailable(), "validate", checked) from None
             version = int(stored.get("segment_version") or 1)
@@ -363,7 +369,8 @@ def register_agent_campaign_routes(app: FastAPI, *, token: str, store: CampaignS
         if not isinstance(rows, list):
             raise failure(StoreUnavailable(), "list")
         logger.info("agent_campaign route=list status=200 estado=%s campaigns=%s", estado, len(rows))
-        return envelope({"estado": estado, "campaigns": rows, "open": listed.get("open"),
+        return envelope({"entrada_por_etiqueta": context.label_entry_enabled,
+                         "estado": estado, "campaigns": rows, "open": listed.get("open"),
                          "open_limit": listed.get("open_limit"), "database_at": listed.get("database_at")})
 
     @app.get(f"{PREFIX}/campaigns/{{campaign_id}}")
@@ -377,6 +384,12 @@ def register_agent_campaign_routes(app: FastAPI, *, token: str, store: CampaignS
             except (StoreUnavailable, StoreRejected) as error:
                 raise failure(error, "read", checked) from None
         logger.info("agent_campaign route=read campaign=%s status=200", checked)
+        flows: list[dict[str, Any]] | None = None
+        if context.label_entry_enabled:
+            try:
+                flows = flows_that_label(await store.read_store(instance.refs), stored.get("label"))
+            except (StoreUnavailable, StoreRejected):
+                flows = None  # un dato de mas: la campana se lee igual
         keys = ("campaign_id", "status", "effective_status", "revision", "campaign_key", "segment_version", "label",
                 "draft", "purpose", "valid_from", "valid_until", "fingerprint", "validated_at", "expires_at",
                 "check_report", "checked_at", "approved_at", "paused_at", "closed_at", "created_at", "events")
@@ -387,4 +400,7 @@ def register_agent_campaign_routes(app: FastAPI, *, token: str, store: CampaignS
         validation = stored.get("validation")
         data["preview"] = validation.get("preview") if isinstance(validation, Mapping) else None
         data["result"] = validation.get("result") if isinstance(validation, Mapping) else None
+        if context.label_entry_enabled:
+            # Los flujos de la campana: los que ponen su etiqueta. null: el almacen no contesto.
+            data["flujos"] = flows
         return envelope(data)

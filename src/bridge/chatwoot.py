@@ -2366,6 +2366,28 @@ class ChatwootClient:
             raise ChatwootProtocolError("invalid_macro_payload")
         return actions
 
+    async def list_macros(self) -> list[dict[str, object]]:
+        """Los macros de la cuenta que ve la clave de control. Solo lee.
+
+        ``{"payload": [{"id", "name", "visibility", "actions", ...}]}``.
+        """
+        async with httpx.AsyncClient(
+            base_url=self._base_url,
+            headers={"api_access_token": self._access_token},
+            transport=self._transport,
+            timeout=15,
+        ) as client:
+            response = await client.get(f"/api/v1/accounts/{self._account_id}/macros")
+            response.raise_for_status()
+            try:
+                payload = response.json()
+            except ValueError as exc:
+                raise ChatwootProtocolError("invalid_json") from exc
+        macros = payload.get("payload") if isinstance(payload, dict) else None
+        if not isinstance(macros, list) or not all(isinstance(macro, dict) for macro in macros):
+            raise ChatwootProtocolError("invalid_macro_payload")
+        return macros
+
     async def execute_macro(self, *, macro_id: int, conversation_id: int) -> None:
         """Ejecuta un macro sobre una conversacion.
 

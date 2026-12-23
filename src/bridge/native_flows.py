@@ -593,7 +593,7 @@ async def apply_native_tail(
             type(exc).__name__,
         )
         return "fallo"
-    if tail is None or tail.etiquetar != CLIENT_LABEL:
+    if tail is None or CLIENT_LABEL not in (tail.etiquetar, *tail.etiquetas):
         return "sin_cola"
     label_outcome = "sin_macro"
     if labeler is not None:

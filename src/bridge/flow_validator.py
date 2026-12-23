@@ -2114,14 +2114,15 @@ class _Run:
                     chain and branch == "si_no" and last and at[-1] == 0 and depth < CONDITION_CHAIN_MAX_LEVELS):
                 # La cadena del pago rechazado (1.4): otra condicion como unico paso del si_no, hasta tres niveles.
                 emitter.add(NESTED_CONDITION, at + ("condicion",))
-        self._rule7_etiquetar(emitter, definition.get("pasos"), ("pasos",), sent=False, labeled=False)
+        self._rule7_etiquetar(emitter, definition.get("pasos"), ("pasos",), sent=False, labeled=False, client=False)
 
     def _rule7_etiquetar(self, emitter: _Emitter, steps: object, segments: tuple[Segment, ...], *,
-                         sent: bool, labeled: bool, depth: int = 0) -> None:
+                         sent: bool, labeled: bool, client: bool, depth: int = 0) -> None:
         """Un ``etiquetar`` va despues de una plantilla de su camino, y hay uno solo por camino.
 
         El de un segmento (E-316) es al reves: arriba de todo y antes de la plantilla, porque el motor lo
-        ejecuta antes del primer envio.
+        ejecuta antes del primer envio. Un camino puede llevar las dos: la del segmento antes y ``cliente``
+        despues (flow-chosen-labels-v1).
         """
         if not isinstance(steps, list) or depth > MAX_DEPTH:
             return
@@ -2132,16 +2133,16 @@ class _Run:
                 sent = True
             elif kind == "etiquetar" and isinstance(step, Mapping) \
                     and step.get("etiquetar") in self.instance.segment_label_states:
-                if sent or labeled or depth > 0:
+                if sent or labeled or client or depth > 0:
                     emitter.add(ETIQUETAR_SEGMENT_NOT_BEFORE_TEMPLATE, at + ("etiquetar",))
                 labeled = True
             elif kind == "etiquetar":
-                if not sent or labeled:
+                if not sent or client:
                     emitter.add(ETIQUETAR_NOT_AFTER_TEMPLATE, at + ("etiquetar",))
-                labeled = True
+                client = True
             elif kind == "condicion" and isinstance(step, Mapping):
                 for name in ("entonces", "si_no"):
-                    self._rule7_etiquetar(emitter, step.get(name), at + (name,), sent=sent, labeled=labeled,
+                    self._rule7_etiquetar(emitter, step.get(name), at + (name,), sent=sent, labeled=labeled, client=client,
                                           depth=depth + 1)
                 return
 

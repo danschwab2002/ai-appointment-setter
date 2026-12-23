@@ -203,7 +203,7 @@ def run_check(store: Any, *, manifest: InstanceManifest, instance_dir: Path, cam
     if not isinstance(fingerprint, str) or row.get("status") not in ("validada", "publicada", "pausada"):
         raise SegmentCheckError(f"la campana esta {row.get('status')}: se chequea una vez validada")
     # 4.8: el comando lee lo que se guardo; si se guardo con fases, fue con el flag prendido.
-    draft = parse_campaign(row.get("draft"), phases=True)
+    draft = parse_campaign(row.get("draft"), phases=True, label_entry=True)
     version = int(row["segment_version"])
     recorded = _recording(judge, grabar, on_error=_warn_capture) if grabar is not None else judge
     if has_pieces(draft):

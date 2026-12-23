@@ -2882,14 +2882,26 @@ def test_followup_acceptance_keeps_foreign_conversation_pointer_fingerprint() ->
     assert "position('''channel_identity_conversation_pointer_kept'''indefinition)>0" in compact
 
 
-def test_flow_engine_native_identity_by_phone_variants_fingerprint_is_last() -> None:
+def test_flow_engine_native_identity_by_phone_variants_fingerprint() -> None:
     sql = INVENTORY.read_text(encoding="utf-8")
     # La fila de 20261219200000 (1.54.3): el reemplazo contado en _flow_engine_admit_native_flow, que busca la
     # identidad por las dos formas del movil.
-    row = sql.split("'20261219200000'", 1)[1].split("select\n    version,", 1)[0]
+    row = sql.split("'20261219200000'", 1)[1].split("'20261222100000'", 1)[0].rsplit("union all", 1)[0]
     compact = re.sub(r"\s+", "", re.sub(r"--[^\n]*", "", row))
 
-    assert compact.endswith(",1,'flow_engine_native_identity_by_phone_variants')")
+    assert compact.endswith(",1,'flow_engine_native_identity_by_phone_variants'")
     assert "_flow_engine_admit_native_flow(public.flow_controls,public.webhook_events,uuid,text," in compact
     assert "position('flow_engine_native_identity_by_phone_variants'indefinition)>0" in compact
     assert "position('public._whatsapp_phone_variants(p_destination)'indefinition)>0" in compact
+
+
+def test_flow_chosen_labels_fingerprint_is_last() -> None:
+    sql = INVENTORY.read_text(encoding="utf-8")
+    # La fila de 20261222100000: la cola con todas las etiquetas y el borrador que se entra por etiqueta.
+    row = sql.split("'20261222100000'", 1)[1].split("select\n    version,", 1)[0]
+    compact = re.sub(r"\s+", "", re.sub(r"--[^\n]*", "", row))
+
+    assert compact.endswith(",2,'flow_chosen_labels')")
+    assert "flow_engine_native_step_tail_v1(uuid)" in compact
+    assert "_agent_campaign_draft_is_valid(jsonb)" in compact
+    assert "position('flow_chosen_labels'indefinition)>0" in compact

@@ -4255,6 +4255,10 @@ class DurableDispatcher:
                                         action,
                                         engine_step=engine_step,
                                         conversation_id=result.conversation_id,
+                                        agent_keeps=(
+                                            segment_plan is not None
+                                            and segment_plan.agent_keeps
+                                        ),
                                     )
                                 if native_accepted:
                                     # flow-engine-v2: etiquetar despues de la
@@ -4278,6 +4282,10 @@ class DurableDispatcher:
                                         action,
                                         engine_step=engine_step,
                                         conversation_id=result.conversation_id,
+                                        agent_keeps=(
+                                            segment_plan is not None
+                                            and segment_plan.agent_keeps
+                                        ),
                                     )
                     else:
                         raise SupabaseError("invalid_followup_message_proposal")
@@ -4331,6 +4339,7 @@ class DurableDispatcher:
         *,
         engine_step: FlowEngineStepContext | None = None,
         conversation_id: int | None = None,
+        agent_keeps: bool = False,
     ) -> None:
         """E-190: when a native purchase step closes for good, pause the buyer.
 
@@ -4349,11 +4358,20 @@ class DurableDispatcher:
         A cart flow (``permiso: formulario``), a base without
         ``entry_permission`` or a step whose context was never read is left as
         it is. Never raises.
+
+        ``agent_keeps`` (flow-chosen-labels-v1): the step put the label of a
+        campaign that has not ended, so the agent answers the buyer with it.
         """
         pause = self._purchase_pause_after_native_welcome
         if pause is None or action.anchor_type != NATIVE_ANCHOR:
             return
         buyer = self._native_purchase_buyers.pop(action.action_id, None)
+        if agent_keeps:
+            logger.info(
+                "purchase_agent_pause_after_welcome_skipped action_id=%s reason=campaign_label",
+                action.action_id,
+            )
+            return
         if engine_step is not None and engine_step.entry_permission != NATIVE_PURCHASE_PERMISSION:
             logger.info(
                 "purchase_agent_pause_after_welcome_skipped action_id=%s reason=%s",
