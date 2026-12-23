@@ -27,7 +27,7 @@ description: "Listas de contactos, y de carritos para ir a buscar, en CSV"
 Cuando alguien quiere **los carritos abandonados o los pagos rechazados que hay que ir a buscar a mano**: «pasame los carritos para ir a buscar», «el reporte dice 12 para ir a buscar, ¿quiénes son?», «quiero la lista de los rechazados de ayer». Es la misma cuenta que el reporte del recuperador en el canal: quienes el sistema no contactó, no compraron después y no están esperando el primer mensaje.
 
 - **`lista`**: `carrito_sin_contacto` o `pago_rechazado`. Una por pedido: si quiere las dos, son dos pedidos.
-- **`desde`** (obligatorio) y **`hasta`** (si no viene, hasta ahora): `AAAA-MM-DD` (el día entero, en la zona de la instancia; `hasta` incluido) o el instante exacto con zona, como lo dice el reporte (`2026-12-02T10:00:00-06:00`). Si viene del reporte, usá el mismo período que el reporte para que el número coincida.
+- **`desde`** (obligatorio) y **`hasta`** (si no viene, hasta ahora): `AAAA-MM-DD` (el día entero, en la zona de la instancia; `hasta` incluido) o la hora exacta con su `lugar`, como la dice el reporte (`2026-12-02T10:00` y `México`). Si viene del reporte, usá el mismo período que el reporte para que el número coincida.
 - **La ventana es de 31 días como máximo.** Para más, son varios pedidos.
 - **Con `lista` no van otros filtros** (ni etiquetas, ni compró, ni países, ni bajas): sale la lista entera del período.
 - **Las columnas** por defecto: nombre, teléfono, mail, producto, oferta, cuándo, motivo (por qué no se le escribió; en los rechazos, también el motivo del rechazo), baja y número de conversación. Se puede pedir un subconjunto de esas; las de la exportación de siempre no van acá.

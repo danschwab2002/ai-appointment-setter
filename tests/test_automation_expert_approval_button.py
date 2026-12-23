@@ -271,7 +271,9 @@ def test_the_plugin_acks_the_url_button_click_and_adds_no_tool(world: SimpleName
                      "get_knowledge", "preview_knowledge_change", "propose_knowledge_change",
                      "get_knowledge_change", "list_knowledge_changes",
          "propose_offer", "validate_offer", "get_offer", "list_offers",
-         "propose_template_media", "validate_template_media", "get_template_media", "list_template_media"]
+         "propose_template_media", "validate_template_media", "get_template_media", "list_template_media",
+         # automation-expert-local-times-v1 (DAN-278): convierte una hora; no llama al bridge.
+         "convertir_hora"]
     [(action_id, callback)] = actions
     assert action_id == "flow_approval_open"
     acked: list[bool] = []

@@ -38,7 +38,7 @@ def test_pause_sends_the_slack_identity_and_returns_the_pause(world: SimpleNames
 
 def test_a_label_pause_with_until(world: SimpleNamespace) -> None:  # noqa: F811
     _Server.routes[f"POST {PATH}"] = (201, _envelope({"pause": VIEW, "replayed": False, "warnings": []}))
-    world.tools.pausar_agente({"alcance": "etiqueta", "valor": "black", "hasta": "2026-11-29T21:00:00-06:00",
+    world.tools.pausar_agente({"alcance": "etiqueta", "valor": "black", "hasta": "2026-11-29T21:00", "lugar": "México",
                                "motivo": "Corte"})
     [seen] = _Server.seen
     assert json.loads(seen["body"])["valor"] == "black"

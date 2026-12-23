@@ -17,8 +17,8 @@ Vive en la memoria del proceso y nunca se escribe en el log: si Hermes se reinic
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
 from html import unescape
 import re
 from threading import Lock
@@ -187,6 +187,14 @@ def remember_turn(**kwargs: object) -> dict[str, str] | None:
         parts = [context["context"]] if context else []
         context = {"context": "\n\n".join([*parts, voice_notes.VOICE_CONTEXT])}
     return context
+
+
+def replace_shown(session: str, change: Callable[[str], str]) -> None:
+    """Lo que leyó la persona, después de una corrección que hizo el sistema a la respuesta del modelo."""
+    with _lock:
+        turn = _turns.get(session)
+        if turn is not None:
+            _turns[session] = replace(turn, shown=change(turn.shown))
 
 
 def spoken(session: object) -> bool:

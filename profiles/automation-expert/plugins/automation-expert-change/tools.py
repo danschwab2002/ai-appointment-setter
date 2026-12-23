@@ -105,10 +105,15 @@ Con el canal del link prendido (ciclo 1.9.0), una validacion que deja la
 propuesta ``validada`` postea el boton «Revisar y aprobar» en el mismo DM
 (``approval_button.py``). El boton es un link a la pagina del bridge: tampoco
 aprueba.
+
+Desde la 0.24.0 (automation-expert-local-times-v1, DAN-278) el modelo no convierte horas: manda la hora y el lugar como
+los dijo la persona (``fecha_hora`` y ``lugar``) y ``local_times`` arma el instante. Nada se guarda con una hora que la
+persona no leyó, y ``convertir_hora`` contesta cualquier equivalencia.
 """
 
 from __future__ import annotations
 
+from datetime import datetime
 from importlib import import_module
 import json
 import os
@@ -118,7 +123,7 @@ from urllib.parse import urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import UUID
 
-from . import approval_button, payload_shapes, send_conditions, template_confirmation
+from . import approval_button, local_times, payload_shapes, send_conditions, template_confirmation
 
 CONTRACT_MAJOR = "1"
 PROFILE_NAME = "automation-expert"
@@ -549,6 +554,43 @@ def _uuid(value: object) -> str | None:
         return None
 
 
+def convertir_hora(params: dict[str, object], **kwargs: object) -> str:
+    """Una hora de un lugar, escrita en los demás, y la hora de ahora. No llama al bridge."""
+    del kwargs
+    if set(params) - {"fecha_hora", "lugar", "en"}:
+        return _dumps({"error": "invalid_body"})
+    try:
+        return _dumps(local_times.convert(params))
+    except local_times.TimeRefused as exc:
+        return _dumps(exc.out())
+
+
+def _unseen(session: object, times: list[tuple[datetime, str]]) -> dict[str, object] | None:
+    """El rechazo si la persona no leyó estas horas. Sin un turno registrado no se comprueba."""
+    turn = template_confirmation._turn(session)
+    if turn is None or not times:
+        return None
+    return local_times.unseen(turn.shown, turn.reply, times, asked=local_times.asked_in(session),
+                              earlier=local_times.earlier_in(session))
+
+
+def _with_saved_time(out: dict[str, object], times: list[tuple[datetime, str]], saved: object = None) -> dict[str, object]:
+    """Suma ``cuando``: la hora pedida, escrita en cada país. ``saved`` es la que devolvió la base, si la devuelve."""
+    if "error" in out or not times:
+        return out
+    note = "saved"
+    if isinstance(saved, str):
+        try:
+            stored = datetime.fromisoformat(saved.replace("Z", "+00:00"))
+            if stored.tzinfo is not None and stored != times[0][0]:
+                times, note = [(stored, times[0][1])], local_times.SAVED_DIFFERENT
+        except ValueError:
+            pass
+    out["cuando"] = {"texto": "\n".join(local_times.describe(moment, zone) for moment, zone in times),
+                     "note": local_times.NOTES[note]}
+    return out
+
+
 def get_flow_definitions(params: dict[str, object], **kwargs: object) -> str:
     """Los flujos del almacen con su definicion activa. Solo lee."""
     del params, kwargs
@@ -581,6 +623,9 @@ def propose_flow_change(params: dict[str, object], **kwargs: object) -> str:
     if turn is not None and send_conditions.must_block(kwargs.get("session_id"), turn, turn.shown, conditions):
         return _dumps({"error": send_conditions.NOT_SHOWN, "conditions_text": send_conditions.text(conditions),
                        "note": _CONDITIONS_NOTE})
+    times = local_times.flow_times(params.get("items"))
+    if (refused := _unseen(kwargs.get("session_id"), times)) is not None:
+        return _dumps(refused)
     try:
         requested_by = _requested_by()
     except ValueError as exc:
@@ -599,7 +644,7 @@ def propose_flow_change(params: dict[str, object], **kwargs: object) -> str:
         if proposal_id is None or type(revision) is not int:
             return _dumps({"error": "invalid_body"})
         body.update(proposal_id=proposal_id, revision=revision)
-    return _dumps(_request("POST", f"{PREFIX}/flow-changes", body))
+    return _dumps(_with_saved_time(_request("POST", f"{PREFIX}/flow-changes", body), times))
 
 
 def validate_flow_change(params: dict[str, object], **kwargs: object) -> str:
@@ -956,13 +1001,52 @@ def _with_label_entry_note(out: dict[str, object]) -> dict[str, object]:
     return out
 
 
+def _campaign_times(raw: object) -> tuple[object, list[tuple[datetime, str]]]:
+    """La campaña con sus fechas ya en ISO con zona (también las de cada fase), y los dos extremos."""
+    campaign = payload_shapes.campaign(raw)
+    if not isinstance(campaign, dict):
+        return campaign, []
+    place = campaign.pop("lugar", None)
+
+    def dated(holder: dict, prefix: str = "") -> list[tuple[datetime, str]]:
+        found = []
+        for key in ("desde", "hasta"):
+            if holder.get(key) is not None:
+                try:
+                    moment, zone = local_times.resolve(holder[key], place)
+                except local_times.TimeRefused as exc:
+                    exc.field = "lugar" if exc.code in local_times.PLACE_CODES else prefix + key
+                    raise
+                holder[key] = local_times.iso(moment, zone)
+                found.append((moment, zone))
+        return found
+
+    times = dated(campaign)
+    phases = campaign.get("fases")
+    for number, phase in enumerate(phases if isinstance(phases, list) else []):
+        if isinstance(phase, dict):
+            dated(phase, f"fases.{number}.")
+    return campaign, times
+
+
 def preview_campaign(params: dict[str, object], **kwargs: object) -> str:
     del kwargs
-    return _dumps(_with_label_entry_note(_request("POST", f"{CAMPAIGNS}/preview", {"campaign": payload_shapes.campaign(params.get("campaign"))})))
+    try:
+        campaign, times = _campaign_times(params.get("campaign"))
+    except local_times.TimeRefused as exc:
+        return _dumps(exc.out(exc.field))
+    out = _with_label_entry_note(_request("POST", f"{CAMPAIGNS}/preview", {"campaign": campaign}))
+    if "error" not in out and times:
+        out["vigencia_texto"] = {"texto": _window_text(times), "note": local_times.NOTES["converted"]}
+    return _dumps(out)
+
+
+def _window_text(times: list[tuple[datetime, str]]) -> str:
+    return "\n".join(f"{label}: {local_times.describe(moment, zone)}"
+                     for label, (moment, zone) in zip(("Desde", "Hasta"), times, strict=False))
 
 
 def propose_campaign(params: dict[str, object], **kwargs: object) -> str:
-    del kwargs
     requested = _campaign_requester()
     if isinstance(requested, str):
         return requested
@@ -971,12 +1055,18 @@ def propose_campaign(params: dict[str, object], **kwargs: object) -> str:
         return _dumps({"error": "invalid_body"})
     if looks_like_identifier(purpose):
         return _dumps({"error": "identifier_not_allowed"})
-    body: dict[str, object] = {"campaign": payload_shapes.campaign(params.get("campaign")), "purpose": purpose.strip(),
+    try:
+        campaign, times = _campaign_times(params.get("campaign"))
+    except local_times.TimeRefused as exc:
+        return _dumps(exc.out(exc.field))
+    if (refused := _unseen(kwargs.get("session_id"), times)) is not None:
+        return _dumps(refused)
+    body: dict[str, object] = {"campaign": campaign, "purpose": purpose.strip(),
                                "requested_by": requested}
     for key in ("campaign_id", "revision"):
         if params.get(key) is not None:
             body[key] = params[key]
-    return _dumps(_with_label_entry_note(_request("POST", CAMPAIGNS, body)))
+    return _dumps(_with_saved_time(_with_label_entry_note(_request("POST", CAMPAIGNS, body)), times))
 
 
 def validate_campaign(params: dict[str, object], **kwargs: object) -> str:
@@ -1012,17 +1102,24 @@ def list_campaigns(params: dict[str, object], **kwargs: object) -> str:
 TEMPORARY_INSTRUCTIONS = f"{PREFIX}/temporary-instructions"
 
 
-def _instruction(params: dict[str, object]) -> dict[str, object]:
-    return {"texto": params.get("texto"), "hasta": params.get("hasta")}
+def _instruction(params: dict[str, object]) -> tuple[dict[str, object], list[tuple[datetime, str]]]:
+    moment, zone = local_times.resolve(params.get("hasta"), params.get("lugar"))
+    return {"texto": params.get("texto"), "hasta": local_times.iso(moment, zone)}, [(moment, zone)]
 
 
 def preview_temporary_instruction(params: dict[str, object], **kwargs: object) -> str:
     del kwargs
-    return _dumps(_request("POST", f"{TEMPORARY_INSTRUCTIONS}/preview", {"instruction": _instruction(params)}))
+    try:
+        instruction, times = _instruction(params)
+    except local_times.TimeRefused as exc:
+        return _dumps(exc.out())
+    out = _request("POST", f"{TEMPORARY_INSTRUCTIONS}/preview", {"instruction": instruction})
+    if "error" not in out:
+        out["hasta_texto"] = {"texto": local_times.describe(*times[0]), "note": local_times.NOTES["converted"]}
+    return _dumps(out)
 
 
 def propose_temporary_instruction(params: dict[str, object], **kwargs: object) -> str:
-    del kwargs
     requested = _campaign_requester()
     if isinstance(requested, str):
         return requested
@@ -1031,8 +1128,14 @@ def propose_temporary_instruction(params: dict[str, object], **kwargs: object) -
         return _dumps({"error": "invalid_body"})
     if looks_like_identifier(purpose):
         return _dumps({"error": "identifier_not_allowed"})
-    return _dumps(_request("POST", TEMPORARY_INSTRUCTIONS, {"instruction": _instruction(params),
-                                                            "purpose": purpose.strip(), "requested_by": requested}))
+    try:
+        instruction, times = _instruction(params)
+    except local_times.TimeRefused as exc:
+        return _dumps(exc.out())
+    if (refused := _unseen(kwargs.get("session_id"), times)) is not None:
+        return _dumps(refused)
+    return _dumps(_with_saved_time(_request("POST", TEMPORARY_INSTRUCTIONS, {
+        "instruction": instruction, "purpose": purpose.strip(), "requested_by": requested}), times))
 
 
 def get_temporary_instruction(params: dict[str, object], **kwargs: object) -> str:
@@ -1152,7 +1255,7 @@ def add_to_test_group(params: dict[str, object], **kwargs: object) -> str:
 # borrador y lee el estado; la lista la sube una persona en la pagina (el link que devuelve el borrador) y
 # el envio lo confirma, lo arranca y lo frena un aprobador ahi. Ninguna respuesta trae un telefono.
 BULK_SENDS = f"{PREFIX}/bulk-sends"
-_BULK_KEYS = ("template_name", "template_language", "template_variables", "header_image_url", "scheduled_at",
+_BULK_KEYS = ("template_name", "template_language", "template_variables", "header_image_url",
               "campaign_label", "product_refs", "window_mode", "audience")
 # G1-17 E2: el link del video (o de la imagen) del encabezado tambien puede venir como header_media_url;
 # al bridge va siempre como header_image_url (la columna es una sola).
@@ -1170,7 +1273,6 @@ BULK_WITHOUT_OPT_OUT_NEXT = {
 
 def propose_bulk_send(params: dict[str, object], **kwargs: object) -> str:
     """Guarda el borrador de un masivo y devuelve el link de la pagina para subir la lista. No manda nada."""
-    del kwargs
     try:
         requested_by = _requested_by()
     except ValueError as exc:
@@ -1182,9 +1284,16 @@ def propose_bulk_send(params: dict[str, object], **kwargs: object) -> str:
             return _dumps({"error": "bulk_send_image_invalid", "reason": {"field": _BULK_MEDIA_ALIAS,
                                                                           "problem": "two_different_links"}})
         params["header_image_url"] = alias
-    extra = set(params) - set(_BULK_KEYS)
-    if extra or not isinstance(params.get("template_name"), str) or not isinstance(params.get("scheduled_at"), str):
+    # Una charla abierta antes de la 0.24.0 todavía puede mandar scheduled_at.
+    local, place = params.pop("fecha_hora", None) or params.pop("scheduled_at", None), params.pop("lugar", None)
+    if set(params) - set(_BULK_KEYS) or not isinstance(params.get("template_name"), str) or not isinstance(local, str):
         return _dumps({"error": "invalid_body"})
+    try:
+        moment, zone = local_times.resolve(local, place)
+    except local_times.TimeRefused as exc:
+        return _dumps(exc.out())
+    if (refused := _unseen(kwargs.get("session_id"), [(moment, zone)])) is not None:
+        return _dumps(refused)
     variables = params.get("template_variables")
     if variables is not None and not isinstance(variables, list):
         return _dumps({"error": "bulk_send_variables_invalid"})
@@ -1194,11 +1303,13 @@ def propose_bulk_send(params: dict[str, object], **kwargs: object) -> str:
     if params.get("audience") is not None and params["audience"] not in _BULK_AUDIENCES:
         return _dumps({"error": "bulk_send_invalid", "reason": {"field": "audience"}})
     body: dict[str, object] = {key: params[key] for key in _BULK_KEYS if params.get(key) is not None}
+    body["scheduled_at"] = local_times.iso(moment, zone)
     body["requested_by"] = requested_by
     out = _request("POST", BULK_SENDS, body)
     if out.get("error") == "bulk_send_template_without_opt_out":
         out["next"] = dict(BULK_WITHOUT_OPT_OUT_NEXT)
-    return _dumps(out)
+    data = out.get("data")
+    return _dumps(_with_saved_time(out, [(moment, zone)], data.get("scheduled_at") if isinstance(data, dict) else None))
 
 
 def get_bulk_send(params: dict[str, object], **kwargs: object) -> str:
@@ -1224,7 +1335,7 @@ def list_bulk_sends(params: dict[str, object], **kwargs: object) -> str:
 # un aprobador (el bridge lo chequea con la lista de la pagina: not_an_approver). Sin
 # AGENT_GLOBAL_PAUSE_ENABLED el bridge no tiene esas rutas: agent_pause_not_enabled.
 AGENT_PAUSE = f"{PREFIX}/agent-pause"
-_PAUSE_KEYS = frozenset({"alcance", "valor", "hasta", "motivo"})
+_PAUSE_KEYS = frozenset({"alcance", "valor", "hasta", "lugar", "motivo"})
 
 
 def _pause_request(method: str, path: str, body: dict[str, object] | None = None) -> str:
@@ -1249,10 +1360,17 @@ def pausar_agente(params: dict[str, object], **kwargs: object) -> str:
         return _dumps({"error": "invalid_body"})
     if looks_like_identifier(motivo):
         return _dumps({"error": "identifier_not_allowed"})
-    body: dict[str, object] = {key: params[key] for key in ("alcance", "valor", "hasta") if params.get(key) is not None}
+    body: dict[str, object] = {key: params[key] for key in ("alcance", "valor") if params.get(key) is not None}
+    times = []
+    if params.get("hasta") is not None:
+        try:
+            times = [local_times.resolve(params["hasta"], params.get("lugar"))]
+        except local_times.TimeRefused as exc:
+            return _dumps(exc.out())
+        body["hasta"] = local_times.iso(*times[0])
     body["motivo"] = motivo.strip()
     body["requested_by"] = requested_by
-    return _pause_request("POST", AGENT_PAUSE, body)
+    return _dumps(_with_saved_time(json.loads(_pause_request("POST", AGENT_PAUSE, body)), times))
 
 
 def reanudar_agente(params: dict[str, object], **kwargs: object) -> str:
@@ -1292,7 +1410,8 @@ _EXPORT_KEYS = ("filtros", "columnas")
 # cosa sigue pasando por la regla.
 _EXPORT_DATE_KEYS = frozenset({"formulario_desde", "formulario_hasta", "desde", "hasta"})
 _EXPORT_DATE = re.compile(
-    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,6})?)?(Z|[+-][0-9]{2}:[0-9]{2}))?$")
+    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,6})?)?(Z|[+-][0-9]{2}:[0-9]{2})?)?$")
+_EXPORT_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
 def export_contacts(params: dict[str, object], **kwargs: object) -> str:
@@ -1314,8 +1433,21 @@ def export_contacts(params: dict[str, object], **kwargs: object) -> str:
         if any(isinstance(text, str) and looks_like_identifier(text) for text in texts):
             return _dumps({"error": "identifier_not_allowed"})
     body: dict[str, object] = {key: params[key] for key in _EXPORT_KEYS if params.get(key) is not None}
+    times = []
+    if filters:
+        filters = dict(filters)
+        place = filters.pop("lugar", None)
+        for key in ("desde", "hasta"):
+            # Un día entero va como fecha sola: lo cuenta el bridge en la zona de la instancia.
+            if isinstance(filters.get(key), str) and not _EXPORT_DAY.fullmatch(filters[key]):
+                try:
+                    times.append(local_times.resolve(filters[key], place))
+                except local_times.TimeRefused as exc:
+                    return _dumps(exc.out())
+                filters[key] = local_times.iso(*times[-1])
+        body["filtros"] = filters
     body["requested_by"] = requested_by
-    return _dumps(_request("POST", CONTACT_EXPORTS, body))
+    return _dumps(_with_saved_time(_request("POST", CONTACT_EXPORTS, body), times))
 
 
 def get_contact_export(params: dict[str, object], **kwargs: object) -> str:

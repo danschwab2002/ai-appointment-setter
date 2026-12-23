@@ -22,7 +22,7 @@ Solo un aprobador (los mismos que entran a la página). Lo decide el sistema por
 1. **Para quién.** Si no lo dijo, preguntá una sola vez: todas, una etiqueta o un producto. En la duda, todas.
    - **Etiqueta**: la etiqueta de Chatwoot tal cual (`list_chatwoot_labels` si no la sabe). Con `chatwoot_label_not_found`, no existe: mostrá las que hay. Con el aviso `agent_pause_label_not_verified`, no pude verificarla: repetí la etiqueta para que la persona confirme que está bien escrita.
    - **Producto**: la clave del producto. `estado_pausa` trae en `productos` los que se pueden pausar solos. Con `agent_pause_product_without_label`, ese producto no tiene etiqueta en Chatwoot: se pausa con «todas».
-2. **Hasta cuándo.** Opcional. Si dijo una hora («hasta las 21», «hasta mañana a las 9»), pasala en `hasta` con la zona de la instancia; entre 5 minutos y 7 días. Si no dijo, va sin `hasta` y queda hasta que alguien la saque: decilo en la respuesta.
+2. **Hasta cuándo.** Opcional. Si dijo una hora («hasta las 21», «hasta mañana a las 9»), pasala en `hasta` como la dijo y, en `lugar`, de dónde es (si no lo dijo, preguntalo); entre 5 minutos y 7 días. Al contestar, copiá `cuando.texto`. Si no dijo, va sin `hasta` y queda hasta que alguien la saque: decilo en la respuesta.
 3. **El motivo**, en una frase, con las palabras de quien pide («vivo de las 19»). Sin teléfonos ni mails.
 4. `pausar_agente`. Contestá en una o dos líneas: para quién quedó pausado, hasta cuándo y que los flujos siguen. Con `replayed: true`, ya estaba: decilo y da desde cuándo.
 

@@ -17,7 +17,7 @@ En tu primera respuesta, antes de proponer nada, decí el tope vigente en una o 
 
 ## Las tres formas
 
-- **En una fecha.** Una sola vez, un día y una hora, en la zona de la instancia. Proponé la zona de la instancia; preguntá el día y la hora si no los dijo.
+- **En una fecha.** Una sola vez, un día y una hora, en el lugar que dijo la persona (`zona` es la de ese lugar: no pases la hora a otra). Preguntá el día, la hora o el lugar si no los dijo.
 - **Cada cierto tiempo.** Ciertos días de la semana a una hora (como mucho una vez por día), y opcionalmente desde y hasta qué día. Proponé un «hasta»: un aviso que se repite sin fin casi nunca es lo que se quiere.
 - **A mano.** Lo lanza una persona del equipo cuando quiere, desde la página. **Vos nunca lo lanzás**: armás el flujo, y después una persona arma la lista y la confirma.
 

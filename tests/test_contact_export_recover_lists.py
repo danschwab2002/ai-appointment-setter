@@ -473,10 +473,12 @@ def test_the_plugin_lets_dates_through_and_still_stops_a_phone(bridge: type[_Bri
     exports = f"{PREFIX}/contact-exports"
     bridge.routes[f"POST {exports}"] = (201, _envelope({"export_id": str(uuid.uuid4()), "matched_count": 2}))
     tools = _tools()
-    for filters in ({"lista": "carrito_sin_contacto", "desde": "2026-12-02", "hasta": "2026-12-02T18:00:00-06:00"},
+    for filters in ({"lista": "carrito_sin_contacto", "desde": "2026-12-02", "hasta": "2026-12-02T18:00",
+                     "lugar": "México"},
                     {"compro": False, "formulario_desde": "2026-11-20", "formulario_hasta": "2026-11-27"}):
         assert json.loads(tools.export_contacts({"filtros": filters}))["data"]["matched_count"] == 2
     sent = [json.loads(str(seen["body"]))["filtros"] for seen in bridge.seen]
+    assert sent[0] == {"lista": "carrito_sin_contacto", "desde": "2026-12-02", "hasta": "2026-12-02T18:00:00-06:00"}
     assert sent[0]["lista"] == "carrito_sin_contacto" and sent[1]["formulario_desde"] == "2026-11-20"
     before = len(bridge.seen)
     for filters in ({"lista": "pago_rechazado", "desde": "5215512345678"},

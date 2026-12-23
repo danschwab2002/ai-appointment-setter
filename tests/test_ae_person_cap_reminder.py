@@ -10,7 +10,8 @@ deben mandar, para evitar sorpresas.» Tres piezas:
   (``person_cap_view``). Se prueba con el cliente real sobre la respuesta real de
   ``read_bulk_send_person_cap_v1`` que deja el validador PGlite
   (``tests/fixtures/bulk_send_vetoes/person_cap_read_20261211.json``).
-* El SOUL y las guias que arman algo que manda mensajes le piden decirlo al arrancar, prendido o apagado.
+* El SOUL y las guias que arman algo que manda mensajes le piden decirlo al arrancar, prendido o apagado. En un
+  masivo, solo prendido (DAN-279).
 """
 
 from __future__ import annotations
@@ -183,6 +184,12 @@ def test_every_skill_that_sends_says_the_cap_at_the_start() -> None:
     for name in SENDING_SKILLS:
         text = _skill(name)
         assert "El tope por persona" in text, name
+        if name == "envio-masivo":
+            # DAN-279 (23/12): en un masivo se dice solo prendido. Apagado no le cambia nada a ese envío.
+            section = text.split("## El tope por persona (solo si está prendido)", 1)[1].split("\n## ", 1)[0]
+            assert "Con `status: off` en `shared.native_person_cap`, **no lo menciones**" in section
+            assert "Con `status: on`, una frase en el resumen con los números de la herramienta" in section
+            continue
         assert "prendido o apagado" in text, name
         if name != "crear-un-flujo":
             assert "como dice `crear-un-flujo` («El tope por persona»)" in text, name

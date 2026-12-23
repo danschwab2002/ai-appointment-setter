@@ -29,18 +29,18 @@ Dicho en una frase: **la redactamos acá, la aprueba alguien de la lista en una 
 Mensajes cortos, en lenguaje de negocio. Lo que tiene que quedar claro:
 
 1. **Qué tiene que hacer o dejar de hacer el agente**, en una o dos frases, como lo diría el equipo. Escribilo vos y mostráselo. Hasta 600 caracteres.
-2. **Hasta cuándo.** Día y hora, con la zona de la instancia. Si no lo dice, proponé el fin del día de hoy.
+2. **Hasta cuándo.** Día, hora y de dónde es esa hora, como lo dijo la persona. Si no lo dice, proponé el fin del día de hoy y preguntá de qué país.
 
 Las fechas van con barra («el 29/11»): con guiones y el año («29-11-2026») parece un teléfono y se frena.
 
 ## Los pasos
 
-1. **La vista previa.** `preview_temporary_instruction` con `texto` y `hasta`. Si vuelve con `blocks`, corregí vos y probá de nuevo:
+1. **La vista previa.** `preview_temporary_instruction` con `texto`, `hasta` y `lugar`. Si vuelve con `blocks`, corregí vos y probá de nuevo:
    - `temporary_instruction_link`: sacá el link; si hace falta, decí «el link de siempre».
    - `temporary_instruction_identifier`: sacá el teléfono o el mail (o la fecha con guiones).
    - `temporary_instruction_amount`: sacá el monto; el precio lo dice el conocimiento.
    - `temporary_instruction_window_over` o `temporary_instruction_window_too_long`: otra fecha, en el futuro y a lo sumo 7 días.
-2. **El resumen.** El texto y hasta cuándo, en dos líneas, y si ya hay una andando, que esa deja de usarse. **Esperá el sí.**
+2. **El resumen.** El texto y hasta cuándo (`hasta_texto.texto`, tal cual), en dos líneas, y si ya hay una andando, que esa deja de usarse. **Esperá el sí.**
 3. **Proponer.** `propose_temporary_instruction`, con `purpose` en una línea.
 4. **El link para aprobar.** Vuelve `approval_url`: mandáselo a la persona, así, sin explicar qué es un id. Vale 24 horas. «Ya quedó redactada. Alguien de la lista la aprueba en esta página y queda andando; el agente no la usa antes.» No digas que quedó andando.
 
