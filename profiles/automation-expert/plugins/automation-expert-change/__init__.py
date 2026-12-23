@@ -6,7 +6,7 @@ sus herramientas.
 """
 
 from .approval_button import ACTION_ID, ack_only
-from .template_confirmation import remember_turn
+from .template_confirmation import correct_false_send, remember_turn
 from .schemas import (
     ADD_CHATWOOT_LABEL_TO_CONVERSATION,
     CREATE_CHATWOOT_LABEL,
@@ -251,6 +251,7 @@ def register(ctx):
     # DAN-269: qué leyó y qué contestó la persona, para comprobar su sí antes de mandar una plantilla a Meta.
     if getattr(ctx, "profile_name", None) == PROFILE_NAME:
         ctx.register_hook("pre_llm_call", remember_turn)
+        ctx.register_hook("transform_llm_output", correct_false_send)
     # El clic en el boton de URL «Revisar y aprobar»: Slack lo avisa igual, y se reconoce sin hacer nada.
     register_action = getattr(ctx, "register_slack_action_handler", None)
     if callable(register_action):
