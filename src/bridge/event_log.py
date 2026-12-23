@@ -54,6 +54,9 @@ LOGGED_INFO_EVENTS = frozenset(
         # el worker (bridge.worker)
         "hotmart_event_not_planned",
         "hotmart_purchase_processed",
+        # el envio que freno el remitente (bridge.worker, DAN-276): el motivo, la
+        # politica y el id de la accion; nunca el telefono ni el texto
+        "followup_sender_blocked",
         # la pausa al comprar (bridge.purchase_agent_pause y bridge.worker, E-283)
         "purchase_agent_paused",
         "purchase_agent_pause_skipped",

@@ -607,6 +607,20 @@ const addToCohort = async (lead) => sql(`insert into public.flow_cohort_members 
   if (replay.outcome !== 'motor_arranco' || replay.created !== false || replay.recovery_case_id !== started.recovery_case_id) {
     fail('la repeticion del evento', replay);
   }
+  // Una sola bienvenida para esa compra (DAN-276).
+  if ((await sql('select 1 from public.scheduled_actions where recovery_case_id = $1', [started.recovery_case_id])).length !== 1) {
+    fail('la compra repetida planifico otro envio');
+  }
+
+  // Quien se dio de baja no recibe la bienvenida aunque compre (DAN-276).
+  const optedOut = person('compradora-de-baja');
+  await addToCohort(optedOut);
+  await sql("update public.contacts set contact_permission = 'opted_out' where id = $1", [optedOut.contact]);
+  const optedOutPurchase = await purchaseFor(optedOut);
+  const unwanted = rowFor(await admitNative(flowEvent(optedOut, optedOutPurchase)), NATIVE.flow);
+  if (unwanted.outcome !== 'motor_no_arranca' || unwanted.reason !== 'baja' || unwanted.scheduled_action_id !== null) {
+    fail('la compra de una persona de baja', unwanted);
+  }
 
   // Fuera de la cohorte: no arranca y no deja fila.
   const stranger = person('compradora-fuera');
