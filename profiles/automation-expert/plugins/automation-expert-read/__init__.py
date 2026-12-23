@@ -19,7 +19,6 @@ from .tools import (
     results_summary,
     skill_view,
 )
-from .treatment import remember_treatment, without_voseo
 
 _TOOLS = frozenset({
     "list_flows", "lead_history", "draw_flow", "skill_view", "read_library", "results_summary",
@@ -113,6 +112,3 @@ def register(ctx):
     )
     ctx.register_hook("pre_gateway_dispatch", only_one_to_one_dms)
     ctx.register_hook("pre_tool_call", make_profile_guard(getattr(ctx, "profile_name", None)))
-    if getattr(ctx, "profile_name", None) == PROFILE_NAME:
-        ctx.register_hook("pre_llm_call", remember_treatment)
-        ctx.register_hook("transform_llm_output", without_voseo)

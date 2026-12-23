@@ -571,14 +571,14 @@ def propose_flow_change(params: dict[str, object], **kwargs: object) -> str:
     """Guarda (o rehace) un borrador. Con bloqueos no guarda y los devuelve.
 
     Con ``solo_resumen`` no guarda: devuelve las condiciones del envío. Un flujo nuevo no se guarda si la persona
-    no las leyó en el último mensaje (``send_conditions``).
+    no las leyó en el último mensaje; frena como mucho un turno (``send_conditions``).
     """
     conditions = send_conditions.for_items(params.get("items"))
     if params.get("solo_resumen") is True:
         return _dumps({"conditions_text": send_conditions.text(conditions), "note": _CONDITIONS_NOTE} if conditions
                       else {"conditions_text": "", "note": "Este cambio no suma condiciones de envío."})
     turn = template_confirmation._turn(kwargs.get("session_id"))
-    if conditions and turn is not None and send_conditions.missing(turn.shown, conditions):
+    if turn is not None and send_conditions.must_block(kwargs.get("session_id"), turn, turn.shown, conditions):
         return _dumps({"error": send_conditions.NOT_SHOWN, "conditions_text": send_conditions.text(conditions),
                        "note": _CONDITIONS_NOTE})
     try:

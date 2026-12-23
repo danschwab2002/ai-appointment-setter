@@ -1,13 +1,13 @@
-"""DAN-274: el resumen trae las condiciones del envío, sin voseo, y menos rechazos de formato."""
+"""DAN-274: el resumen trae las condiciones del envío y bajan los rechazos de formato."""
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import json
 
 import pytest
 
 from test_automation_expert_change_plugin import _load_plugin
-from test_automation_expert_profile_package import _load_plugin as _load_read_plugin
 
 SESSION = "s-dan274"
 WELCOME = {"producto": "taller", "flujo": "bienvenida_taller", "tipo": "nuevo", "prender": "cohorte",
@@ -20,11 +20,6 @@ def _modules():
     import sys
     return {key: sys.modules[f"{name}.{key}"]
             for key in ("tools", "payload_shapes", "send_conditions", "template_confirmation")}
-
-
-def _treatment():
-    import sys
-    return sys.modules[_load_read_plugin().__name__ + ".treatment"]
 
 
 def _heard(confirmation, shown: str) -> None:
@@ -43,15 +38,32 @@ def test_the_summary_conditions_come_ready_from_the_definition_and_nothing_is_sa
                                          "• Si no sale en 24 horas, ya no se envía.")
 
 
-def test_a_new_flow_is_not_saved_until_the_person_read_the_conditions(monkeypatch: pytest.MonkeyPatch) -> None:
+def _wired(monkeypatch: pytest.MonkeyPatch):
     modules = _modules()
     tools, calls = modules["tools"], []
+    monkeypatch.setattr(modules["send_conditions"], "_blocked", OrderedDict())
     monkeypatch.setattr(tools, "_request", lambda method, path, body=None, **kw: calls.append(path) or {"data": {}})
     monkeypatch.setattr(tools, "_requested_by", lambda: {"slack_user": "U01TESTUSER"})
-    _heard(modules["template_confirmation"], "Te cuento: le llega la bienvenida al comprar. ¿Está bien así?")
+    return tools, modules["template_confirmation"], calls
+
+
+def test_a_question_between_the_summary_and_the_yes_costs_one_turn_at_most(monkeypatch: pytest.MonkeyPatch) -> None:
+    tools, confirmation, calls = _wired(monkeypatch)
+    _heard(confirmation, "No, hoy no hay un segundo mensaje. ¿Seguimos?")
+    assert _propose(tools)["error"] == "summary_conditions_not_shown"
+    # En el mismo turno sigue frenado: la persona no contestó.
+    assert _propose(tools)["error"] == "summary_conditions_not_shown" and calls == []
+    # Al turno siguiente pasa, haya dicho el modelo las condiciones como las haya dicho.
+    _heard(confirmation, "Va una vez a cada persona y vence al día. ¿Lo guardo?")
+    assert _propose(tools) == {"data": {}} and len(calls) == 1
+
+
+def test_a_new_flow_is_not_saved_until_the_person_read_the_conditions(monkeypatch: pytest.MonkeyPatch) -> None:
+    tools, confirmation, calls = _wired(monkeypatch)
+    _heard(confirmation, "Te cuento: le llega la bienvenida al comprar. ¿Está bien así?")
     refused = _propose(tools)
     assert refused["error"] == "summary_conditions_not_shown" and calls == []
-    _heard(modules["template_confirmation"],
+    _heard(confirmation,
            "Resumen:\n" + refused["conditions_text"].replace("Si no sale", "Si por algún problema *no sale*"))
     assert _propose(tools) == {"data": {}} and len(calls) == 1
 
@@ -97,20 +109,3 @@ def test_misplaced_flow_keys_go_to_their_level() -> None:
         "producto": "taller", "topes": {"repeticion": {"una_por": "persona"}},
         "pasos": [{"plantilla": {"a_crear": "marca_x_01"}, "idioma": "es_MX"},
                   {"plantilla": {"a_crear": "marca_y_01"}, "idioma": "es_MX"}]}
-
-
-def _answer(treatment, written: str, reply: str) -> str | None:
-    treatment.remember_treatment(session_id=SESSION, user_message=written, conversation_history=[])
-    return treatment.without_voseo(session_id=SESSION, response_text=reply)
-
-
-def test_who_does_not_use_voseo_does_not_get_it() -> None:
-    reply = ("Todavía no lo sabés. ¿Querés que sume a alguien? Pasame su número; con vos lo veo.\n"
-             "> Si querés, escribinos.\n¿Confirmás? El botón dice «Mirá aquí» y estarás al tanto.")
-    assert _answer(_treatment(), "Hola, necesito que les llegue la bienvenida", reply) == (
-        "Todavía no lo sabes. ¿Quieres que sume a alguien? Pásame su número; contigo lo veo.\n"
-        "> Si querés, escribinos.\n¿Confirmas? El botón dice «Mirá aquí» y estarás al tanto.")
-
-
-def test_who_uses_voseo_keeps_it() -> None:
-    assert _answer(_treatment(), "che, ¿lo podés armar?", "¿Querés que arme esto?") is None

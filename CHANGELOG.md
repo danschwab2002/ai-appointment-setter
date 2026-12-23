@@ -14,8 +14,7 @@ Lo que ya está en `main` y todavía no tiene versión. El número se elige al p
 
 ### Arreglado (el Automation Expert, solo al instalar el profile)
 
-- **El resumen antes del sí trae las condiciones del envío** (cuántas veces sale y cuándo vence), armadas desde la definición del flujo. Un flujo nuevo no se guarda si la persona no las leyó.
-- **Sin voseo con quien no vosea:** el plugin de lectura pasa la respuesta a tuteo. No toca citas, links ni plantillas.
+- **El resumen antes del sí trae las condiciones del envío** (cuántas veces sale y cuándo vence), armadas desde la definición del flujo. Un flujo nuevo no se guarda si la persona no las leyó; frena como mucho un turno.
 - **Menos rechazos de formato:** esquemas completos de campañas y flujos, y lo que llega casi bien (número como texto, texto donde va una lista, clave en otro nivel) se acomoda antes de mandarlo.
 
 ## [1.57.0] - sin publicar

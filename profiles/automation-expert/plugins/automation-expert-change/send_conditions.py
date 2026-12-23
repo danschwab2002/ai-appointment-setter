@@ -2,15 +2,25 @@
 
 El resumen lo escribe el modelo y en una charla real omitió que el mensaje sale una sola vez y que vence. Acá se
 arman las dos líneas (en tercera persona: sirven con cualquier trato) y se comprueba que la persona las haya leído.
+
+``must_block`` frena el guardado como mucho un turno: si la persona leyó las condiciones antes (hubo una pregunta en
+el medio) o el modelo las dijo con otras palabras, el pedido siguiente pasa. Nunca deja a nadie trabado.
 """
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from collections.abc import Mapping
 import re
+from threading import Lock
 import unicodedata
 
 NOT_SHOWN = "summary_conditions_not_shown"
+MAX_BLOCKS = 500
+
+# (sesión, condiciones) -> el turno en el que se frenó.
+_blocked: OrderedDict[tuple[str, str], object] = OrderedDict()
+_lock = Lock()
 
 _DURATION = re.compile(r"(0|[1-9][0-9]{0,4})(m|h|d)")
 _MINUTES = {"m": 1, "h": 60, "d": 1440}
@@ -105,3 +115,16 @@ def missing(shown: str, conditions: list[tuple[str, tuple[str, ...]]]) -> bool:
 
 def text(conditions: list[tuple[str, tuple[str, ...]]]) -> str:
     return "\n".join(f"• {line}" for line, _ in conditions)
+
+
+def must_block(session: object, turn: object, shown: str, conditions: list[tuple[str, tuple[str, ...]]]) -> bool:
+    """Si hay que frenar este pedido. ``turn`` es el turno registrado: otro objeto en cada mensaje de la persona."""
+    if not conditions or not missing(shown, conditions):
+        return False
+    key = (str(session), text(conditions))
+    with _lock:
+        first = _blocked.setdefault(key, turn)
+        while len(_blocked) > MAX_BLOCKS:
+            _blocked.popitem(last=False)
+    # En el mismo turno la persona todavía no contestó: sigue frenado.
+    return first is turn

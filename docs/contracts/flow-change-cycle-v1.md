@@ -859,6 +859,6 @@ Escrito al construir el PR del Automation Expert del mapa M16 (E-208, pasos P6, 
 No cambia las rutas del bridge ni el número del contrato: lo resuelve el plugin del Automation Expert.
 
 - `propose_flow_change` acepta `solo_resumen: true`. No llama al bridge: devuelve `conditions_text`, con la repetición y el vencimiento de cada flujo `nuevo` que manda algo, armados desde su definición y con los mismos valores por defecto del validador.
-- Sin `solo_resumen`, un flujo `nuevo` no se guarda si el último mensaje que leyó la persona no trae esas condiciones: vuelve `summary_conditions_not_shown` con el `conditions_text`. Si la sesión no tiene un turno registrado, no se comprueba.
+- Sin `solo_resumen`, un flujo `nuevo` no se guarda si el último mensaje que leyó la persona no trae esas condiciones: vuelve `summary_conditions_not_shown` con el `conditions_text`. Frena como mucho un turno por sesión y por condiciones: en el mensaje siguiente de la persona pasa, así una pregunta en el medio o una paráfrasis no la traban. Si la sesión no tiene un turno registrado, no se comprueba.
 - Una `version` no lo pide: no cambia la repetición.
 - Antes de mandar el pedido, el plugin acomoda lo que no admite dos lecturas: en un ítem, `flow` por `flujo`, `ok_del_cliente` y `repeticion` al nivel que les toca, el `producto` que falta en un lado y el `idioma` adentro de `plantilla`.
