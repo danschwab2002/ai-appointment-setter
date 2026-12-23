@@ -12,22 +12,28 @@ Cada tag `vX.Y.Z` publica tres imágenes en GHCR con ese tag: `ghcr.io/danschwab
 
 Lo que ya está en `main` y todavía no tiene versión. El número se elige al publicar.
 
-- **El Automation Expert pregunta primero qué se quiere lograr y decide él qué armar (DAN-268).** Guía nueva `entender-el-pedido`: una primera ronda corta (qué tiene que pasar, el ID del producto, qué información nueva necesita el agente y hasta cuándo) y un solo armado, sea un flujo, una campaña o las dos cosas. No repite lo que ya le contestaron, no copia el voseo de sus guías, pone en el resumen toda condición que haga que un mensaje no salga y dice el tope por persona al final del armado, no como apertura. `list_flows` suma `products`, con el ID de Hotmart de cada producto ([automation-expert-read-v1](docs/contracts/automation-expert-read-v1.md) 1.6.0). Sin flag ni migración: el bridge y el profile suben juntos.
-- **Automation Expert: sin simulación por juntar cambios, los separa él** (reemplaza al #589). Antes mandaba a la persona al equipo técnico aunque alcanzara con una propuesta por cambio.
+## [1.57.0] - sin publicar
 
-- **Un flujo pone la etiqueta que se elija y suma a la persona a una campaña (DAN-267, `FLOW_CHOSEN_LABELS_ENABLED`, apagado por defecto).** La compra, el carrito, el pago rechazado y el formulario pueden poner cualquier etiqueta de Chatwoot con un macro que solo la sume, antes del mensaje. Una campaña con `entra_por_etiqueta: true` recibe a quien tiene su etiqueta, sin palabra clave, y comprar no apaga al agente mientras no termine. La campaña muestra sus flujos en el Automation Expert y en la página. **Para usarlo:** la migración `20261222100000`, después el flag, con `FLOW_ENGINE_SEGMENT_LABELS_ENABLED` y `AGENT_CAMPAIGN_LABEL_PATHS_ENABLED` prendidos. Contrato: [flow-chosen-labels-v1](docs/contracts/flow-chosen-labels-v1.md).
+Una menor sobre la 1.56.0, con una migración. **Con el Automation Expert, una persona arma en una sola charla la bienvenida de un taller y el agente que lo atiende** (#591, #592 y #593). La forma de conversar cambia al instalar el profile. La etiqueta elegida y el envío de plantillas llegan apagados.
 
 ### Agregado (apagado por defecto)
 
+- **Un flujo pone la etiqueta que se elija y suma a la persona a una campaña (DAN-267, `FLOW_CHOSEN_LABELS_ENABLED`, apagado por defecto).** La compra, el carrito, el pago rechazado y el formulario pueden poner cualquier etiqueta de Chatwoot con un macro que solo la sume, antes del mensaje. Una campaña con `entra_por_etiqueta: true` recibe a quien tiene su etiqueta, sin palabra clave, y comprar no apaga al agente mientras no termine. La campaña muestra sus flujos en el Automation Expert y en la página. **Para usarlo:** la migración `20261222100000`, después el flag, con `FLOW_ENGINE_SEGMENT_LABELS_ENABLED` y `AGENT_CAMPAIGN_LABEL_PATHS_ENABLED` prendidos. Contrato: [flow-chosen-labels-v1](docs/contracts/flow-chosen-labels-v1.md).
 - **El Automation Expert manda la plantilla a Meta (DAN-269).** Con `META_TEMPLATES_CHAT_SUBMIT_ENABLED`, un aprobador confirma en el chat el texto, el tipo y los botones, y el AE la manda (`submit_template_to_meta`), con el mismo envío y el mismo tope por día que la página. El sistema comprueba quién confirmó y que haya dicho que sí a esa versión; sin eso no sale nada. Quien no es aprobador recibe el botón de siempre. Suma `check_template_in_meta`: cómo está en Meta una plantilla, también una pedida por fuera, y si ya se puede usar. Contrato: [template-request-v1](docs/contracts/template-request-v1.md), §8.
 
 ### Cambiado
 
+- **El Automation Expert pregunta primero qué se quiere lograr y decide él qué armar (DAN-268).** Guía nueva `entender-el-pedido`: una primera ronda corta (qué tiene que pasar, el ID del producto, qué información nueva necesita el agente y hasta cuándo) y un solo armado, sea un flujo, una campaña o las dos cosas. No repite lo que ya le contestaron, no copia el voseo de sus guías, pone en el resumen toda condición que haga que un mensaje no salga y dice el tope por persona al final del armado, no como apertura. `list_flows` suma `products`, con el ID de Hotmart de cada producto ([automation-expert-read-v1](docs/contracts/automation-expert-read-v1.md) 1.6.0). Sin flag ni migración: el bridge y el profile suben juntos.
+- **Automation Expert: sin simulación por juntar cambios, los separa él** (reemplaza al #589). Antes mandaba a la persona al equipo técnico aunque alcanzara con una propuesta por cambio.
 - **Una plantilla recién aprobada queda disponible antes.** El sondeo espera a que Chatwoot actualice su catálogo en la misma vuelta (hasta 25 segundos) y lo puede pedir cada 5 minutos en vez de cada 30.
 
 ### Qué hace quien actualiza
 
-- **Para prender el envío desde el chat:** `META_TEMPLATES_CHAT_SUBMIT_ENABLED=true` en el bridge y el profile del AE de esta versión. Sin migración. Para que el aviso de Meta salga en el hilo, `META_TEMPLATES_SLACK_BOT_TOKEN` con el mismo `SLACK_BOT_TOKEN` del AE.
+- **Una migración, antes del bridge:** `20261222100000_flow_chosen_labels_v1`. Reemplaza dos funciones, sin tablas ni permisos. Aborta sin cambiar nada si la definición no es la esperada o si ya se aplicó. Sirve con el bridge anterior.
+- **El bridge y el profile `automation-expert` suben juntos.** Cambian el `SOUL.md`, las guías y los dos plugins: hay que reiniciar su gateway. Las charlas abiertas siguen con lo de antes hasta `/new`. Los demás profiles no cambian.
+- **Para prender la etiqueta elegida:** `FLOW_ENGINE_SEGMENT_LABELS_ENABLED`, `AGENT_CAMPAIGN_LABEL_PATHS_ENABLED` y `FLOW_CHOSEN_LABELS_ENABLED`, las tres. Sin las dos primeras, el bridge no arranca. Primero se publica la campaña y después sus flujos.
+- **Para que el Automation Expert mande plantillas:** `META_TEMPLATES_CHAT_SUBMIT_ENABLED`, con `META_TEMPLATES_ENABLED`. El aviso en el hilo necesita además `META_TEMPLATES_SLACK_BOT_TOKEN`, el token del bot del Automation Expert.
+- **Volver atrás:** apagar los flags, o la imagen y el profile de la 1.56.0 juntos. La migración puede quedar.
 
 ## [1.56.0] - sin publicar
 
