@@ -20,7 +20,10 @@ const TAIL = 'flow_engine_native_step_tail_v1(uuid)';
 const DRAFT_VALID = '_agent_campaign_draft_is_valid(jsonb)';
 const LABEL = 'taller-ejemplo';
 const names = readdirSync(join(root, 'supabase/migrations')).filter((n) => n.endsWith('.sql')).sort();
-if (names.at(-1) !== MIGRATION) fail(`${MIGRATION} tiene que ser la ultima de la cadena`, names.slice(-2));
+// Despues va solo la de los carritos sin mensaje (20261223200000, DAN-265): no toca lo de esta.
+if (names.at(-2) !== MIGRATION || names.at(-1) !== '20261223200000_carts_left_without_message_v1.sql') {
+  fail(`despues de ${MIGRATION} va solo la de los carritos`, names.slice(-3));
+}
 const captured = JSON.parse(readFileSync(join(root,
   'tests/fixtures/hotmart_purchase_approved_att1_bienvenida_20261026.json'), 'utf8'));
 const maribel = JSON.parse(readFileSync(join(root,

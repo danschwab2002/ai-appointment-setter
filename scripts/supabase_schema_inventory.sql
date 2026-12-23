@@ -8521,6 +8521,32 @@ fingerprints(version, filename, present_markers, total_markers, classification) 
         )::int,
         2,
         'flow_chosen_labels'
+    union all
+    select
+        '20261223200000',
+        '20261223200000_carts_left_without_message_v1.sql',
+        -- Los carritos que quedaban sin mensaje (DAN-265): los cuatro reemplazos contados, con su marca.
+        (
+            select count(*)
+            from functions
+            where (
+                oid = to_regprocedure('public._correlate_portable_hotmart_purchase_intent(uuid)')
+                and position('public._purchase_intent_submitted_between(' in definition) > 0
+                and position('carts_left_without_message' in definition) > 0
+            ) or (
+                oid = to_regprocedure('public.admit_portable_hotmart_purchase_approved(text,text,integer,text,jsonb,text,text)')
+                and position('public._purchase_intent_submitted_between(' in definition) > 0
+            ) or (
+                oid = to_regprocedure('public.admit_portable_observed_lead_precheckout(text,text,integer,text,jsonb,jsonb)')
+                and position('carts_left_without_message' in definition) > 0
+            ) or (
+                oid = to_regprocedure(
+                    'public._flow_engine_admit_native_flow(public.flow_controls,public.webhook_events,uuid,text,timestamp with time zone,bigint,bigint,text)')
+                and position('public._flow_engine_case_may_have_sent(rc.id)' in definition) > 0
+            )
+        )::int,
+        4,
+        'carts_left_without_message'
 )
 select
     version,
