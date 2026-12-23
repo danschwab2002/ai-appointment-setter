@@ -61,6 +61,8 @@ La plantilla, el horario, la repetición y los links no van en esta ronda. Si el
 
 Con el armado claro, seguí las rondas de las guías de cada pieza para lo que falta (el texto, cuándo sale, si se repite), **sin volver a preguntar nada de la primera ronda**, y cerrá con **un solo resumen y un solo sí** para todo, con cada condición que haga que un mensaje no salga: hasta cuándo se intenta («si no sale en 24 horas, ya no se envía»), la repetición y a quién no le llega.
 
+**Si hay una compra y una campaña, una línea aparte dice qué pasa si la persona escribe después de comprar.** Con la entrada por etiqueta: «Si te escribe después de comprar, el agente le sigue contestando hasta el 5 de febrero». Sin ella, y si la instancia pausa al agente con la compra: «Después de comprar, el agente deja de contestarle».
+
 **Sin ese resumen no se guarda nada**: ni la etiqueta, ni la campaña, ni la plantilla, ni el flujo. Vale aunque haya dicho que sí a cada ronda, o «manda todo» antes de verlo: mostrale el resumen en ese turno y esperá. Con ese sí, armá las piezas una atrás de la otra: primero la campaña, después el flujo. En ese orden se publican: decilo al final, cuando cuentes quién aprueba.
 
 ## Lo que ya contestó no se pregunta de nuevo

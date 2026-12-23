@@ -145,6 +145,19 @@ def _refused(error: rules.CampaignInvalid) -> EntryRefused:
     return EntryRefused(error.code, error.reason)
 
 
+def _written_campaign(raw: Any, context: rules.CampaignContext) -> dict[str, Any]:
+    """La campana que escribe el agente. Con la entrada por etiqueta prendida, tiene que decir si la usa.
+
+    Sin el campo, un flujo de la compra pone la etiqueta y la compra igual pausa al agente: la persona recibe la
+    bienvenida y despues nadie le contesta. Las guardadas sin el campo se leen como siempre.
+    """
+    draft = rules.parse_campaign(raw, phases=context.phases_enabled, label_entry=context.label_entry_enabled)
+    if context.label_entry_enabled and rules.LABEL_ENTRY not in raw:
+        raise rules.CampaignInvalid("campaign_invalid", {
+            "field": rules.LABEL_ENTRY, "problem": "say_true_or_false"})
+    return draft
+
+
 def register_agent_campaign_routes(app: FastAPI, *, token: str, store: CampaignStore, chatwoot: Any,
                                    context: rules.CampaignContext, approval_origin: str,
                                    git_sha: str | None = None) -> None:
@@ -235,8 +248,7 @@ def register_agent_campaign_routes(app: FastAPI, *, token: str, store: CampaignS
         authenticate(authorization)
         body = _check_keys(await _body(request), required={"campaign"}, allowed={"campaign"})
         try:
-            draft = rules.parse_campaign(body["campaign"], phases=context.phases_enabled,
-                                         label_entry=context.label_entry_enabled)
+            draft = _written_campaign(body["campaign"], context)
         except rules.CampaignInvalid as error:
             raise _refused(error) from None
         blocks, warnings, segment = rules.instance_blocks(draft, context=context, now=datetime.now(UTC))
@@ -265,8 +277,7 @@ def register_agent_campaign_routes(app: FastAPI, *, token: str, store: CampaignS
         if campaign_id is not None:
             campaign_id = _campaign_id(campaign_id) if isinstance(campaign_id, str) else _campaign_id("")
         try:
-            draft = rules.parse_campaign(body["campaign"], phases=context.phases_enabled,
-                                         label_entry=context.label_entry_enabled)
+            draft = _written_campaign(body["campaign"], context)
         except rules.CampaignInvalid as error:
             raise _refused(error) from None
         blocks, warnings, segment = rules.instance_blocks(draft, context=context, now=datetime.now(UTC))

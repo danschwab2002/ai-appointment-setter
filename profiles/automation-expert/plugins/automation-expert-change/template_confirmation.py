@@ -8,6 +8,9 @@ que cambian por persona, con cualquier ejemplo), y la respuesta tiene que ser un
 ``mistyped_link`` compara el link fijo de un botón con los que la persona pegó en la charla: el modelo a veces copia mal
 una letra, y ese link queda clavado en la plantilla.
 
+``correct_false_send`` (hook ``transform_llm_output``) cubre el revés: el modelo dice que la mandó y no llamó al envío. Pasó
+con el modelo real después de un rechazo de Meta. La persona lee el texto a confirmar en lugar de esa respuesta.
+
 Vive en la memoria del proceso y nunca se escribe en el log: si Hermes se reinicia, se vuelve a preguntar.
 """
 
@@ -56,6 +59,20 @@ class _Turn:
     links: frozenset[str]
 
 
+@dataclass
+class _Unsent:
+    """La última plantilla validada que esta sesión puede mandar y todavía no mandó."""
+
+    bubble: Mapping[str, object]
+    this_turn: bool = True
+    # Lo que escribió el modelo y lo que leyó la persona, si se lo corrigió: el historial guarda solo lo primero.
+    said: str = ""
+    corrected: str = ""
+
+
+_SAID_SENT = re.compile(r"(?<!no )\b(la|lo|las|ya) (mandé|envié)\b|(?<!no )\b(quedó|está|fue) (mandada|enviada) a meta\b", re.IGNORECASE)
+
+_unsent: OrderedDict[str, _Unsent] = OrderedDict()
 _turns: OrderedDict[str, _Turn] = OrderedDict()
 _lock = Lock()
 
@@ -84,8 +101,47 @@ def _links(text: str) -> set[str]:
     return {link.rstrip(".,;:!?)]'*_") for link in _LINK.findall(unescape(text))}
 
 
-def remember_turn(**kwargs: object) -> None:
-    """pre_llm_call: lo último que leyó la persona y lo que contestó. No agrega nada al pedido del modelo."""
+def validated_not_sent(session: object, bubble: Mapping[str, object]) -> None:
+    if isinstance(session, str) and session:
+        with _lock:
+            _unsent[session] = _Unsent(bubble)
+            _unsent.move_to_end(session)
+            while len(_unsent) > MAX_SESSIONS:
+                _unsent.popitem(last=False)
+
+
+def sent(session: object) -> None:
+    if isinstance(session, str):
+        with _lock:
+            _unsent.pop(session, None)
+
+
+def correct_false_send(**kwargs: object) -> str | None:
+    """transform_llm_output: si dice que la mandó y no salió, lo que lee la persona es el texto a confirmar.
+
+    Solo si la validó en este turno, o si la persona acaba de decir que sí a esa versión: en otro caso puede estar
+    hablando de una anterior que sí se mandó.
+    """
+    session, said = kwargs.get("session_id"), kwargs.get("response_text")
+    turn = _turn(session)
+    with _lock:
+        unsent = _unsent.get(session) if isinstance(session, str) else None
+    if unsent is None or not isinstance(said, str) or not _SAID_SENT.search(said):
+        return None
+    if not unsent.this_turn and (turn is None or check(session, turn.sender, unsent.bubble) is not None):
+        return None
+    text = render(unsent.bubble)
+    if text is None:
+        return None
+    unsent.said, unsent.corrected = said, f"La dejé lista, pero todavía no la mandé a Meta. Quedó así:\n\n{text}"
+    return unsent.corrected
+
+
+def remember_turn(**kwargs: object) -> dict[str, str] | None:
+    """pre_llm_call: lo último que leyó la persona y lo que contestó.
+
+    Solo agrega algo al pedido del modelo si la respuesta anterior se corrigió: su historial dice que la mandó.
+    """
     session = kwargs.get("session_id")
     if not isinstance(session, str) or not session:
         return None
@@ -99,13 +155,22 @@ def remember_turn(**kwargs: object) -> None:
             links |= _links(_text(message.get("content")))
         elif message.get("role") == "assistant" and not shown.strip():
             shown = _text(message.get("content"))
+    context = None
     with _lock:
+        unsent = _unsent.get(session)
+        if unsent is not None:
+            unsent.this_turn = False
+            if unsent.corrected and shown.strip() == unsent.said.strip():
+                shown = unsent.corrected
+                context = {"context": "[Sistema] La plantilla de tu mensaje anterior NO se mandó a Meta: no llamaste a "
+                                      "submit_template_to_meta. En lugar de ese mensaje, la persona leyó esto:\n\n"
+                                      f"{shown}\n\nSi ahora dice que sí, llamá submit_template_to_meta."}
         _turns[session] = _Turn(shown=shown, reply=reply, sender=str(kwargs.get("sender_id") or ""),
                                 links=frozenset(links))
         _turns.move_to_end(session)
         while len(_turns) > MAX_SESSIONS:
             _turns.popitem(last=False)
-    return None
+    return context
 
 
 def _turn(session: object) -> _Turn | None:
