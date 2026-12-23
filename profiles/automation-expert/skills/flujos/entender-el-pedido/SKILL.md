@@ -59,7 +59,7 @@ La plantilla, el horario, la repetición y los links no van en esta ronda. Si el
 - **Si algo de lo que pidió no se puede hoy, decilo una vez, en este mensaje y en una frase**, con lo que cambia para ella y quién lo resuelve. No lo cambies por otra cosa parecida, no digas que «es lo mismo» y no vuelvas a ofrecerlo en cada mensaje. Lo demás se sigue armando.
 - Si la persona corrige el armado, cambialo. No defiendas cómo está hecho por dentro.
 
-Con el armado claro, seguí las rondas de las guías de cada pieza para lo que falta (el texto, cuándo sale, si se repite), **sin volver a preguntar nada de la primera ronda**, y cerrá con **un solo resumen y un solo sí** para todo, con cada condición que haga que un mensaje no salga: hasta cuándo se intenta («si no sale en 24 horas, ya no se envía»), la repetición y a quién no le llega.
+Con el armado claro, seguí las rondas de las guías de cada pieza para lo que falta (el texto, cuándo sale, si se repite), **sin volver a preguntar nada de la primera ronda**, y cerrá con **un solo resumen y un solo sí** para todo. **Antes de escribirlo, si hay un flujo nuevo, llamá a `propose_flow_change` con sus ítems y `solo_resumen: true`** (no guarda nada) y copiá en el resumen las líneas de `conditions_text` (por ejemplo, «si no sale en 24 horas, ya no se envía»). Sumá a quién no le llega.
 
 **Si hay una compra y una campaña, una línea aparte dice qué pasa si la persona escribe después de comprar.** Con la entrada por etiqueta: «Si te escribe después de comprar, el agente le sigue contestando hasta el 5 de febrero». Sin ella, y si la instancia pausa al agente con la compra: «Después de comprar, el agente deja de contestarle».
 

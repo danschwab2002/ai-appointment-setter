@@ -12,6 +12,11 @@ Cada tag `vX.Y.Z` publica tres imágenes en GHCR con ese tag: `ghcr.io/danschwab
 
 Lo que ya está en `main` y todavía no tiene versión. El número se elige al publicar.
 
+### Arreglado (el Automation Expert, solo al instalar el profile)
+
+- **El resumen antes del sí trae las condiciones del envío** (cuántas veces sale y cuándo vence), armadas desde la definición del flujo. Un flujo nuevo no se guarda si la persona no las leyó; frena como mucho un turno.
+- **Menos rechazos de formato:** esquemas completos de campañas y flujos, y lo que llega casi bien (número como texto, texto donde va una lista, clave en otro nivel) se acomoda antes de mandarlo.
+
 ## [1.57.0] - sin publicar
 
 Una menor sobre la 1.56.0, con una migración. **Con el Automation Expert, una persona arma en una sola charla la bienvenida de un taller y el agente que lo atiende** (#591, #592 y #593). La forma de conversar cambia al instalar el profile. La etiqueta elegida y el envío de plantillas llegan apagados.
