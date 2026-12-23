@@ -218,8 +218,10 @@ contacto.
 En la RPC portable (migración `20261223200000`), una submission con el mismo
 teléfono y otro email deja de ser conflicto cuando ella y la intención viva tienen
 permiso de WhatsApp: la intención queda con el último email. Sigue siendo conflicto
-si el email ya es de otra intención viva, si cambia el teléfono, si la submission
-no trae permiso o si la intención ya estaba en `identity_conflict`.
+si el email ya es de otra intención viva, si cambia el teléfono o si la submission
+no trae permiso. Una submission con permiso limpia el `identity_conflict` que dejó
+un evento de Hotmart cuando la intención conserva el permiso de WhatsApp; el
+conflicto entre formularios apaga los dos permisos y no se limpia.
 
 Una correlación `resolved` de `PURCHASE_OUT_OF_SHOPPING_CART` conserva las marcas
 V1.1.0 para que el timer pueda reevaluarlas. Compra, `conflict`, `ambiguous`,

@@ -13,8 +13,10 @@
 --    formularios apaga los dos permisos, asi que sigue frenando.
 -- 3. Mismo telefono con otro mail en el formulario, con permiso en los dos:
 --    deja de ser conflicto y queda el ultimo mail. Sigue siendo conflicto si
---    el mail ya es de otra intencion viva, si cambia el telefono o si la
---    intencion ya estaba en conflicto.
+--    el mail ya es de otra intencion viva o si cambia el telefono. Un
+--    formulario con permiso limpia el conflicto que dejo un evento de Hotmart
+--    si la intencion conserva el permiso de WhatsApp. El conflicto entre
+--    formularios lo apaga, asi que no se limpia.
 -- 4. La repeticion del flujo nativo de carrito cuenta un recorrido terminado
 --    solo si su mensaje salio o pudo salir: aceptado, resultado desconocido o
 --    pedido en vuelo. Un recorrido en curso sigue frenando. Los demas
@@ -162,7 +164,17 @@ begin
     v_definition := pg_temp.replace_exactly(v_definition,
         $old$    if v_purchase_intent_id is null then
         insert into public.purchase_intents ($old$,
-        $new$    -- carts_left_without_message: mismo telefono y otro mail, con permiso en
+        $new$    -- carts_left_without_message: un formulario con permiso limpia el conflicto
+    -- que dejo un evento de Hotmart, si la intencion conserva el permiso.
+    if v_contact_authorized then
+        update public.purchase_intents
+        set current_classification = null
+        where id = v_purchase_intent_id
+          and current_classification = 'identity_conflict'
+          and whatsapp_contact_authorized;
+    end if;
+
+    -- carts_left_without_message: mismo telefono y otro mail, con permiso en
     -- los dos formularios, queda el ultimo mail.
     if v_email_intent_id is null
        and v_phone_intent_id is not null

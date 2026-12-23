@@ -493,6 +493,30 @@ const scenario = async (migrated) => {
     results[label] = short(await cartAndSend(who));
   }
 
+  // Revision: el conflicto que dejo un evento de Hotmart no queda pegado. Cada
+  // secuencia termina en un solo envio.
+  {
+    const who = person();
+    await form(who, 60);
+    await cartEvent(who, { email: who.other });
+    await form(who, 40);
+    results.conflicto_hotmart_mismo_mail = short(await cartAndSend(who));
+  }
+  {
+    const who = person();
+    await form(who, 60);
+    await cartEvent(who, { email: who.other });
+    await form(who, 40, { email: who.other });
+    results.conflicto_hotmart_otro_mail = short(await cartAndSend(who, { email: who.other }));
+  }
+  {
+    const who = person();
+    await form(who, 90);
+    await form(who, 60, { email: who.other });
+    await cartEvent(who);
+    await form(who, 40, { email: who.other });
+    results.carrito_mail_anterior_y_formulario = short(await cartAndSend(who, { email: who.other }));
+  }
   results.pedidos = one(await sql(
     'select count(*)::int as n from public.flow_engine_request_authorizations where flow_id = $1', [flowId]), 'pedidos').n;
   await db.close();
@@ -541,8 +565,11 @@ const EXPECTED = {
   pedido_en_vuelo: ['resolved:exact_email_and_phone | ya_disparado', 'resolved:exact_email_and_phone | ya_disparado'],
   resultado_desconocido: ['resolved:exact_email_and_phone | ya_disparado', 'resolved:exact_email_and_phone | ya_disparado'],
   rechazado_por_chatwoot: ['resolved:exact_email_and_phone | ya_disparado', SENT],
+  conflicto_hotmart_mismo_mail: ['resolved:exact_email_and_phone | no_entra:permiso', SENT],
+  conflicto_hotmart_otro_mail: ['conflict:email_phone_conflict | no_entra:permiso', SENT],
+  carrito_mail_anterior_y_formulario: ['conflict:email_phone_conflict | no_entra:permiso', SENT],
   // Cuantos pedidos de envio salieron en todo el recorrido: ninguno de mas.
-  pedidos: [6, 12],
+  pedidos: [6, 15],
 };
 
 const form = await shape();
