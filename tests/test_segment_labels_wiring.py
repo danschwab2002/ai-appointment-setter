@@ -65,7 +65,7 @@ def test_list_flows_has_no_segments_without_the_flag() -> None:
 
     body = _flows_body(_reader())
 
-    assert body["contract_version"] == "1.5.0"
+    assert body["contract_version"] == "1.6.0"
     assert "segments" not in body["data"] and "allowed_labels" not in body["data"]
 
 

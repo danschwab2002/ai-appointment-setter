@@ -259,6 +259,7 @@ from bridge.automation_expert_read import (
     decode_cursor,
     envelope as automation_expert_envelope,
     gap as automation_expert_gap,
+    instance_products as automation_expert_instance_products,
     flow_settings_from,
     parse_flow_key,
     parse_lead_ref,
@@ -13413,6 +13414,9 @@ def create_app(
                     if expert_manifest.client_ok is not None
                     else None
                 ),
+                # 1.6.0 (DAN-268): sin el ID de Hotmart, el agente preguntaba
+                # cinco veces si el producto era el mismo.
+                "products": automation_expert_instance_products(expert_manifest),
             }
             # 1.5.0 (E-316, segment-labels-v1): los segmentos de la instancia y
             # las etiquetas que puede poner etiquetar. Solo con
