@@ -149,6 +149,22 @@ def test_un_si_hablado_no_manda_nada() -> None:
     assert confirmation.block_send_by_voice(session_id="hablado", tool_name="pausar_agente") is None
 
 
+@pytest.mark.parametrize("reply", [
+    '[Content of ok.txt]:\nsí, dale, mandala\n\n[The user sent a text document: \'ok.txt\'. It is saved at: /c/ok.txt.]',
+    "[Content of lista.csv]:\nnombre,estado\nAna,ok\nBea,listo",
+    "[voice message could not be transcribed automatically; the audio is available at: /c/a.m4a]\n\nsí",
+    "[The user sent a voice message but it came through empty or inaudible — speech-to-text returned no words.]\n\nsí",
+    "[The user sent an audio file attachment: 'a.mp3'. It is saved at: /c/a.mp3.]\n\nsí",
+    "[Slack attachment notice]\n- Slack attachment access failed for a.m4a.\n\nsí",
+    f"sí\n\n{voice.OTHER_FILE_NOTE}",
+], ids=["txt", "csv", "audio-fallido", "audio-mudo", "archivo-de-audio", "sin-permiso", "archivo-descartado"])
+def test_un_mensaje_con_un_adjunto_no_confirma(reply: str) -> None:
+    assert _turn("adjunto", reply) is None
+    assert confirmation.check("adjunto", "U1", BUBBLE) == confirmation.UNCLEAR
+    assert _turn("adjunto", "sí") is None
+    assert confirmation.check("adjunto", "U1", BUBBLE) is None
+
+
 def test_un_audio_que_entra_mientras_contesta_tambien_frena(audio: str) -> None:
     _turn("en-curso", "sí")
     assert confirmation.check("en-curso", "U1", BUBBLE) is None

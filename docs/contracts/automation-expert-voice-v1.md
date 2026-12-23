@@ -31,6 +31,8 @@ Un sí dicho por audio **no vale** como sí:
   bloquea en un turno hablado. `pausar_agente` sí corre: frenar no le escribe a nadie.
 - Lo mismo si entra un audio (de cualquier charla) mientras el turno está en curso.
 - Publicar, aprobar y confirmar envíos sigue siendo solo de la página.
+- Para `submit_template_to_meta` tampoco vale un mensaje que traiga cualquier adjunto (archivo, imagen o audio
+  que no se pudo transcribir), aunque diga «sí»: el sí se manda solo, escrito.
 
 Se reconoce por la marca: un texto escrito que la traiga se trata como hablado.
 
@@ -40,7 +42,7 @@ Se reconoce por la marca: un texto escrito que la traiga se trata como hablado.
 `pre_gateway_dispatch` los saca y le dice al agente que no los puede leer.
 
 **Límite conocido:** un archivo mandado **mientras el agente está contestando** entra por la cola de Hermes, que no
-pasa por ese hook; en ese caso su contenido puede llegar al modelo.
+pasa por ese hook; en ese caso su contenido puede llegar al modelo (no confirma ningún envío).
 
 ## Lo que hay que hacer en cada instancia
 

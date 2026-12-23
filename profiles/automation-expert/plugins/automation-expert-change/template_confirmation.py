@@ -36,6 +36,10 @@ NOT_SHOWN = "confirmation_text_not_shown"
 UNCLEAR = "confirmation_unclear"
 WRONG_LINK = "confirmation_link_differs"
 PRODUCT_MARK = "[el producto que compró]"
+# Lo que Hermes le suma al texto cuando el mensaje trae un adjunto (y la nota de voice_notes). Con cualquiera de
+# estas, parte del mensaje no la escribió la persona, o trajo algo que no se pudo leer: no vale como sí.
+_ATTACHMENT_NOTES = ("[Content of ", "[The user sent ", "[User sent ", "[voice message could not be transcribed",
+                     "[Slack attachment notice]", "[Image attached", voice_notes.OTHER_FILE_NOTE)
 _MARK = re.compile(r"\[[a-z_]{1,40}\]")
 _LINK = re.compile(r"https?://[^\s<>|\"«»]+")
 
@@ -62,6 +66,7 @@ class _Turn:
     by_voice: bool = False
     # Audios transcriptos al empezar el turno: si sube, entró uno mientras el agente contestaba.
     heard: int = 0
+    attached: bool = False
 
 
 @dataclass
@@ -173,7 +178,8 @@ def remember_turn(**kwargs: object) -> dict[str, str] | None:
                                       "submit_template_to_meta. En lugar de ese mensaje, la persona leyó esto:\n\n"
                                       f"{shown}\n\nSi ahora dice que sí, llamá submit_template_to_meta."}
         _turns[session] = _Turn(shown=shown, reply=reply, sender=str(kwargs.get("sender_id") or ""),
-                                links=frozenset(links), by_voice=by_voice, heard=voice_notes.heard())
+                                links=frozenset(links), by_voice=by_voice, heard=voice_notes.heard(),
+                                attached=any(note in reply for note in _ATTACHMENT_NOTES))
         _turns.move_to_end(session)
         while len(_turns) > MAX_SESSIONS:
             _turns.popitem(last=False)
@@ -275,6 +281,6 @@ def check(session: object, sender: str, bubble: Mapping[str, object]) -> str | N
     if mistyped_link(session, bubble.get("botones")) is not None:
         return WRONG_LINK
     reply = _HARMLESS.sub("", _reply_words(turn.reply))
-    if spoken(session) or len(turn.reply) > MAX_REPLY or not _YES.search(_QUESTION.sub("", reply)) or _BUT.search(reply):
+    if spoken(session) or turn.attached or len(turn.reply) > MAX_REPLY or not _YES.search(_QUESTION.sub("", reply)) or _BUT.search(reply):
         return UNCLEAR
     return None
