@@ -580,6 +580,7 @@ class MessageSender(Protocol):
         recipient: FirstTouchRecipient | None = None,
         template_params: dict[str, object] | None = None,
         purchase_welcome: bool = False,
+        during_active_conversation: bool = False,
     ) -> FirstTouchResult: ...
 
     async def resolve_first_touch_recipient(
@@ -686,7 +687,8 @@ class ChatwootMessageSender:
 
         * ``active_conversation_guard_seconds``: si la persona escribio en
           alguna conversacion del inbox dentro de esa ventana, el primer toque
-          se frena con ``contact_active_conversation``.
+          se frena con ``contact_active_conversation``. La bienvenida de una
+          compra (``during_active_conversation``) no la mira (DAN-276).
         * ``reuse_open_conversation``: la plantilla sale en la conversacion
           abierta mas activa del contacto en vez de abrir otra; si alguna
           abierta la tiene el equipo, se frena con
@@ -817,6 +819,7 @@ class ChatwootMessageSender:
         recipient: FirstTouchRecipient | None = None,
         template_params: dict[str, object] | None = None,
         purchase_welcome: bool = False,
+        during_active_conversation: bool = False,
         before_send: Callable[[int], Awaitable[object]] | None = None,
     ) -> FirstTouchResult:
         """Send the first template; ``greeting_name`` fills ``{{1}}`` when given.
@@ -840,6 +843,11 @@ class ChatwootMessageSender:
         ``entra.permiso: compra``. Llega a ``send_first_message`` y marca el
         mensaje para que no cuente como toque de recuperacion (el cupon del
         link del agente). Apagado no cambia nada de lo que sale.
+
+        ``during_active_conversation`` (DAN-276): sale aunque la persona haya
+        escrito dentro de la ventana. Es la bienvenida que dispara una compra:
+        quien compra suele estar escribiendo en ese momento. El freno de la
+        conversacion que tiene el equipo sigue. Apagado, la ventana de siempre.
 
         ``before_send`` (E-316, segment-labels-v1): corre con la conversacion ya
         elegida o creada, justo antes de la plantilla. Es la etiqueta de un
@@ -969,7 +977,10 @@ class ChatwootMessageSender:
             existing: int | FirstTouchResult | None = None
             if not created_contact:
                 # Un contacto recien creado no tiene conversaciones: no se lee.
-                existing = await self._existing_conversation_for(contact_id)
+                existing = await self._existing_conversation_for(
+                    contact_id,
+                    during_active_conversation=during_active_conversation,
+                )
             if isinstance(existing, FirstTouchResult):
                 return existing
             if existing is not None:
@@ -1034,7 +1045,7 @@ class ChatwootMessageSender:
         )
 
     async def _existing_conversation_for(
-        self, contact_id: int
+        self, contact_id: int, *, during_active_conversation: bool = False
     ) -> int | FirstTouchResult | None:
         """G3 (E-177): frena, elige la conversacion abierta o deja crear otra.
 
@@ -1042,9 +1053,12 @@ class ChatwootMessageSender:
         abierta donde va la plantilla, o ``None`` para crear una nueva (lo de
         siempre). Con las dos apagadas no lee nada. Un error de Chatwoot sube
         y ``send_first_touch`` lo cierra como ``failed``, igual que la
-        busqueda del contacto.
+        busqueda del contacto. Con ``during_active_conversation`` no mira
+        la ventana.
         """
-        guard = self._active_conversation_guard_seconds
+        guard = (
+            0 if during_active_conversation else self._active_conversation_guard_seconds
+        )
         if guard == 0 and not self._reuse_open_conversation:
             return None
         now = int(self._clock())

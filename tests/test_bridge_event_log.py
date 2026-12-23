@@ -303,6 +303,8 @@ def test_every_reviewed_event_is_a_hotmart_line_present_in_the_code() -> None:
                 "handoff_notice_",
                 # E-628: el permiso de los avisos (bridge.permission_connectors)
                 "permission_",
+                # DAN-276: el motivo de un envio que freno el remitente
+                "followup_sender_",
             )
         ), name
         assert f'"{name} ' in sources, name

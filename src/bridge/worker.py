@@ -4005,6 +4005,14 @@ class DurableDispatcher:
                                         == NATIVE_PURCHASE_PERMISSION
                                     ):
                                         first_touch_kwargs["purchase_welcome"] = True
+                                        # DAN-276: la compra manda la bienvenida
+                                        # aunque la persona este escribiendo. Un
+                                        # envio a una audiencia de clientas entra
+                                        # con el mismo permiso y sigue frenado.
+                                        if not _is_audience_case(execution_context):
+                                            first_touch_kwargs[
+                                                "during_active_conversation"
+                                            ] = True
                                     # E-316: la etiqueta del segmento, con la
                                     # conversacion ya elegida y antes de la
                                     # plantilla.

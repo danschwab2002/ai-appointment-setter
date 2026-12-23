@@ -10,7 +10,10 @@ Estos tests lo prueban a nivel del despachador real, con el sender real y un
 ``ChatwootClient`` real sobre ``httpx.MockTransport``:
 
 * G3a: la persona escribio dentro de las 2 h -> ``contact_active_conversation``
-  y ningun POST de mensaje;
+  y ningun POST de mensaje, salvo la bienvenida de una compra (DAN-276): sale
+  igual, porque quien compra suele estar charlando con el agente. El carrito y
+  el envio a una audiencia de clientas (que entra con el mismo permiso
+  ``compra``) siguen frenados;
 * G3b: la conversacion abierta la tiene el equipo (asignada, con equipo o con
   ``automation_paused``: asi se ven la derivacion, la toma humana y la pausa
   por compra) -> ``contact_conversation_with_team``, sin POST;
@@ -33,6 +36,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -49,6 +53,7 @@ from test_durable_dispatcher_approved_template import (
     TEMPLATE,
 )
 from test_flow_engine_native_dispatch import (
+    _REACTIVATION,
     LABEL_MACRO_ID,
     WELCOME,
     _NativeAuthority,
@@ -63,6 +68,7 @@ from bridge.messaging import (
     FinalMetaEffectGate,
 )
 from bridge.product_label import ProductLabeler
+from bridge.supabase import ReevaluationDecision
 from bridge.worker import DurableDispatcher
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -81,6 +87,9 @@ SENT_AT = 1793157600
 LAST_INBOUND_6 = 1793155086
 MARIBEL_WINDOW = 7200
 PREFIX = f"/api/v1/accounts/{ACCOUNT_ID}"
+# Vanessa, conversacion 59, 2026-12-22: escribio 23:30:45, compro 23:34:41 y el
+# envio se intento 23:34:50.
+FOUR_MINUTES_LATER = LAST_INBOUND_6 + 245
 
 
 def _listing(change: Callable[[dict[str, Any]], object] | None = None) -> dict[str, Any]:
@@ -120,6 +129,14 @@ class _LiveContactChatwoot(_NativeChatwoot):
             payload = copy.deepcopy(MESSAGES_6)
             payload.pop("_fixture")
             return httpx.Response(200, json=payload)
+        if request.method == "POST" and path == f"{PREFIX}/conversations/6/messages":
+            body = json.loads(request.content)
+            self.requests.append(("POST", path, body))
+            return httpx.Response(200, json={
+                "id": 4700, "conversation_id": 6, "message_type": 1,
+                "private": body.get("private", False), "content": body["content"],
+                "content_attributes": body.get("content_attributes", {}),
+            })
         return super().handler(request)
 
     def message_posts(self) -> list[dict[str, Any]]:
@@ -200,9 +217,27 @@ def _assert_sent(authority: _NativeAuthority, chatwoot: _LiveContactChatwoot) ->
 # ------------------------------------------------------------- G3a, el freno
 
 
-@pytest.mark.parametrize("guard_on", [True, False], ids=["guarda prendida", "guarda apagada"])
-def test_the_native_welcome_stops_when_the_person_wrote_within_two_hours(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, guard_on: bool
+def _cart_authority() -> _NativeAuthority:
+    return _NativeAuthority(step=_step(
+        entry_permission="formulario",
+        template_name="att1_reactivacion_01",
+        template_variables=("nombre",),
+    ))
+
+
+def _customer_audience_authority() -> _NativeAuthority:
+    # Un envio a una audiencia de clientas: entra con ``permiso: compra`` y no
+    # lo dispara una compra (sin oferta, con el producto de su evento, E-661).
+    authority = _welcome_authority()
+    authority.context = replace(
+        authority.context, offer_code=None, audience_product_ref=ALLY.funnel_ref,
+    )
+    return authority
+
+
+@pytest.mark.parametrize("reuse_on", [True, False], ids=["reuso prendido", "reuso apagado"])
+def test_the_purchase_welcome_goes_out_four_minutes_after_the_person_wrote(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, reuse_on: bool
 ) -> None:
     authority = _welcome_authority()
     chatwoot = _LiveContactChatwoot(_listing())
@@ -210,16 +245,62 @@ def test_the_native_welcome_stops_when_the_person_wrote_within_two_hours(
     with caplog.at_level("INFO", logger="bridge"):
         _run(_dispatcher(
             authority, chatwoot, tmp_path,
-            guard=MARIBEL_WINDOW if guard_on else 0, reuse=False,
+            guard=MARIBEL_WINDOW, reuse=reuse_on, now=FOUR_MINUTES_LATER,
+        ))
+
+    [message] = _assert_sent(authority, chatwoot)
+    assert message["content_attributes"]["flow_engine_purchase_welcome"] is True
+    assert "first_touch_blocked" not in caplog.text
+    # Con el reuso (Vanessa y Maribel) sale en la charla abierta, no en otra.
+    assert len(chatwoot.posts(f"{PREFIX}/conversations")) == (0 if reuse_on else 1)
+    in_the_open_one = [m for m in chatwoot.posts(f"{PREFIX}/conversations/6/messages") if "template_params" in m]
+    assert len(in_the_open_one) == (1 if reuse_on else 0)
+
+
+@pytest.mark.parametrize("guard_on", [True, False], ids=["guarda prendida", "guarda apagada"])
+@pytest.mark.parametrize(
+    "authority_for", [_cart_authority, _customer_audience_authority],
+    ids=["carrito", "audiencia de clientas"],
+)
+def test_any_other_native_send_stops_when_the_person_wrote_within_two_hours(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    authority_for: Callable[[], _NativeAuthority], guard_on: bool,
+) -> None:
+    authority = authority_for()
+    chatwoot = _LiveContactChatwoot(_listing())
+    chatwoot.catalog.append(copy.deepcopy(_REACTIVATION))
+
+    with caplog.at_level("INFO", logger="bridge"):
+        _run(_dispatcher(
+            authority, chatwoot, tmp_path,
+            guard=MARIBEL_WINDOW if guard_on else 0, reuse=True, now=FOUR_MINUTES_LATER,
         ))
 
     if guard_on:
         _assert_blocked(authority, chatwoot)
-        assert f"reason={FIRST_TOUCH_CONTACT_ACTIVE_CONVERSATION}" in caplog.text
+        assert f"followup_sender_blocked reason={FIRST_TOUCH_CONTACT_ACTIVE_CONVERSATION}" in caplog.text
         assert ("GET", f"{PREFIX}/conversations/6/messages", None) in chatwoot.requests
     else:
-        # Sin la guarda, la misma persona recibe la bienvenida en otra conversacion.
-        _assert_sent(authority, chatwoot)
+        assert len([m for m in chatwoot.message_posts() if "template_params" in m]) == 1
+        assert authority.acceptances
+
+
+def test_the_purchase_welcome_still_stops_for_a_person_who_opted_out(tmp_path: Path) -> None:
+    # La baja la corta la base antes del envio (aca, su reevaluacion; la admision
+    # de la compra, en validate_flow_engine_native.mjs). El remitente no llega.
+    class _OptedOut(_NativeAuthority):
+        async def reevaluate_followup_action(self, **_: object) -> ReevaluationDecision:
+            return ReevaluationDecision(self.action.action_id, "cancel", "contact_opted_out", 1, 1)
+
+    authority = _OptedOut(step=_step(entry_permission="compra"))
+    chatwoot = _LiveContactChatwoot(_listing())
+
+    _run(_dispatcher(
+        authority, chatwoot, tmp_path, guard=MARIBEL_WINDOW, reuse=True, now=FOUR_MINUTES_LATER,
+    ))
+
+    assert chatwoot.message_posts() == []
+    assert authority.acceptances == [] and "request_started" not in authority.engine_calls
 
 
 # ------------------------------------------------ G3b, la tiene el equipo
