@@ -157,6 +157,58 @@ def normalize_phone(raw: str | None) -> str | None:
     return digits if _INTERNATIONAL_PHONE_DIGITS.fullmatch(digits) else None
 
 
+# DAN-287: Hotmart a veces repite el codigo de pais (1 + 1XXXXXXXXXX). Cada
+# patron exige un largo que ese pais no tiene, asi que un numero valido no
+# entra: el largo sobra aunque los digitos se parezcan.
+_REPEATED_COUNTRY_CODE = tuple(
+    re.compile(pattern)
+    for pattern in (
+        r"(1)1([2-9][0-9]{9})",
+        r"(52)52(1?[0-9]{10})",
+        r"(54)54(9?[0-9]{10})",
+        r"(57|58)\1([0-9]{10})",
+        r"(34|51|56)\1([0-9]{9})",
+        r"(593|595)\1([0-9]{9})",
+        r"(502|503|504|505|506|507|591|598)\1([0-9]{8})",
+    )
+)
+_BUYER_PHONE_KEYS = ("phone", "checkout_phone")
+
+
+def _without_repeated_country_code(raw: object) -> str | None:
+    """Los digitos sin el codigo repetido, o ``None`` si no hay nada que sacar."""
+    digits = normalize_phone(raw) if isinstance(raw, str) else None
+    if digits is None:
+        return None
+    for pattern in _REPEATED_COUNTRY_CODE:
+        match = pattern.fullmatch(digits)
+        if match is not None:
+            return match[1] + match[2]
+    return None
+
+
+def fix_repeated_country_code(payload: Any) -> Any:
+    """Corrige el telefono del comprador antes de guardar y procesar el evento.
+
+    Se hace en la entrada porque la base vuelve a leer el telefono del payload
+    guardado en muchos lugares. El valor que mando Hotmart queda en
+    ``<campo>_original``. Sin nada que corregir devuelve el mismo objeto.
+    """
+    data = payload.get("data") if isinstance(payload, dict) else None
+    buyer = data.get("buyer") if isinstance(data, dict) else None
+    if not isinstance(buyer, dict):
+        return payload
+    fixed: dict[str, str] = {}
+    for key in _BUYER_PHONE_KEYS:
+        value = _without_repeated_country_code(buyer.get(key))
+        if value is not None:
+            fixed[key] = value
+            fixed[f"{key}_original"] = buyer[key]
+    if not fixed:
+        return payload
+    return {**payload, "data": {**data, "buyer": {**buyer, **fixed}}}
+
+
 def _str(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
