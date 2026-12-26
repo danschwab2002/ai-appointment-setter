@@ -201,7 +201,9 @@ function correrRelojes() {
 """
 
 
-def run(tmp_path: Path, *, form=FORM, fallback: str | None = FALLBACK, **escenario: object) -> dict:
+def run(
+    tmp_path: Path, *, form=FORM, fallback: str | None = FALLBACK, zone: str = "UTC", **escenario: object
+) -> dict:
     values = {
         "pagina": PAGE,
         "nombre": "Ana Prueba",
@@ -221,6 +223,7 @@ def run(tmp_path: Path, *, form=FORM, fallback: str | None = FALLBACK, **escenar
         text=True,
         timeout=30,
         check=False,
+        env={"TZ": zone},
     )
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)

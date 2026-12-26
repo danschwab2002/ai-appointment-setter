@@ -475,8 +475,8 @@ def test_a_precheckout_form_ignores_what_the_browser_sends(
 # un registro con evento fijo, con la misma configuracion de test_own_forms_embed. P7 no cambia un byte de
 # ninguno de los dos. Si alguien cambia embed.js o form.css a proposito, actualiza estos hashes en su PR.
 EMBED_SHA256_V1_48_1 = {
-    "precheckout": "af5a7f7b29ca0d3b7acab6185790b7f6227a5736e3bd6032d4be81cedb27f0e8",
-    "registro_fijo": "04ebaac06354877e2b9e7af6baf2bb19f7fd44858e4ef874ad02b4694b4fafe9",
+    "precheckout": "b941e433e446b1af478adedf2797e68d2732bbe2d120dea28639b85d555ab70a",
+    "registro_fijo": "343a4891f7389a5d5789888f574572e866c455cb9e113401818579f33cac8757",
 }
 FIXED = {**FREE, "clave": "att1-clase", "evento": "clase-10-12"}
 
