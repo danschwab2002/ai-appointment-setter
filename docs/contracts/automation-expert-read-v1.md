@@ -848,6 +848,14 @@ Escrito al construir DAN-268 (2026-12-22), antes del merge: el bridge contesta `
 - `list_flows` (y `list_flows(flow_key)`) suma a `data` `products`: cada producto de la instancia con `product_ref` (el `producto` de un ítem de una propuesta), `name`, `hotmart_product_id` (texto) y `principal`. El principal va primero. Sale del manifiesto (`[hotmart]` y `[[productos]]`), no de la base.
 - Pruebas: `tests/test_automation_expert_products.py`.
 
+**De dónde sale el permiso de WhatsApp de cada producto (DAN-332, aditivo dentro de la 1.6.0).** Con `PERMISSION_NOTICE_CONNECTOR_ENABLED`, cada producto suma `whatsapp_permission_without_form`; sin el flag la clave no sale y la respuesta es la de antes.
+
+- **Por qué.** El 28/12 una persona del equipo pidió el carrito de un producto sin formulario. El permiso ya salía del aviso del checkout ([permission-registry-v1](permission-registry-v1.md) §8), pero ninguna lectura lo mostraba: el agente dijo que era imposible y mandó a pedir un formulario.
+- `null`: ningún aviso vigente; el carrito y el pago rechazado le llegan solo a quien dejó un formulario con permiso.
+- Con aviso: `events` (`carrito`, `pago_fallido`), `offers_with_permission` y `offers_without_permission` (las del manifiesto), `every_offer` (un aviso cubre todo el producto) y `notices`: `where` (`checkout` | `landing`), `offers` (`null` = todas), `since`, `until`, `payment_failure_requires_src` y `text`.
+- Sale del manifiesto y no de la base: dice qué avisos están vigentes, no si una persona tiene permiso ni si la carga en la base salió (eso, en `/ready`: `permission_notices`).
+- Pruebas: `tests/test_automation_expert_checkout_permission.py`.
+
 ## Lo que se confirma al implementar
 
 - Falta confirmar que PostgREST 14.15 corra las funciones `STABLE` en una transacción de solo lectura, por GET y por POST. No se probó. La prueba 2 cubre la función, pero no lo que hace PostgREST.

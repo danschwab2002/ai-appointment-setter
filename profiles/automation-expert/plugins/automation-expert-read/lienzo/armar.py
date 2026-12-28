@@ -52,7 +52,7 @@ EVENTOS = {
     "compra": ("Compró", "Hotmart · PURCHASE_APPROVED"),
     "intencion": ("Llenó el formulario", "Landing · intención con consentimiento"),
 }
-PERMISOS = {"formulario": "consintió en el formulario", "conversacion": "ya conversó con el agente", "compra": "compró"}
+PERMISOS = {"formulario": "dio permiso de WhatsApp", "conversacion": "ya conversó con el agente", "compra": "compró"}
 SALIDAS = {"compra": "compra", "contesta": "contesta", "ficha_vencida": "vence la ficha"}
 # Lo que corta siempre desde el código, sin escribirse en la definición (contrato :152-182).
 CORTES_DEL_CODIGO = [

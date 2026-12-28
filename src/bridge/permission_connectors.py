@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 import logging
+import os
 from typing import Any, Mapping, Protocol
 
 from bridge.hotmart import EVENT_CART_ABANDONMENT, EVENT_PURCHASE_CANCELED
@@ -65,6 +66,11 @@ SKIP_WITHOUT_OFFER = "sin_oferta"
 SKIP_EVENT_TYPE = "evento_sin_permiso"
 SKIP_WITHOUT_NOTICE = "sin_aviso"
 SKIP_SRC = "src_distinto"
+
+
+def notice_connector_enabled() -> bool:
+    """El mismo flag, leido igual, que ``Settings.permission_notice_connector_enabled``."""
+    return os.getenv(PERMISSION_NOTICE_CONNECTOR_ENV, "false").strip().lower() == "true"
 
 
 def notice_text_sha256(text: str) -> str:

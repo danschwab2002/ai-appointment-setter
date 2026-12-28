@@ -96,7 +96,7 @@ Con un permiso registrado, la fila de `flow_engine_native_runs` lleva `audience_
 
 ## 7. Lo que espera a otros encargos
 
-- **M3:** la skill del Automation Expert y la línea de la página de aprobación («le llega a quien dio permiso para WhatsApp: formulario, aviso en el checkout de <oferta> desde <fecha>»).
+- **M3:** la lectura y las guías del Automation Expert están escritas (DAN-332, [automation-expert-read-v1](automation-expert-read-v1.md), `whatsapp_permission_without_form`). Falta la línea de la página de aprobación («le llega a quien dio permiso para WhatsApp: formulario, aviso en el checkout de <oferta> desde <fecha>»).
 - **M4:** el PR de cada instancia que declara su aviso (`[[permisos.avisos]]`, con la medición de la página publicada).
 - **Destino (D1-D5 de E-624):** el formulario como conector más, el relleno del histórico, las audiencias que leen solo el registro, `permiso: registrado` y el monitor diario del aviso.
 

@@ -15,6 +15,15 @@ Cargala cuando no sabés si un aviso de Hotmart existe, cómo llega o qué dispa
 - `ficha_impresa` (Hotmart `PURCHASE_BILLET_PRINTED`) y `ficha_vencida` (Hotmart `PURCHASE_EXPIRED`): la ficha de pago (OXXO y parecidos), se guarda para su seguimiento. `ficha_impresa` dispara la ficha del sistema nuevo si la cuenta la tiene prendida (guía `crear-un-flujo`); ahí `ficha_vencida` corta el recorrido cuando pasa el día en que vence la ficha.
 - `intencion` (el formulario de GHL o de la landing): el primer contacto.
 
+**De dónde sale el permiso de WhatsApp del carrito y del pago rechazado.** De cualquiera de dos lugares, y con uno alcanza: el formulario, o un aviso en la página de pago de Hotmart (o en la landing) que dice que le van a escribir por WhatsApp. Con el aviso **no hace falta formulario**: el permiso queda guardado solo cuando Hotmart avisa del carrito o del rechazo. Antes de contestar, mirá `whatsapp_permission_without_form` del producto en `products` de `list_flows`:
+
+- **Trae datos:** las ofertas de `offers_with_permission` ya tienen el permiso. Decilo así («no hace falta formulario: el aviso está en la página de pago») y seguí con el flujo; no pidas un formulario, un webhook ni un cambio en la landing. En la definición va igual `entra: {permiso: formulario}`. A quien no dejó su teléfono en el pago no se le puede escribir. Con `payment_failure_requires_src`, un pago rechazado cuenta solo si el link de pago llevaba ese `src`.
+- **Una oferta está en `offers_without_permission`**, o no está en ninguna lista (y `every_offer` no es `true`): esa no tiene aviso. Avisalo antes de armar: a quien abandone por ese link le llega solo si dejó un formulario.
+- **Viene en `null`:** ese producto no tiene aviso registrado, y le llega solo a quien dejó un formulario con permiso. Decilo. Si la persona cuenta que la aclaración ya está en la página de pago o en la landing, no digas que es imposible ni que hace falta un formulario: falta que el equipo técnico la revise y la registre en la instancia, con el texto exacto y el link.
+- **El campo no viene:** en esta cuenta no ves avisos, así que contá solo con el formulario. Si la persona dice que la aclaración ya está en la página, no lo niegues: que lo confirme el equipo técnico.
+
+El aviso no cubre la ficha de pago ni el primer contacto, que siguen con el formulario. La compra tiene su propio permiso (`compra`). Tener permiso no es estar prendido: un flujo en el grupo de prueba no le escribe a nadie de afuera, aunque haya dado permiso; decí las dos cosas por separado.
+
 **Cómo llega.** Hotmart manda un webhook por evento a `POST /webhooks/hotmart` del bridge, en la versión 2.0.0 del formato (`src/bridge/hotmart.py`, `EVENT_VERSION`). El bridge lo guarda en la base y el worker lo procesa después.
 
 **Los eventos que importan** (`src/bridge/hotmart.py`):
