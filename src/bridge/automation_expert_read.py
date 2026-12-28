@@ -30,6 +30,9 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from .meta_error import meta_error_code_of
+from .permission_connectors import (
+    CONNECTOR_HOTMART_CHECKOUT, USE_RECOVERY, notice_connector_enabled,
+)
 
 CONTRACT = "automation-expert-read-v1"
 # 1.3.0 (E-208, M16 P5 y P8): la ficha del legado, quien ejecuta cada flujo de
@@ -37,6 +40,7 @@ CONTRACT = "automation-expert-read-v1"
 # 1.5.0 (E-316, segment-labels-v1): con FLOW_ENGINE_SEGMENT_LABELS_ENABLED, los
 # segmentos de la instancia y las etiquetas que acepta etiquetar.
 # 1.6.0 (DAN-268): ``products``, con el ID de Hotmart de cada producto.
+# DAN-332, aditivo dentro de 1.6.0: ``whatsapp_permission_without_form`` en cada producto.
 CONTRACT_VERSION = "1.6.0"
 # Las claves del legado que la lectura proyecta desde read_automation_expert_flows_v1.
 # Un flujo nativo nunca usa una (D1 del mapa M16): la lectura de los nativos las
@@ -136,7 +140,7 @@ EXPLANATIONS = {
     "business_window_closed": "Le tocaba salir fuera del horario del flujo y esperó a la próxima apertura.",
     "superseded_by_provider_event": "Llegó un evento de Hotmart de un flujo que le gana, y este paso se canceló.",
     "pilot_runtime_not_armed": "El flujo no estaba prendido cuando llegó el evento.",
-    "pilot_audience_intent_unresolved": "No se encontró un formulario con permiso de WhatsApp de esta persona para este evento.",
+    "pilot_audience_intent_unresolved": "No se encontró un permiso de WhatsApp de esta persona para este evento: ni un formulario ni un aviso que cubra esa oferta.",
     # E-536 (identity-link-decider-v1): el correlador que decide solo ató el
     # carrito en conflicto (otro mail o telefono que el del formulario) y lo
     # volvió a encolar.
@@ -2211,18 +2215,56 @@ def apply_executors(
     return out, _dedupe(gaps)
 
 
+def _permission_without_form(
+    manifest: Any, product_ref: str, offers: Sequence[Any], now: datetime,
+) -> dict[str, object]:
+    """Los avisos vigentes que dan el permiso de WhatsApp sin formulario (DAN-332).
+
+    Solo los que el conector usa de verdad (``choose_notice``): vigentes ahora y con el uso de
+    recuperacion. El valor es ``None`` si no hay ninguno. Sin PERMISSION_NOTICE_CONNECTOR_ENABLED
+    la clave no sale: la respuesta es la de antes.
+    """
+    if not notice_connector_enabled():
+        return {}
+    notices = [
+        notice for notice in manifest.permission_notices
+        if notice.product_ref == product_ref and notice.valid_at(now) and USE_RECOVERY in notice.uses
+    ]
+    if not notices:
+        return {"whatsapp_permission_without_form": None}
+    declared = [offer.code for offer in offers]
+    covered = [code for code in declared if any(notice.covers(product_ref, code) for notice in notices)]
+    return {"whatsapp_permission_without_form": {
+        "events": ["carrito", "pago_fallido"],
+        "every_offer": any(not notice.offer_refs for notice in notices),
+        "offers_with_permission": covered,
+        "offers_without_permission": [code for code in declared if code not in covered],
+        "notices": [{
+            "where": "checkout" if notice.connector == CONNECTOR_HOTMART_CHECKOUT else "landing",
+            "offers": list(notice.offer_refs) or None,
+            "since": notice.valid_from.isoformat(),
+            "until": notice.valid_until.isoformat() if notice.valid_until else None,
+            "payment_failure_requires_src": notice.requires_src,
+            "text": notice.text,
+        } for notice in notices],
+    }}
+
+
 def instance_products(manifest: Any) -> list[dict[str, object]]:
     """Los productos de la instancia, para que el agente reconozca el ID de Hotmart que le dan (1.6.0).
 
     ``product_ref`` es el ``producto`` de un item de una propuesta. El principal va primero.
     """
+    now = datetime.now(timezone.utc)
     products: list[dict[str, object]] = [{
         "product_ref": manifest.funnel_ref, "name": manifest.product_name,
         "hotmart_product_id": str(manifest.hotmart_product_id), "principal": True,
+        **_permission_without_form(manifest, manifest.funnel_ref, manifest.offers, now),
     }]
     products += [{
         "product_ref": product.commerce.funnel_ref, "name": product.commerce.product_name,
         "hotmart_product_id": str(product.commerce.hotmart_product_id), "principal": False,
+        **_permission_without_form(manifest, product.commerce.funnel_ref, product.commerce.offers, now),
     } for product in manifest.products if product.commerce is not None]
     return products
 
