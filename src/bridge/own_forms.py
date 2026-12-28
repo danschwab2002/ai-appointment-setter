@@ -106,6 +106,204 @@ COUNTRY_NAMES: Mapping[str, str] = MappingProxyType(
         "PY": "Paraguay", "HN": "Honduras", "SV": "El Salvador", "NI": "Nicaragua",
         "PR": "Puerto Rico", "CA": "Canadá", "BR": "Brasil", "CU": "Cuba",
         "IT": "Italia", "FR": "Francia", "DE": "Alemania", "GB": "Reino Unido",
+        "CH": "Suiza",
+    }
+)
+
+# Las zonas horarias (IANA, zone.tab, mas los nombres viejos que aun mandan los navegadores) de cada
+# pais que el selector puede ofrecer: con la del dispositivo se propone el pais.
+COUNTRY_TIME_ZONES: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "MX": (
+            "America/Mexico_City",
+            "America/Cancun",
+            "America/Merida",
+            "America/Monterrey",
+            "America/Matamoros",
+            "America/Chihuahua",
+            "America/Ciudad_Juarez",
+            "America/Ojinaga",
+            "America/Mazatlan",
+            "America/Bahia_Banderas",
+            "America/Hermosillo",
+            "America/Tijuana",
+        ),
+        "US": (
+            "America/New_York",
+            "America/Detroit",
+            "America/Kentucky/Louisville",
+            "America/Kentucky/Monticello",
+            "America/Indiana/Indianapolis",
+            "America/Indiana/Vincennes",
+            "America/Indiana/Winamac",
+            "America/Indiana/Marengo",
+            "America/Indiana/Petersburg",
+            "America/Indiana/Vevay",
+            "America/Chicago",
+            "America/Indiana/Tell_City",
+            "America/Indiana/Knox",
+            "America/Menominee",
+            "America/North_Dakota/Center",
+            "America/North_Dakota/New_Salem",
+            "America/North_Dakota/Beulah",
+            "America/Denver",
+            "America/Boise",
+            "America/Phoenix",
+            "America/Los_Angeles",
+            "America/Anchorage",
+            "America/Juneau",
+            "America/Sitka",
+            "America/Metlakatla",
+            "America/Yakutat",
+            "America/Nome",
+            "America/Adak",
+            "Pacific/Honolulu",
+            "America/Indianapolis",
+            "America/Louisville",
+            "US/Eastern",
+            "US/Central",
+            "US/Mountain",
+            "US/Pacific",
+        ),
+        "CO": (
+            "America/Bogota",
+        ),
+        "AR": (
+            "America/Argentina/Buenos_Aires",
+            "America/Argentina/Cordoba",
+            "America/Argentina/Salta",
+            "America/Argentina/Jujuy",
+            "America/Argentina/Tucuman",
+            "America/Argentina/Catamarca",
+            "America/Argentina/La_Rioja",
+            "America/Argentina/San_Juan",
+            "America/Argentina/Mendoza",
+            "America/Argentina/San_Luis",
+            "America/Argentina/Rio_Gallegos",
+            "America/Argentina/Ushuaia",
+            "America/Buenos_Aires",
+            "America/Cordoba",
+            "America/Mendoza",
+            "America/Rosario",
+            "America/Catamarca",
+            "America/Jujuy",
+        ),
+        "PE": (
+            "America/Lima",
+        ),
+        "CL": (
+            "America/Santiago",
+            "America/Coyhaique",
+            "America/Punta_Arenas",
+            "Pacific/Easter",
+        ),
+        "EC": (
+            "America/Guayaquil",
+            "Pacific/Galapagos",
+        ),
+        "VE": (
+            "America/Caracas",
+        ),
+        "GT": (
+            "America/Guatemala",
+        ),
+        "ES": (
+            "Europe/Madrid",
+            "Africa/Ceuta",
+            "Atlantic/Canary",
+        ),
+        "DO": (
+            "America/Santo_Domingo",
+        ),
+        "CR": (
+            "America/Costa_Rica",
+        ),
+        "PA": (
+            "America/Panama",
+        ),
+        "UY": (
+            "America/Montevideo",
+        ),
+        "BO": (
+            "America/La_Paz",
+        ),
+        "PY": (
+            "America/Asuncion",
+        ),
+        "HN": (
+            "America/Tegucigalpa",
+        ),
+        "SV": (
+            "America/El_Salvador",
+        ),
+        "NI": (
+            "America/Managua",
+        ),
+        "PR": (
+            "America/Puerto_Rico",
+        ),
+        "CA": (
+            "America/St_Johns",
+            "America/Halifax",
+            "America/Glace_Bay",
+            "America/Moncton",
+            "America/Goose_Bay",
+            "America/Blanc-Sablon",
+            "America/Toronto",
+            "America/Iqaluit",
+            "America/Atikokan",
+            "America/Winnipeg",
+            "America/Resolute",
+            "America/Rankin_Inlet",
+            "America/Regina",
+            "America/Swift_Current",
+            "America/Edmonton",
+            "America/Cambridge_Bay",
+            "America/Inuvik",
+            "America/Vancouver",
+            "America/Creston",
+            "America/Dawson_Creek",
+            "America/Fort_Nelson",
+            "America/Whitehorse",
+            "America/Dawson",
+        ),
+        "BR": (
+            "America/Noronha",
+            "America/Belem",
+            "America/Fortaleza",
+            "America/Recife",
+            "America/Araguaina",
+            "America/Maceio",
+            "America/Bahia",
+            "America/Sao_Paulo",
+            "America/Campo_Grande",
+            "America/Cuiaba",
+            "America/Santarem",
+            "America/Porto_Velho",
+            "America/Boa_Vista",
+            "America/Manaus",
+            "America/Eirunepe",
+            "America/Rio_Branco",
+        ),
+        "CU": (
+            "America/Havana",
+        ),
+        "IT": (
+            "Europe/Rome",
+        ),
+        "FR": (
+            "Europe/Paris",
+        ),
+        "DE": (
+            "Europe/Berlin",
+            "Europe/Busingen",
+        ),
+        "GB": (
+            "Europe/London",
+        ),
+        "CH": (
+            "Europe/Zurich",
+        ),
     }
 )
 
@@ -706,6 +904,11 @@ def render_embed_js(
         ],
         "pais_por_defecto": form.default_country,  # type: ignore[attr-defined]
         "paises": country_options(effective_countries(form)),
+        "zonas": {
+            zone: iso
+            for iso in effective_countries(form)
+            for zone in COUNTRY_TIME_ZONES.get(iso, ())
+        },
         "etiquetas": {
             "nombre": "Nombre completo",
             "email": "Correo electrónico",

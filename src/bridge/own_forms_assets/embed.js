@@ -144,10 +144,29 @@
     return '';
   }
 
-  // Arma el teléfono en formato +<prefijo><número>. Si lo escrito ya trae el
-  // prefijo del país y es largo (más de 10 dígitos), se usa tal cual.
+  // El país que se propone en el selector: el de la zona horaria del dispositivo, si
+  // está en la lista; si no, el que declara el formulario.
+  function paisInicial() {
+    var zonas = CONFIG.zonas || {};
+    var zona = '';
+    try {
+      zona = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    } catch (e) { /* un navegador sin Intl usa el declarado */ }
+    var iso = Object.prototype.hasOwnProperty.call(zonas, zona) ? zonas[zona] : '';
+    var esta = paises.some(function (p) { return p && p.prefijo && p.iso === iso; });
+    return esta ? iso : CONFIG.pais_por_defecto;
+  }
+
+  // Arma el teléfono en formato +<prefijo><número>. Con «+» o «00» adelante, la
+  // persona ya escribió el código de su país y manda ese, no el del selector. Si no,
+  // y lo escrito trae el prefijo del país y es largo (más de 10 dígitos), se usa tal cual.
   function normalizarTelefono(crudo, prefijo) {
-    var digitos = String(crudo || '').replace(/\D/g, '');
+    // Se ignora lo que venga antes del «+»: paréntesis, espacios o las marcas
+    // invisibles que trae un número pegado desde los contactos.
+    var texto = String(crudo || '').replace(/^[^\d+]+/, '');
+    var digitos = texto.replace(/\D/g, '');
+    if (texto.charAt(0) === '+') return '+' + digitos;
+    if (digitos.indexOf('00') === 0) return '+' + digitos.slice(2);
     if (digitos.charAt(0) === '0') digitos = digitos.slice(1);
     if (!prefijo) return '+' + digitos;
     if (digitos.indexOf(prefijo) === 0 && digitos.length > 10) return '+' + digitos;
@@ -208,13 +227,14 @@
       select.setAttribute('aria-label', 'País');
       select.setAttribute('autocomplete', 'tel-country-code');
       var elegido = false;
+      var inicial = paisInicial();
       paises.forEach(function (pais) {
         if (!pais || !pais.prefijo) return;
         var opcion = document.createElement('option');
         opcion.value = String(pais.iso || '');
         opcion.setAttribute('data-prefijo', String(pais.prefijo).replace(/\D/g, ''));
         opcion.textContent = String(pais.nombre || pais.iso || '') + ' (+' + String(pais.prefijo).replace(/\D/g, '') + ')';
-        if (!elegido && pais.iso === CONFIG.pais_por_defecto) {
+        if (!elegido && pais.iso === inicial) {
           opcion.selected = true;
           elegido = true;
         }
@@ -330,7 +350,9 @@
       }
       var prefijo = prefijoElegido();
       var completo = telefono.replace(/^\+/, '');
-      var nacional = (prefijo && completo.indexOf(prefijo) === 0) ? completo.slice(prefijo.length) : completo;
+      // Un número escrito con otro código no lleva el prefijo del selector.
+      if (prefijo && completo.indexOf(prefijo) !== 0) prefijo = '';
+      var nacional = completo.slice(prefijo.length);
       url.searchParams.set('name', datos.nombre);
       url.searchParams.set('email', datos.email);
       url.searchParams.set('phone', telefono);
