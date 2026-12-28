@@ -8,9 +8,13 @@ Cada versión dice qué cambia y **qué tiene que hacer quien actualiza una inst
 
 Cada tag `vX.Y.Z` publica tres imágenes en GHCR con ese tag: `ghcr.io/danschwab2002/setter-bridge`, `setter-slack-connector` y `setter-daily-feedback`. La release de GitHub lleva el digest de cada una. Cómo se pasa un servicio a la imagen y cómo se vuelve atrás: [docs/operations/release-por-imagen-v1.md](docs/operations/release-por-imagen-v1.md).
 
-## [1.57.2] - sin publicar
+## [1.57.2] - 2026-12-28
 
-Solo el profile del Automation Expert: ni bridge, ni migración, ni variables.
+El profile del Automation Expert y, en el bridge, el país del teléfono del formulario propio. Sin migraciones ni variables.
+
+### Arreglado (formulario propio, con la imagen nueva)
+
+- **No se rechazan teléfonos de otro país (DAN-288).** El selector propone el país de la zona horaria del dispositivo si está en `paises`, y un número escrito con «+» o «00» conserva su código. Límite: un número nacional escrito desde un dispositivo de otro país puede quedar con el código del dispositivo. Suiza se puede ofrecer en `paises`.
 
 ### Arreglado (el Automation Expert, solo al instalar el profile)
 
