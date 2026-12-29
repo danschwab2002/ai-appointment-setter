@@ -83,7 +83,7 @@ from .flow_policy import STEPS_BY_LEGACY_KIND
 from .flow_schedule import DEFAULT_ZONE, LAST_MINUTE, Franja, franja_of, is_open, next_open
 
 __all__ = [
-    "ENGINE_CAPABILITIES_NATIVE", "ENGINE_CAPABILITIES_NATIVE_AUDIENCE", "ENGINE_CAPABILITIES_NATIVE_KEYWORD", "NATIVE_KEYWORD_TRIGGER", "NATIVE_KEYWORD_VARIABLES", "NATIVE_AUDIENCE_FORMS", "NATIVE_AUDIENCE_VARIABLES", "NATIVE_AUDIENCE_PERMISSIONS", "NATIVE_AUDIENCE_TRIGGER", "ENGINE_CAPABILITIES_NATIVE_MULTITOUCH", "ENGINE_CAPABILITIES_NATIVE_PAYMENT_FAILURE", "ENGINE_CAPABILITIES_NATIVE_CART_MULTITOUCH", "NATIVE_COUPON_FIRST_VARIABLES", "NATIVE_COUPON_NEXT_VARIABLES", "NATIVE_MAX_PERSONAL_COUPONS", "NATIVE_PERSONAL_COUPON_BUTTON", "NATIVE_PERSONAL_COUPON_TRIGGERS", "NATIVE_MULTITOUCH_TRIGGERS", "NATIVE_TOUCH_STEP_PREFIX", "ENGINE_CAPABILITIES_NATIVE_SILENCE", "ENGINE_CAPABILITIES_NATIVE_REGISTRATION", "ENGINE_CAPABILITIES_NATIVE_REGISTRATION_REMINDER", "REGISTRATION_TRIGGER", "is_registration_reminder", "is_registration_trigger", "ENGINE_CAPABILITIES_V1", "LEGACY_REASON_PARAMETERS", "NATIVE_CAPABILITIES_BY_TRIGGER", "ENGINE_CAPABILITIES_NATIVE_PAYMENT_SLIP", "NATIVE_PAYMENT_SLIP_DUE_ANCHORS", "NATIVE_PAYMENT_SLIP_TRIGGER", "NATIVE_PAYMENT_SLIP_VARIABLES", "NATIVE_SILENCE_TRIGGER", "LEGACY_REASON_TO_MOTIVO", "PREVIEW_CAPABILITIES", "PROPOSED_TO_CONTRACT_OWNER",
+    "ENGINE_CAPABILITIES_NATIVE", "ENGINE_CAPABILITIES_NATIVE_AUDIENCE", "ENGINE_CAPABILITIES_NATIVE_KEYWORD", "NATIVE_KEYWORD_TRIGGER", "NATIVE_KEYWORD_VARIABLES", "NATIVE_AUDIENCE_FORMS", "NATIVE_AUDIENCE_VARIABLES", "NATIVE_AUDIENCE_PERMISSIONS", "NATIVE_AUDIENCE_TRIGGER", "ENGINE_CAPABILITIES_NATIVE_MULTITOUCH", "ENGINE_CAPABILITIES_NATIVE_PAYMENT_FAILURE", "ENGINE_CAPABILITIES_NATIVE_CART_MULTITOUCH", "NATIVE_COUPON_FIRST_VARIABLES", "NATIVE_COUPON_NEXT_VARIABLES", "NATIVE_MAX_PERSONAL_COUPONS", "NATIVE_PERSONAL_COUPON_BUTTON", "NATIVE_PERSONAL_COUPON_TRIGGERS", "NATIVE_MULTITOUCH_TRIGGERS", "NATIVE_TOUCH_STEP_PREFIX", "ENGINE_CAPABILITIES_NATIVE_SILENCE", "ENGINE_CAPABILITIES_NATIVE_REGISTRATION", "ENGINE_CAPABILITIES_NATIVE_REGISTRATION_REMINDER", "ENGINE_CAPABILITIES_NATIVE_PURCHASE_REMINDER", "is_purchase_reminder", "REGISTRATION_TRIGGER", "is_registration_reminder", "is_registration_trigger", "ENGINE_CAPABILITIES_V1", "LEGACY_REASON_PARAMETERS", "NATIVE_CAPABILITIES_BY_TRIGGER", "ENGINE_CAPABILITIES_NATIVE_PAYMENT_SLIP", "NATIVE_PAYMENT_SLIP_DUE_ANCHORS", "NATIVE_PAYMENT_SLIP_TRIGGER", "NATIVE_PAYMENT_SLIP_VARIABLES", "NATIVE_SILENCE_TRIGGER", "LEGACY_REASON_TO_MOTIVO", "PREVIEW_CAPABILITIES", "PROPOSED_TO_CONTRACT_OWNER",
     "BolsaLedger", "ControlLine", "Eligible", "EngineCapabilities", "EngineFlow", "Firing", "FlowRef",
     "GateDecision", "GateFacts", "PersonView", "Plan", "PlanInvalid", "PlanNotSupported", "PlannedStep",
     "RunView", "StartDecision", "evaluate_gate", "first_eligible", "legacy_motivo", "native_audience_form", "native_not_supported", "native_payment_failure_branches", "native_payment_failure_paths", "native_trigger_key", "native_variables_fit", "is_native_personal_coupon_button", "not_supported", "plan_start",
@@ -605,6 +605,24 @@ def is_registration_trigger(trigger: object) -> bool:
     )
 
 
+# DAN-272 (20261223100000): el mensaje de la compra y, a lo sumo, un recordatorio. La respuesta de la persona lo
+# corta (salida contesta escrita). Solo con FLOW_ENGINE_PURCHASE_REMINDER_ENABLED; sin el, un solo envio (regla 17).
+ENGINE_CAPABILITIES_NATIVE_PURCHASE_REMINDER = dataclasses.replace(
+    ENGINE_CAPABILITIES_NATIVE,
+    max_sends_per_path=2,
+    waits_between_sends=True,
+    exits=frozenset({"compra", "contesta"}),
+    reply_exit_with_events=True,
+)
+
+
+def is_purchase_reminder(definition: Mapping[str, Any]) -> bool:
+    """Si la definicion es un flujo de la compra con mas de un envio (el mensaje y su recordatorio)."""
+    steps = definition.get("pasos")
+    return (definition.get("dispara") == {"evento": "compra"} and isinstance(steps, list)
+            and sum(1 for step in steps if step_type(step) == "plantilla") > 1)
+
+
 def is_registration_reminder(definition: Mapping[str, Any]) -> bool:
     """Si la definicion es un registro con ``evento`` o con una espera anclada al evento (T6, 20261128400000).
 
@@ -858,7 +876,7 @@ def _native_payment_failure_not_supported(definition: Mapping[str, Any], add: Ca
 
 
 def _native_multitouch_not_supported(definition: Mapping[str, Any], key: str | None,
-                                     add: Callable[[str], None]) -> None:
+                                     add: Callable[[str], None], *, purchase_reminder: bool = False) -> None:
     """Lo que un nativo de varios toques exige ademas de sus capacidades (E-483, 20261112210000).
 
     Lo mismo que mira la base: con mas de un envio, la salida contesta escrita, el boton solo en el primer
@@ -886,7 +904,8 @@ def _native_multitouch_not_supported(definition: Mapping[str, Any], key: str | N
         if multi and (not isinstance(exits, list) or "contesta" not in exits):
             add(f"{NOT_SUPPORTED}:varios_envios_sin_contesta")
     if len(sends) <= 1 or (key not in NATIVE_MULTITOUCH_TRIGGERS
-                           and key not in (NATIVE_AUDIENCE_TRIGGER, NATIVE_KEYWORD_TRIGGER)):
+                           and key not in (NATIVE_AUDIENCE_TRIGGER, NATIVE_KEYWORD_TRIGGER)
+                           and not purchase_reminder):
         return
     ends = definition.get("termina")
     exits = ends.get("si") if isinstance(ends, Mapping) else None
@@ -975,7 +994,8 @@ def _native_payment_slip_not_supported(definition: Mapping[str, Any], add: Calla
 
 def native_not_supported(definition: Mapping[str, Any], *, audience: bool = False,
                          payment_slip: bool = False, keyword: bool = False, registration: bool = False,
-                         literal: bool = False, registration_reminder: bool = False) -> tuple[str, ...]:
+                         literal: bool = False, registration_reminder: bool = False,
+                         purchase_reminder: bool = False) -> tuple[str, ...]:
     """Lo que el motor nativo no ejecuta de una definicion, en orden; vacio si la ejecuta.
 
     Es la regla 14 de un flujo nativo (flow-engine-v2 §9): lo que la base mira al abrirlo y al admitirlo
@@ -1014,6 +1034,9 @@ def native_not_supported(definition: Mapping[str, Any], *, audience: bool = Fals
     ``is_followup_literal_variables``); sin el, ``variable_texto`` y ``variables_seguimiento`` como antes. Los
     demas disparadores no cambian: sus capacidades ya traen el texto fijo (F4).
 
+    ``purchase_reminder`` (DAN-272, 20261223100000) es FLOW_ENGINE_PURCHASE_REMINDER_ENABLED: con el, el flujo de
+    la compra admite un segundo envio (``ENGINE_CAPABILITIES_NATIVE_PURCHASE_REMINDER``); sin el, uno solo.
+
     ``registration_reminder`` (T6, 20261128400000) es OWN_FORMS_REGISTRATION_REMINDER_ENABLED con los flags del
     registro: con el, un registro con ``evento`` o con la espera anclada al evento tiene las capacidades de
     ``ENGINE_CAPABILITIES_NATIVE_REGISTRATION_REMINDER`` y la forma de ``_native_registration_reminder_not_supported``;
@@ -1041,6 +1064,9 @@ def native_not_supported(definition: Mapping[str, Any], *, audience: bool = Fals
     elif reminder:
         # T6: sin el flag del recordatorio, «todavia no» (la base tampoco lo abre sin la forma exacta).
         add(f"{NOT_SUPPORTED}:recordatorio_registro")
+    second_purchase_send = purchase_reminder and is_purchase_reminder(definition)
+    if second_purchase_send:
+        capabilities = ENGINE_CAPABILITIES_NATIVE_PURCHASE_REMINDER
     entry = definition.get("entra")
     permission = entry.get("permiso") if isinstance(entry, Mapping) else None
     if key == NATIVE_AUDIENCE_TRIGGER:
@@ -1072,7 +1098,7 @@ def native_not_supported(definition: Mapping[str, Any], *, audience: bool = Fals
         else definition
     for code in not_supported(shape, capabilities):
         add(code)
-    _native_multitouch_not_supported(definition, key, add)
+    _native_multitouch_not_supported(definition, key, add, purchase_reminder=second_purchase_send)
     if key == NATIVE_SILENCE_TRIGGER:
         _native_silence_not_supported(definition, add, literal=literal)
     if key == NATIVE_PAYMENT_FAILURE_TRIGGER:
@@ -1699,6 +1725,7 @@ LEGACY_REASON_TO_MOTIVO: Mapping[str, str | None] = MappingProxyType({
     "chatwoot_conversation_blocked": "tomada_por_el_equipo",
     "precheckout_conversation_handoff": "tomada_por_el_equipo",
     "prospect_replied": "contesto",
+    "purchase_reversed": "ya_no_entra",
     "lead_wrote_meanwhile": "contesto",
     "no_business_window_before_expiry": "sin_horario",
     "business_window_closed": "fuera_de_horario",

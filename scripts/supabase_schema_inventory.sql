@@ -8521,6 +8521,25 @@ fingerprints(version, filename, present_markers, total_markers, classification) 
         )::int,
         2,
         'flow_chosen_labels'
+    union all
+    select
+        '20261223100000',
+        '20261223100000_flow_engine_purchase_reminder_v1.sql',
+        -- El recordatorio de la compra: la forma de dos envios, lo que abre la base, el freno por reembolso y su
+        -- funcion.
+        (
+            select count(*)
+            from functions
+            where oid in (
+                to_regprocedure('public._flow_engine_native_steps(text)'),
+                to_regprocedure('public._flow_engine_native_unsupported(jsonb)'),
+                to_regprocedure('public._portable_case_purchase_stop_reason(uuid)'),
+                to_regprocedure('public._flow_engine_native_purchase_reminder_stop(uuid)')
+            )
+              and position('purchase_re' in definition) > 0
+        )::int,
+        4,
+        'flow_engine_purchase_reminder'
 )
 select
     version,

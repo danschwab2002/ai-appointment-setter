@@ -249,6 +249,7 @@ def test_it_is_one_transaction_and_is_the_last() -> None:
         "20261219200000_flow_engine_native_identity_by_phone_variants_v1.sql",
         # El flujo pone la etiqueta que se elija (20261222100000, flow-chosen-labels-v1).
         "20261222100000_flow_chosen_labels_v1.sql",
+        "20261223100000_flow_engine_purchase_reminder_v1.sql",
     ]
     native = (MIGRATIONS / "20261024000200_flow_engine_native_v1.sql").read_text(encoding="utf-8")
     assert "read_automation_expert_flows_v1" not in native

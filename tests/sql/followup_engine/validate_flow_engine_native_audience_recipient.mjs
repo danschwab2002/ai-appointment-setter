@@ -110,7 +110,8 @@ if (JSON.stringify(names.slice(position + 1)) !== JSON.stringify(['2026111700060
     // El mismo movil en dos formas (20261219100000 y 20261219200000, 1.54.3).
     '20261219100000_followup_acceptance_keeps_foreign_conversation_pointer_v1.sql', '20261219200000_flow_engine_native_identity_by_phone_variants_v1.sql',
     // El flujo pone la etiqueta que se elija (20261222100000, flow-chosen-labels-v1).
-    '20261222100000_flow_chosen_labels_v1.sql'])) {
+    '20261222100000_flow_chosen_labels_v1.sql',
+    '20261223100000_flow_engine_purchase_reminder_v1.sql'])) {
   fail(`despues de ${MIGRATION} va solo la de la repeticion de E-665`, names.slice(position + 1));
 }
 
@@ -187,7 +188,7 @@ const snapshot = async (db) => new Map((await db.query(`
 // ---------------------------------------------------------------------------
 // La palabra clave (20261127400000, Z2 3.9) exige esta migracion: se salta y se aplica despues de ella.
 const KEYWORD = '20261127400000_flow_engine_keyword_trigger_v1.sql';
-const world = await buildWorld({ skip: [MIGRATION, KEYWORD] });
+const world = await buildWorld({ skip: [MIGRATION, KEYWORD, '20261223100000_flow_engine_purchase_reminder_v1.sql'] });
 const { db, A, A2, INSTANCE, person, admitForm, register, cycle, versionItem, reserve, dbNow } = world;
 const sql = async (text, params = []) => (await db.query(text, params)).rows;
 const call = async (text, params) => JSON.parse(one(await sql(`select ${text}::text as r`, params), text).r);
