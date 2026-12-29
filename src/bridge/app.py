@@ -119,6 +119,7 @@ from bridge.hotmart import (
     parse_hotmart_payment_failure_payload,
     parse_hotmart_payment_slip_payload,
     parse_hotmart_payload,
+    fix_repeated_country_code,
     verify_hotmart_token,
 )
 from bridge.handoff_link_note import (
@@ -16540,6 +16541,8 @@ def create_app(
             raise HTTPException(
                 status_code=400, detail="invalid_json"
             ) from exc
+
+        payload = fix_repeated_country_code(payload)
 
         decision = classify_hotmart_event(
             payload,
