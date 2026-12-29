@@ -256,6 +256,8 @@ def test_it_is_one_transaction_and_comes_before_the_bridge_reads() -> None:
         "20261219200000_flow_engine_native_identity_by_phone_variants_v1.sql",
         # El flujo pone la etiqueta que se elija (20261222100000, flow-chosen-labels-v1).
         "20261222100000_flow_chosen_labels_v1.sql",
+        # Los carritos que quedaban sin mensaje (20261223200000, DAN-265).
+        "20261223200000_carts_left_without_message_v1.sql",
     ]
     later = (MIGRATIONS / names[position + 1]).read_text(encoding="utf-8")
     assert "create or replace" not in later.lower()

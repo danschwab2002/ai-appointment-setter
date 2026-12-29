@@ -1343,6 +1343,15 @@ results.purchase = {
     return match[1];
   };
   slipPatches.push([pendingPatch('v_old', 'old'), pendingPatch('v_new', 'new')]);
+  // Y los dos de 20261223200000 (la ventana por cualquier envio y el permiso
+  // que vuelve a prender el carrito exacto).
+  const cartsBlock = readFileSync(
+    join(root, 'supabase/migrations/20261223200000_carts_left_without_message_v1.sql'),
+    'utf8',
+  ).split('-- Puntos 1 y 2: el correlador portable.')[1]?.split('-- Punto 1: la compra aprobada.')[0];
+  const cartsPatches = [...(cartsBlock ?? '').matchAll(/\$old\$([\s\S]*?)\$old\$,\s*\$new\$([\s\S]*?)\$new\$/g)];
+  if (cartsPatches.length !== 2) throw new Error('carts correlator patches not found');
+  slipPatches.push(...cartsPatches.map((match) => [match[1], match[2]]));
   const drift = one((await db.query(`
     with definitions as (
       select
@@ -1350,13 +1359,13 @@ results.purchase = {
         pg_get_functiondef('public._correlate_portable_hotmart_purchase_intent(uuid)'::regprocedure) as portable
     )
     select
-      replace(replace(replace(
+      replace(replace(replace(replace(replace(
       replace(
         replace(shared, 'public.correlate_hotmart_purchase_intent(',
           'public._correlate_portable_hotmart_purchase_intent('),
         'intent.normalized_phone = v_phone',
         'intent.normalized_phone = any(public._whatsapp_phone_variants(v_phone))'
-      ), $1, $2), $3, $4), $5, $6) = portable as derived,
+      ), $1, $2), $3, $4), $5, $6), $7, $8), $9, $10) = portable as derived,
       (length(shared) - length(replace(shared, 'intent.normalized_phone = v_phone', '')))
         / length('intent.normalized_phone = v_phone') as exact_comparisons,
       position('_whatsapp_phone_' in shared) as shared_mentions_equivalence

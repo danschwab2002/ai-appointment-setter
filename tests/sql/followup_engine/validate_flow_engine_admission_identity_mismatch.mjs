@@ -92,7 +92,9 @@ if (JSON.stringify(names.slice(position + 1)) !== JSON.stringify(['2026112500020
     // El mismo movil en dos formas (20261219100000 y 20261219200000, 1.54.3).
     '20261219100000_followup_acceptance_keeps_foreign_conversation_pointer_v1.sql', '20261219200000_flow_engine_native_identity_by_phone_variants_v1.sql',
     // El flujo pone la etiqueta que se elija (20261222100000, flow-chosen-labels-v1).
-    '20261222100000_flow_chosen_labels_v1.sql'])) {
+    '20261222100000_flow_chosen_labels_v1.sql',
+    // Los carritos que quedaban sin mensaje (20261223200000, DAN-265).
+    '20261223200000_carts_left_without_message_v1.sql'])) {
   fail(`despues de ${MIGRATION} van solo las del masivo`, names.slice(position + 1));
 }
 if (shape.rechazos.reason !== 'error_interno:23514' || shape.identidad_del_destino.es_de_otro_contacto !== true

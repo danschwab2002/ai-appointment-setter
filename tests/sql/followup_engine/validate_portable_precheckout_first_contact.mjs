@@ -1673,9 +1673,10 @@ const statusOf = async (scope) => one((await asService(() => db.query(`
   // d. Una intencion de mas de 7 dias (el lookback de la compra de la
   //    instancia) reenviada hoy y comprada. El envio viejo ya vencio y no se
   //    planifica; el reenvio si, con su propia demora (la intencion conserva
-  //    el submitted_at de hace 8 dias: con ese naceria vencido). La compra no
-  //    encuentra una intencion tan vieja, asi que no queda purchased: la
-  //    frena la compra por identidad.
+  //    el submitted_at de hace 8 dias: con ese naceria vencido). Desde
+  //    20261223200000 la compra mira todos sus envios: el reenvio la vuelve
+  //    candidata y queda purchased. La compra por identidad sigue cubierta
+  //    abajo, en f.
   const old = person('intencion-vieja', 'MX');
   const STALE_AT = at(-8 * 24 * 60);
   const stale = await submit(old, OPEN_SCOPE, { submittedAt: STALE_AT });
@@ -1689,7 +1690,7 @@ const statusOf = async (scope) => one((await asService(() => db.query(`
   }
   const oldPurchase = await admitPurchase(old);
   const oldIntent = await intentOf(oldPlan.intent);
-  const byIdentity = await expectCancelled(old, oldPlan, 'purchase_by_identity');
+  const byIdentity = await expectCancelled(old, oldPlan, 'intent_purchased');
 
   // e. Quien ya compro y despues deja el formulario: no se planifica ni se
   //    crea el contacto.
@@ -1709,7 +1710,10 @@ const statusOf = async (scope) => one((await asService(() => db.query(`
   await submit(byPhone, OPEN_SCOPE, { submittedAt: STALE_AT });
   const byPhonePlan = await submit(byPhone, OPEN_SCOPE);
   expectPlan('resend before a purchase by phone', byPhonePlan, 'planned', 'first_contact_scheduled');
-  const byPhonePurchase = await admitPurchase(byPhone, { email: otherEmail(byPhone) });
+  // La compra es anterior al reenvio: ningun envio cae en su ventana y la
+  // frena solo la identidad (con un reenvio previo seria candidata por
+  // telefono y la frenaria intent_purchase_ambiguous).
+  const byPhonePurchase = await admitPurchase(byPhone, { email: otherEmail(byPhone), approvedAt: at(-90) });
   const byPhoneIntent = await intentOf(byPhonePlan.intent);
   const byPhoneResult = await expectCancelled(byPhone, byPhonePlan, 'purchase_by_identity');
 
@@ -1772,7 +1776,7 @@ const statusOf = async (scope) => one((await asService(() => db.query(`
 
   if (resolvedPurchase.outcome !== 'resolved'
       || oldPlan.intent !== stale.intent
-      || oldPurchase.outcome !== 'unmatched' || oldIntent.lifecycle_state !== 'waiting_for_purchase'
+      || oldPurchase.outcome !== 'resolved' || oldIntent.lifecycle_state !== 'purchased'
       || customerPurchase.outcome !== 'unmatched'
       || byPhonePurchase.outcome !== 'unmatched'
       || byPhoneIntent.lifecycle_state !== 'waiting_for_purchase'
